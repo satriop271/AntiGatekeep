@@ -23,6 +23,7 @@ struct LevelingStep {
 
 struct LevelingZone {
     int                       Act = 0;
+    std::vector<std::string>  AreaIds;
     std::string               Name;
     std::string               NormName;
     std::vector<LevelingStep> Steps;
@@ -62,28 +63,39 @@ public:
             if (!line.empty() && line.back() == '\r') line.pop_back();
             std::vector<std::string> cols;
             size_t start = 0;
-            for (int c = 0; c < 5; ++c) {
+            for (int c = 0; c < 6; ++c) {
                 const size_t tab = line.find('\t', start);
                 if (tab == std::string::npos) break;
                 cols.push_back(line.substr(start, tab - start));
                 start = tab + 1;
             }
             cols.push_back(line.substr(start));
-            if (cols.size() < 6) continue;
+            if (cols.size() < 7) continue;
 
             const int act = std::atoi(cols[0].c_str());
-            const std::string& zoneName = cols[1];
+            const std::string& areaIdsRaw = cols[1];
+            const std::string& zoneName   = cols[2];
             LevelingStep step;
-            step.Id       = cols[2];
-            step.Optional = (cols[3] == "1");
-            step.Reward   = cols[4];
-            step.Text     = cols[5];
+            step.Id       = cols[3];
+            step.Optional = (cols[4] == "1");
+            step.Reward   = cols[5];
+            step.Text     = cols[6];
 
             if (m_zones.empty() || m_zones.back().Act != act || m_zones.back().Name != zoneName) {
                 LevelingZone z;
                 z.Act      = act;
                 z.Name     = zoneName;
                 z.NormName = NormalizeName(zoneName);
+                size_t p = 0;
+                while (p < areaIdsRaw.size()) {
+                    const size_t bar = areaIdsRaw.find('|', p);
+                    const std::string tok = (bar == std::string::npos)
+                        ? areaIdsRaw.substr(p)
+                        : areaIdsRaw.substr(p, bar - p);
+                    if (!tok.empty()) z.AreaIds.push_back(tok);
+                    if (bar == std::string::npos) break;
+                    p = bar + 1;
+                }
                 m_zones.push_back(std::move(z));
             }
             m_zones.back().Steps.push_back(std::move(step));
@@ -140,23 +152,26 @@ public:
     // Returns index into Zones() for the player's current area name, or -1 if
     // not a campaign Act 1-4 zone. When a town appears multiple times, picks the
     // first visit that still has unchecked required steps.
-    int FindZoneForArea(const std::string& areaName) const {
-        const std::string norm = NormalizeName(areaName);
-        if (norm.empty()) return -1;
-        // Pass 1: exact normalized match.
+    int FindZoneForArea(const std::string& areaKey) const {
+        if (areaKey.empty()) return -1;
+        // Pass 1: exact WorldArea ID match (e.g. "G1_2", "G1_town", "C_G1_2").
         int lastMatch = -1;
         for (size_t i = 0; i < m_zones.size(); ++i) {
-            if (m_zones[i].NormName == norm) {
-                lastMatch = static_cast<int>(i);
-                if (!IsZoneCompleted(m_zones[i])) return lastMatch;
+            for (const auto& id : m_zones[i].AreaIds) {
+                if (id == areaKey) {
+                    lastMatch = static_cast<int>(i);
+                    if (!IsZoneCompleted(m_zones[i])) return lastMatch;
+                    break;
+                }
             }
         }
         if (lastMatch >= 0) return lastMatch;
-        // Pass 2: prefix/substring match (e.g. "Clearfell (Cruel)" -> "clearfell").
+
+        // Pass 2: normalized English zone name fallback.
+        const std::string norm = NormalizeName(areaKey);
+        if (norm.empty()) return -1;
         for (size_t i = 0; i < m_zones.size(); ++i) {
-            if (m_zones[i].NormName.size() < 4) continue;
-            if (norm.find(m_zones[i].NormName) != std::string::npos ||
-                m_zones[i].NormName.find(norm) != std::string::npos) {
+            if (m_zones[i].NormName == norm) {
                 lastMatch = static_cast<int>(i);
                 if (!IsZoneCompleted(m_zones[i])) return lastMatch;
             }
