@@ -1,0 +1,49 @@
+name: Build ZonePathRadar
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check plugin i18n gate
+        run: |
+          python tools/plugin_i18n/gen.py --gate Plugins/ZonePathRadar
+          python tools/plugin_i18n/gen.py --check Plugins/ZonePathRadar
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build Release x64 DLL
+        run: msbuild ZonePathRadar.sln /p:Configuration=Release /p:Platform=x64 /m
+
+      - name: Package ZonePathRadar.zip
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "pkg\Plugins\ZonePathRadar"
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "lang") | Out-Null
+          Copy-Item "x64\Release\Plugins\ZonePathRadar\ZonePathRadar.dll" $stage
+          Copy-Item "Plugins\ZonePathRadar\lang\*.json" (Join-Path $stage "lang")
+          Compress-Archive -Path (Join-Path $env:RUNNER_TEMP "pkg\Plugins") -DestinationPath "ZonePathRadar.zip" -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZonePathRadar-x64-Release
+          path: |
+            ZonePathRadar.zip
+            x64/Release/Plugins/ZonePathRadar/ZonePathRadar.dll
+
+      - name: Attach zip to GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ZonePathRadar.zip

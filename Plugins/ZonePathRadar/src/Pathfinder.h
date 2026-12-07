@@ -1,0 +1,212 @@
+// File: Plugins/ZonePathRadar/src/Pathfinder.h
+//
+// Fast 8-directional A* pathfinder on POE2's 4-bit packed walkable grid,
+// plus ASCII case-insensitive wildcard matching for room/TGT patterns.
+
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <queue>
+#include <string>
+#include <vector>
+
+namespace ZonePath {
+
+struct GridPt {
+    int x = 0;
+    int y = 0;
+};
+
+inline bool WildcardMatch(const std::string& text, const std::string& pattern) {
+    if (pattern.empty()) return false;
+    auto lower = [](unsigned char c) -> unsigned char {
+        return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
+    };
+    size_t ti = 0, pi = 0;
+    size_t starIdx = std::string::npos;
+    size_t matchIdx = 0;
+    while (ti < text.size()) {
+        if (pi < pattern.size() && lower(static_cast<unsigned char>(pattern[pi])) ==
+                                   lower(static_cast<unsigned char>(text[ti]))) {
+            ++ti;
+            ++pi;
+        } else if (pi < pattern.size() && pattern[pi] == '*') {
+            starIdx = pi++;
+            matchIdx = ti;
+        } else if (starIdx != std::string::npos) {
+            pi = starIdx + 1;
+            ti = ++matchIdx;
+        } else {
+            return false;
+        }
+    }
+    while (pi < pattern.size() && pattern[pi] == '*') ++pi;
+    return pi == pattern.size();
+}
+
+// POE2 packs two cells per byte: even gx = low nibble, odd gx = high nibble.
+inline bool IsCellWalkable(const uint8_t* grid, int w, int h, size_t sizeBytes, int gx, int gy) {
+    if (!grid || gx < 0 || gy < 0 || gx >= w || gy >= h) return false;
+    const size_t rowStride = static_cast<size_t>(w / 2);
+    const size_t byteIdx = static_cast<size_t>(gy) * rowStride + static_cast<size_t>(gx / 2);
+    if (byteIdx >= sizeBytes) return false;
+    const uint8_t cell = (gx & 1) ? (grid[byteIdx] >> 4) : (grid[byteIdx] & 0x0F);
+    return cell != 0;
+}
+
+// Finds the nearest walkable cell to (gx, gy) within maxRadius cells.
+inline bool SnapToWalkable(const uint8_t* grid, int w, int h, size_t sizeBytes,
+                           int gx, int gy, int& outX, int& outY, int maxRadius = 28) {
+    if (IsCellWalkable(grid, w, h, sizeBytes, gx, gy)) {
+        outX = gx;
+        outY = gy;
+        return true;
+    }
+    for (int r = 1; r <= maxRadius; ++r) {
+        for (int dx = -r; dx <= r; ++dx) {
+            if (IsCellWalkable(grid, w, h, sizeBytes, gx + dx, gy - r)) { outX = gx + dx; outY = gy - r; return true; }
+            if (IsCellWalkable(grid, w, h, sizeBytes, gx + dx, gy + r)) { outX = gx + dx; outY = gy + r; return true; }
+        }
+        for (int dy = -r + 1; dy <= r - 1; ++dy) {
+            if (IsCellWalkable(grid, w, h, sizeBytes, gx - r, gy + dy)) { outX = gx - r; outY = gy + dy; return true; }
+            if (IsCellWalkable(grid, w, h, sizeBytes, gx + r, gy + dy)) { outX = gx + r; outY = gy + dy; return true; }
+        }
+    }
+    return false;
+}
+
+// 8-directional A* on a 2x downsampled grid (shortcut: step=2 trades 1-cell
+// tight doorways for ~4x faster search; drop kStep to 1 if narrow gaps fail).
+inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t sizeBytes,
+                                    int startX, int startY, int goalX, int goalY,
+                                    int maxExpansions = 120000) {
+    std::vector<GridPt> result;
+    if (!grid || w <= 0 || h <= 0 || sizeBytes == 0) return result;
+
+    int sx = 0, sy = 0, tx = 0, ty = 0;
+    if (!SnapToWalkable(grid, w, h, sizeBytes, startX, startY, sx, sy)) return result;
+    if (!SnapToWalkable(grid, w, h, sizeBytes, goalX, goalY, tx, ty)) return result;
+
+    constexpr int kStep = 2;
+    const int cw = (w + kStep - 1) / kStep;
+    const int ch = (h + kStep - 1) / kStep;
+    const int total = cw * ch;
+    if (total <= 0 || total > 2000000) return result;
+
+    auto coarseWalkable = [&](int cx, int cy) -> bool {
+        const int gx = cx * kStep;
+        const int gy = cy * kStep;
+        // Walkable if any cell in the 2x2 block is walkable.
+        return IsCellWalkable(grid, w, h, sizeBytes, gx, gy) ||
+               IsCellWalkable(grid, w, h, sizeBytes, gx + 1, gy) ||
+               IsCellWalkable(grid, w, h, sizeBytes, gx, gy + 1) ||
+               IsCellWalkable(grid, w, h, sizeBytes, gx + 1, gy + 1);
+    };
+
+    const int scx = sx / kStep, scy = sy / kStep;
+    const int tcx = tx / kStep, tcy = ty / kStep;
+    const int startIdx = scy * cw + scx;
+    const int goalIdx = tcy * cw + tcx;
+
+    if (startIdx == goalIdx) {
+        result.push_back({ sx, sy });
+        result.push_back({ tx, ty });
+        return result;
+    }
+
+    constexpr int32_t kInf = 0x3FFFFFFF;
+    std::vector<int32_t> gScore(static_cast<size_t>(total), kInf);
+    std::vector<int32_t> parent(static_cast<size_t>(total), -1);
+    std::vector<uint8_t> closed(static_cast<size_t>(total), 0);
+
+    struct Node {
+        int32_t f;
+        int32_t idx;
+        bool operator>(const Node& o) const { return f > o.f; }
+    };
+
+    // Integer octile heuristic: orthogonal = 10, diagonal = 14.
+    auto heuristic = [&](int cx, int cy) -> int32_t {
+        const int dx = std::abs(cx - tcx);
+        const int dy = std::abs(cy - tcy);
+        const int mn = (std::min)(dx, dy);
+        const int mx = (std::max)(dx, dy);
+        return mn * 14 + (mx - mn) * 10;
+    };
+
+    std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
+    gScore[static_cast<size_t>(startIdx)] = 0;
+    open.push({ heuristic(scx, scy), startIdx });
+
+    static constexpr int kDx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
+    static constexpr int kDy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+    static constexpr int kCost[8] = { 10, 10, 10, 10, 14, 14, 14, 14 };
+
+    int expansions = 0;
+    bool found = false;
+    while (!open.empty() && expansions < maxExpansions) {
+        const Node cur = open.top();
+        open.pop();
+        if (closed[static_cast<size_t>(cur.idx)]) continue;
+        closed[static_cast<size_t>(cur.idx)] = 1;
+        if (cur.idx == goalIdx) {
+            found = true;
+            break;
+        }
+        ++expansions;
+        const int cx = cur.idx % cw;
+        const int cy = cur.idx / cw;
+        const int32_t curG = gScore[static_cast<size_t>(cur.idx)];
+
+        for (int d = 0; d < 8; ++d) {
+            const int nx = cx + kDx[d];
+            const int ny = cy + kDy[d];
+            if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+            const int nIdx = ny * cw + nx;
+            if (closed[static_cast<size_t>(nIdx)]) continue;
+            if (nIdx != goalIdx && !coarseWalkable(nx, ny)) continue;
+
+            const int32_t ng = curG + kCost[d];
+            if (ng < gScore[static_cast<size_t>(nIdx)]) {
+                gScore[static_cast<size_t>(nIdx)] = ng;
+                parent[static_cast<size_t>(nIdx)] = cur.idx;
+                open.push({ ng + heuristic(nx, ny), nIdx });
+            }
+        }
+    }
+
+    if (!found) return result;
+
+    // Reconstruct path from goal to start, then reverse.
+    std::vector<GridPt> raw;
+    for (int cur = goalIdx; cur != -1; cur = parent[static_cast<size_t>(cur)]) {
+        raw.push_back({ (cur % cw) * kStep, (cur / cw) * kStep });
+        if (cur == startIdx) break;
+    }
+    std::reverse(raw.begin(), raw.end());
+    if (!raw.empty()) {
+        raw.front() = { sx, sy };
+        raw.back() = { tx, ty };
+    }
+
+    // Simplify collinear consecutive points so AddPolyline stays lightweight.
+    if (raw.size() <= 2) return raw;
+    result.reserve(raw.size());
+    result.push_back(raw[0]);
+    for (size_t i = 1; i + 1 < raw.size(); ++i) {
+        const GridPt& a = result.back();
+        const GridPt& b = raw[i];
+        const GridPt& c = raw[i + 1];
+        const int dx1 = b.x - a.x, dy1 = b.y - a.y;
+        const int dx2 = c.x - b.x, dy2 = c.y - b.y;
+        if (dx1 * dy2 != dy1 * dx2) {
+            result.push_back(b);
+        }
+    }
+    result.push_back(raw.back());
+    return result;
+}
+
+} // namespace ZonePath
