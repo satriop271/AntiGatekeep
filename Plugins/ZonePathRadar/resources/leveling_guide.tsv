@@ -1,0 +1,291 @@
+1	Riverbank	A1_1	0		Talk to Wounded Man, equip starter weapon
+1	Riverbank	A1_2	0		Loot Large Chests, equip items + skills
+1	Riverbank	A1_3	0		Kill The Bloated Miller
+1	Riverbank	A1_4	0		Enter Clearfell Encampment behind boss
+1	Clearfell Encampment	A1_5	0	Skill Gem Lv1	Talk to Renly
+1	Clearfell Encampment	A1_6	0		Enter Clearfell
+1	Clearfell	A1_8	0	+10% Cold Res	Kill Beira of the Rotten Pack (north)
+1	Clearfell	A1_9	1	Skill Gem Lv2	Mud Burrow -> The Devourer
+1	Clearfell	A1_10	1	Skill Gem Lv1	Abandoned Stash (inside the Mysterious Campsite)
+1	Clearfell	A1_11	0		Enter The Grelwood
+1	The Grelwood	A1_12	0		Find/summon/talk Una
+1	The Grelwood	A1_13	0		Take waypoint
+1	The Grelwood	A1_14	0		Enter Grim Tangle -> take WP -> return
+1	The Grelwood	A1_15	0		Enter The Red Vale -> take WP -> return
+1	The Grelwood	A1_16	1	Skill Gem Lv2	Kill Gerung, the Brambleghast
+1	The Grelwood	A1_17	1	Support Gem Lv1	Hut with Cauldron (medium life + mana flasks) -> Areagne
+1	The Grelwood	A1_18	0		Enter The Red Vale
+1	The Red Vale	A1_19	0		Find 3 Obelisks of Rust, loot Runed Girdle each
+1	The Red Vale	A1_20	0	Skill Gem Lv3	The Rust King spawns on last obelisk
+1	The Red Vale	A1_21	0		TP back to town
+1	Clearfell Encampment	A1_22	0		Talk to Renly, get Runed Spikes
+1	Clearfell Encampment	A1_23	0		TP to Grelwood
+1	The Grelwood (Return)	A1_24	0		Activate 3 Runic Seals
+1	The Grelwood (Return)	A1_25	0		Talk to Una
+1	The Grelwood (Return)	A1_26	0		TP back to town
+1	Clearfell Encampment	A1_27	0		Talk to Una
+1	Clearfell Encampment	A1_28	0		TP to Grim Tangle
+1	Grim Tangle	A1_29	1	Support Gem	Kill Ervig, the Rotted Druid
+1	Grim Tangle	A1_30	0		Enter Cemetery of the Eternals
+1	Cemetery of the Eternals	A1_31	0		Talk to Lachlann the Lost
+1	Cemetery of the Eternals	A1_32	1	Iron or Lazuli Ring	Ancient Ruins (sarcophagus near checkpoint)
+1	Cemetery of the Eternals	A1_33	0		Mausoleum of the Praetor -> Draven -> Draven's Memorial Key Piece, TP back
+1	Cemetery of the Eternals	A1_34	1	Support Gem 1, Loot, Gold	Mausoleum of the Praetor - Forgotten Riches hidden cache
+1	Cemetery of the Eternals	A1_35	0		Tomb of the Consort -> Asinia -> Asinia's Memorial Key Piece, TP back
+1	Cemetery of the Eternals	A1_67	1	Support Gem Lv1	Haunted Treasure secret
+1	Cemetery of the Eternals	A1_36	0		Open Memorial Gate next to Lachlann
+1	Cemetery of the Eternals	A1_37	0	Skill Gem Lv3	Kill Lachlann, loot Ring
+1	Cemetery of the Eternals	A1_38	0	WP	Exit to Hunting Grounds - take Waypoint
+1	Cemetery of the Eternals	A1_39	0		TP to town
+1	Clearfell Encampment	A1_40	0		Talk to Finn, Una, The Hooded One
+1	Hunting Grounds	A1_42	1		Talk to Delwyn - starts the wisp mechanic only
+1	Hunting Grounds	A1_43	0	+2 Skill Points	Kill The Crowbell
+1	Hunting Grounds	A1_44	0		Enter Freythorn -> take WP -> return
+1	Hunting Grounds	A1_45	0		Enter Ogham Farmlands -> take WP -> return
+1	Hunting Grounds	A1_46	0	Support Gem Lv1	Small ritual event (not near the start of the zone) - do this one, it spawns the locust trail
+1	Hunting Grounds	A1_47	0		TP to Freythorn
+1	Freythorn	A1_48	0		Activate 3 small Ritual Altars
+1	Freythorn	A1_49	0	+30 Spirit, Spirit Gem Lv4 (Persistent Buff)	Big Ritual Altar -> kill The King in the Mists
+1	Freythorn	A1_50	1	Ruby/Sapphire/Topaz Charm	Ominous Altars -> cleanse, then claim a Charm from Finn in town
+1	Freythorn	A1_51	0		TP to Ogham Farmlands
+1	Ogham Farmlands	A1_52	0	+2 Skill Points	Una's Lute Box in house near checkpoint -> Una's Lute
+1	Ogham Farmlands	A1_53	1	Skill Gem Lv4	Rare dogs in crop circle
+1	Ogham Farmlands	A1_54	0		Enter Ogham Village
+1	Ogham Village	A1_55	0	Salvage Bench	(1st char) Smithing Tools in house
+1	Ogham Village	A1_56	1	Blank Rune + Artificer's Orb	Blacksmith's Chest same house
+1	Ogham Village	A1_57	0	Support Gem Lv1	Kill The Executioner
+1	Ogham Village	A1_58	0		Upstairs -> Lever -> talk to Leitis
+1	Ogham Village	A1_59	0		Enter The Manor Ramparts
+1	The Manor Ramparts	A1_60	1	Support Gem Lv1	Gallows secret (rope on hanging man, near checkpoint)
+1	The Manor Ramparts	A1_61	0		Enter Ogham Manor
+1	Ogham Manor	A1_62	0	+20 Max Life	Kill Candlemass (1st floor)
+1	Ogham Manor	A1_63	0		Downstairs -> kill Geonor (Act Boss)
+1	Ogham Manor	A1_64	0		TP back to town
+1	Clearfell Encampment (End of Act)	A1_65	0		Talk to all NPCs
+1	Clearfell Encampment (End of Act)	A1_66	0		Talk to The Hooded One -> "Follow the Beast's Trail"
+2	Vastiri Outskirts	A2_1	0		Talk to The Hooded One
+2	Vastiri Outskirts	A2_2	0		Kill Rathbreaker
+2	Vastiri Outskirts	A2_3	0		TP back to start of zone
+2	Vastiri Outskirts	A2_4	0	Uncut Skill Gem Lv5	Talk to Zarka
+2	Vastiri Outskirts	A2_5	0		Enter The Ardura Caravan
+2	The Ardura Caravan	A2_6	0		Talk to Hooded One + Sekhema Asala (×2)
+2	The Ardura Caravan	A2_7	0		Use Desert Map -> travel to Halani Gates
+2	The Ardura Caravan	A2_8	0		Enter Halani Gates -> talk to Sekhema Asala
+2	The Ardura Caravan	A2_9	0		Back to Caravan -> talk to Sekhema Asala
+2	The Ardura Caravan	A2_10	0		Travel to Mawdun Quarry
+2	Mawdun Quarry	A2_11	1	Artificer's Orb	Faridun War Cache near checkpoint
+2	Mawdun Quarry	A2_12	0		Enter Mawdun Mine (follow checkpoints)
+2	Mawdun Mine	A2_13	0	Uncut Skill Gem Lv6	Kill Rudja
+2	Mawdun Mine	A2_14	0		Talk to Risu in cage
+2	Mawdun Mine	A2_15	0		TP back to town
+2	The Ardura Caravan	A2_16	0		Talk to Risu + Sekhema Asala
+2	The Ardura Caravan	A2_17	0		Travel to Traitor's Passage
+2	Traitor's Passage	A2_18	0		Interact with Ancient Seal door + Runic Seals
+2	Traitor's Passage	A2_19	1	Djinn Barya, Uncut Skill Gem Lv6	Kill Balbala, the Traitor
+2	Traitor's Passage	A2_20	1	Random loot	Bell Chest in dead end
+2	Traitor's Passage	A2_21	0		Enter The Halani Gates (stairs up)
+2	The Halani Gates	A2_22	0		Summon Asala to open gates
+2	The Halani Gates	A2_23	0		Kill Jamanra (first encounter)
+2	The Halani Gates	A2_24	0		Stairs down, search checkpoint
+2	The Halani Gates	A2_25	0		TP back to town
+2	The Ardura Caravan	A2_26	0		Talk to Shambrin, Zarka, Sekhema Asala
+2	The Ardura Caravan	A2_27	0	Run later at Lvl 28	Travel to Trial of Sekhemas -> take WP
+2	The Ardura Caravan	A2_28	0		TP back -> travel to Mastodon Badlands
+2	Mastodon Badlands	A2_29	1	Support Gem Lv2	Shrine of Bones (Effigy) near checkpoint
+2	Mastodon Badlands	A2_30	0		Enter The Bone Pits
+2	The Bone Pits	A2_31	0		Kill hyenas until Sun Clan Relic drops
+2	The Bone Pits	A2_32	0		Kill Iktab & Ekbab -> loot Mastodon Tusks
+2	The Bone Pits	A2_33	0		TP back to town
+2	The Ardura Caravan	A2_34	0		Talk to Zarka
+2	The Ardura Caravan	A2_35	0		Travel to Keth
+2	Keth	A2_36	0		Kill snakes until Kabala Clan Relic drops
+2	Keth	A2_37	1	Magic Amulet	Abandoned Prayer (down the stairs)
+2	Keth	A2_38	0	+2 Skill Points	Kill Kabala, Constrictor Queen (the Venom Pit)
+2	Keth	A2_39	0		Enter The Lost City
+2	The Lost City	A2_40	1	Jewel	Kill Ninth Treasure of Keth (the Galleria)
+2	The Lost City	A2_41	1	Spirit Gem Lv7	Golden Tomb
+2	The Lost City	A2_42	0		Enter Buried Shrines
+2	Buried Shrines	A2_43	1	Support Gem (Lesser Jeweller's Orb)	Guarded sarcophagus
+2	Buried Shrines	A2_44	1	Resist Ring	Choose Offering (fire/water/lightning)
+2	Buried Shrines	A2_45	0		Enter The Heart of Keth
+2	The Heart of Keth	A2_46	0		Kill Azarian
+2	The Heart of Keth	A2_47	0	Essence of Water	Talk Water Goddess (Halani) -> Everburning Cinders -> ignite Goddess
+2	The Heart of Keth	A2_48	0		TP back to town
+2	The Ardura Caravan	A2_49	0		Talk to Zarka
+2	The Ardura Caravan	A2_50	0		Travel to Valley of the Titans
+2	Valley of the Titans	A2_51	0		Find 3 Ancient Seals (perimeter)
+2	Valley of the Titans	A2_52	0	+1 Charm Slot + choose buff	Find Medallion (Relic Altar), place both relics
+2	Valley of the Titans	A2_53	0		Enter The Titan Grotto
+2	The Titan Grotto	A2_54	0		Kill Zalmarath, the Colossus -> loot Flame Ruby
+2	The Titan Grotto	A2_55	0		TP back to town
+2	The Ardura Caravan	A2_56	0		Talk to Zarka + Sekhema Asala
+2	The Ardura Caravan	A2_57	0		Travel to Traitor's Passage (don't enter)
+2	The Ardura Caravan	A2_58	0		Sound Horn at top of caravan
+2	The Ardura Caravan	A2_59	0		Talk to Sekhema Asala
+2	The Ardura Caravan	A2_60	0		Travel to Deshar
+2	Deshar	A2_61	0	+2 Skill Points	Find/loot Fallen Dekhara near tower
+2	Deshar	A2_62	0	Backup Djinn Barya (Lvl 28)	Kill 2 Vultures on side area
+2	Deshar	A2_63	1	Artificer's Orb	The Unremembered (skeleton) near checkpoint
+2	Deshar	A2_64	0		Enter Path of Mourning
+2	Path of Mourning	A2_65	1	4 rares + Support Gem Lv2	Shifting Vases / Hushed Urn encounter
+2	Path of Mourning	A2_66	0		Enter The Spires of Deshar
+2	The Spires of Deshar	A2_67	0	+10% Lightning Res	Interact with Sisters of Garukhan shrine
+2	The Spires of Deshar	A2_68	0		Kill Tor Gul
+2	The Spires of Deshar	A2_69	0		TP back to town -> speak with Sekhema Asala (×2)
+2	Trial of the Sekhemas	A2_70	0		On entry, manually pick the Lvl 28 Djinn Barya (Deshar vultures) - not the default Lvl 22 Balbala one
+2	Trial of the Sekhemas	A2_71	0		Set relic affinity to keep your inventory clean
+2	Trial of the Sekhemas	A2_72	0		Room priority: Ritual > Chalice > Hourglass > Gauntlet
+2	Trial of the Sekhemas	A2_73	0	1st Ascendancy	Complete the trial ->
+2	The Dreadnought	A2_74	0		Travel to The Dreadnought
+2	The Dreadnought	A2_75	0		Kill Jamanra, the Abomination (Act Boss)
+2	The Dreadnought	A2_76	0		TP back to town
+2	The Ardura Caravan (End of Act)	A2_77	0		Exit caravan (top left) -> talk Hooded One -> wait animation
+2	The Ardura Caravan (End of Act)	A2_78	0		Back -> talk Sekhema Asala -> "Travel to the Sandswept Marsh"
+3	Sandswept Marsh	A3_1	0		Talk to The Hooded One
+3	Sandswept Marsh	A3_2	1	Skill Gem Lv9	Kill Rootdredge
+3	Sandswept Marsh	A3_3	1	Lesser Jeweller's Orb	Basket at Orok Campsite
+3	Sandswept Marsh	A3_4	1	Magic Ring, Skill Gem Lv9	Hanging tree corpse
+3	Sandswept Marsh	A3_5	0		Enter Ziggurat Encampment
+3	Ziggurat Encampment	A3_6	0		Talk Alva, Oswald, The Hooded One
+3	Ziggurat Encampment	A3_7	0		Lvl 30 flask upgrade from the town vendor (Servi) - increased recovery + charges
+3	Ziggurat Encampment	A3_8	0		Enter Jungle Ruins (top exit)
+3	Jungle Ruins	A3_10	0	+2 Skill Points	Kill Mighty Silverfist
+3	Jungle Ruins	A3_11	0	Rare Belt (choice)	Jungle Grave (ravaged corpse) -> Servi gives
+3	Jungle Ruins	A3_12	1	Guaranteed Rare Gloves	Troubled Camp (Gwendolyn Albright)
+3	Jungle Ruins	A3_14	0		Find WP near Venom Crypts -> Enter The Venom Crypts
+3	The Venom Crypts ⚠	A3_15	1	Guaranteed Lv3 Support	Sarcophagus event
+3	The Venom Crypts ⚠	A3_16	0		Find corpse -> loot Orok Poison -> head to the safe zone A Reprieve
+3	The Venom Crypts ⚠	A3_18	0		TP back to town
+3	Ziggurat Encampment	A3_19	0	PERMANENT CHOICE, Artificer's Orb	Hand Orok Poison to Servi
+3	Ziggurat Encampment	A3_20	0		Head to the Infested Barrens (via the Jungle Ruins for now)
+3	Infested Barrens	A3_21	0		Find/talk Alva, take WP near her
+3	Infested Barrens	A3_22	1	Guaranteed Rare Boots	Troubled Camp (Sebastian Carroway)
+3	Infested Barrens	A3_23	0		Enter Chimeral Wetlands
+3	Chimeral Wetlands	A3_26	1	Guaranteed Rare Armour	Ravaged Camp -> Lost Temple Logbook (reveals the Temple of Chaos) + gold chest
+3	Chimeral Wetlands	A3_27	1	Magic Amulet	Toxic Bloom point of interest (Noxious Behemoth)
+3	Chimeral Wetlands	A3_28	1	Skill Gem Lv9	League mech
+3	Chimeral Wetlands	A3_29	0	2nd Ascendancy	Enter Temple of Chaos -> take WP -> return
+3	Chimeral Wetlands	A3_30	0		Kill Xyclucian, the Chimera -> loot Inscribed Ultimatum
+3	Chimeral Wetlands	A3_31	0		Enter Jiquani's Machinarium behind boss
+3	Trial of Chaos	A3_32	0		Use Inscribed Ultimatum at trial entrance
+3	Trial of Chaos	A3_33	0		Pick favorable mods (avoid lightning runes if low Lightning Res)
+3	Trial of Chaos	A3_34	0	2nd Ascendancy	Complete trial ->
+3	Jiquani's Machinarium	A3_35	0		Summon/talk Alva
+3	Jiquani's Machinarium	A3_36	0		Loot Small Soul Core -> use on Stone Altar next to Alva
+3	Jiquani's Machinarium	A3_37	0		Loot the remaining Small Soul Cores (4 total) - 1 opens Jiquani's Sanctum, 2 for the optional Blackjaw door or a secret loot room
+3	Jiquani's Machinarium	A3_38	0	+10% Fire Res	Open the Blackjaw door -> kill Blackjaw, the Remnant -> use Flame Core
+3	Jiquani's Machinarium	A3_39	0		Open another door -> enter Jiquani's Sanctum
+3	Jiquani's Sanctum	A3_40	0		Summon/talk Alva
+3	Jiquani's Sanctum	A3_41	0		Loot 2 Medium Soul Cores, place in Generators
+3	Jiquani's Sanctum	A3_42	0		Back to start -> click Large Soul Core -> kill Zicoatl, Warden of the Core -> loot core
+3	Jiquani's Sanctum	A3_43	0		TP to the Jungle Ruins
+3	Jungle Ruins (Return)	A3_44	0		Use the Large Soul Core on the Stone Altar -> resurfaces the Matlan Waterways entrance
+3	Jungle Ruins (Return)	A3_45	0		Enter The Matlan Waterways
+3	The Matlan Waterways	A3_46	1	Rare Weapon, Blacksmith's Whetstone	Narag's Hut -> kill Narag of the Vile Word
+3	The Matlan Waterways	A3_47	0		Walk over pressure pads (6-8 per layout) - auto-activate on contact
+3	The Matlan Waterways	A3_48	0		Proceed to end of zone - final section is now pre-drained
+3	The Matlan Waterways	A3_88	1	Unidentified Rare Belt	Ravaged Corpse at the Azak Bog entrance -> summon Servi
+3	The Matlan Waterways	A3_49	0		Take the Azak Bog side entrance (off the Waterways)
+3	Azak Bog	A3_56	1	Ignagduk's Harvest (Fire Res + Rarity)	Flameskin rituals
+3	Azak Bog	A3_57	0	+30 Spirit, Uncut Spirit Gem Lv10	Kill Ignagduk, the Bog Witch -> use Gemrot Skull
+3	Azak Bog	A3_58	0	Charm (choice of 3)	Return Ignagduk's Ghastly Spear to Servi in town
+3	Azak Bog	A3_59	0		TP back to town
+3	Ziggurat Encampment	A3_50	0		Downstairs -> talk Alva
+3	Ziggurat Encampment	A3_51	0		Enter The Drowned City (bottom exit)
+3	The Drowned City	A3_52	0		Find Apex of Filth -> take WP -> return
+3	The Drowned City	A3_53	0		Find The Molten Vault -> take WP -> return
+3	The Drowned City	A3_90	1	Rune drops	Drowned Quarters - hidden rooms/doors with rare monsters, gold & chests
+3	The Drowned City	A3_54	0		TP to The Molten Vault (1st char) or town
+3	The Molten Vault	A3_60	0	Reforging Bench, Uncut Skill Gem Lv10, Artificer's Orb	(1st char) Kill Mektul, the Forgemaster
+3	The Molten Vault	A3_61	0		TP back to town
+3	Ziggurat Encampment	A3_62	0		Talk to Oswald
+3	Ziggurat Encampment	A3_63	0		TP to Apex of Filth
+3	Apex of Filth	A3_64	1	Quality Life/Mana Flasks	Find 3 Mushrooms -> use the Cauldron (Cauldron Keeper)
+3	Apex of Filth	A3_65	0		Kill Queen of Filth -> loot Temple Door Idol
+3	Apex of Filth	A3_66	0		TP back to town
+3	Ziggurat Encampment	A3_67	0		Downstairs -> talk Alva
+3	Ziggurat Encampment	A3_68	0		Door behind her -> enter Temple of Kopec
+3	Temple of Kopec	A3_69	0		Kill Ketzuli, High Priest of the Sun (upstairs)
+3	Temple of Kopec	A3_70	0		Talk Alva, wait for lore
+3	Ziggurat Encampment	A3_71	0		Take the Gateway
+3	Ziggurat Encampment	A3_72	0		Downstairs -> enter Utzaal
+3	Utzaal	A3_73	1		Farm Sacrificial Heart from Vaal Goliaths (canister on shoulder)
+3	Utzaal	A3_76	1		Side doors for idols (sell to Oswald for gold)
+3	Utzaal	A3_77	0		Kill Viper Napuatzi
+3	Utzaal	A3_78	0		Enter Aggorat
+3	Aggorat	A3_79	0		Find Sacrificial Altar (top right of map)
+3	Aggorat	A3_80	0	+2 Skill Points	Place Sacrificial Heart -> stab with Dagger
+3	Aggorat	A3_81	1	Vaal Orb	League mech (Crag Tooth)
+3	Aggorat	A3_82	0		Enter The Black Chambers (top left of map)
+3	The Black Chambers	A3_83	0		Kill Doryani, Royal Thaumaturge (Act Boss)
+3	The Black Chambers	A3_84	0		Wait for loot (~30s)
+3	The Black Chambers	A3_85	0		TP back to town
+3	Ziggurat Encampment (End of Act)	A3_86	0		Talk to Doryani
+3	Ziggurat Encampment (End of Act)	A3_87	0		Talk Doryani again -> Alva -> Hooded One -> Alva
+4	Kingsmarch	A4_1	0		Talk to Doryani
+4	Kingsmarch	A4_2	0		Continue to town, talk to Alva (with Rog)
+4	Kingsmarch	A4_3	0		Talk to Tujen -> accept quest
+4	Kingsmarch	A4_4	0	Unlocks Verisium Anvil	Talk to Farrow -> accept the Runeseeker quest
+4	Kingsmarch	A4_5	0		Talk to Makoru on ship, choose destination
+4	Whakapanu Island FRAG/MATIKI? MAP	A4_6	0	Torn Map (4 in total)	Petrified Pirate on coast
+4	Whakapanu Island FRAG/MATIKI? MAP	A4_7	1	Shark Fin	Shark Pit: Great White One
+4	Whakapanu Island FRAG/MATIKI? MAP	A4_8	1	Support Gem 4	Crabshell Cavern: Clawcrunch
+4	Whakapanu Island FRAG/MATIKI? MAP	A4_9	0		Enter Singing Caverns
+4	Singing Caverns	A4_10	1		Beckoning Clam -> Humming Pearl (give to Rog)
+4	Singing Caverns	A4_11	0	Fragment?	Kill Diamora, Song of Death
+4	Singing Caverns	A4_12	0		Talk to Hooded One, TP to town
+4	Kingsmarch - Hideout	A4_13	0		Talk to Ange -> Shoreline Hideout
+4	Kingsmarch - Hideout	A4_14	0	Hideout + Trading	Clear hideout, talk to Ange
+4	Shrike Island FRAG/MATIKI? MAP	A4_15	0	Torn Map (4 in total)	Corpse Nest (Impaled Karui)
+4	Shrike Island FRAG/MATIKI? MAP	A4_16	0	Fragment?	Kill Scourge of the Skies
+4	Shrike Island FRAG/MATIKI? MAP	A4_17	0		Talk to Hooded One, TP, sail next
+4	Abandoned Prison FRAG/MATIKI?	A4_18	0		Kill mobs until Chapel Key drops
+4	Abandoned Prison FRAG/MATIKI?	A4_19	1		Side areas: Armoury (kill the elite for a Jewel + Blackstone) & Forgotten Cells (loot)
+4	Abandoned Prison FRAG/MATIKI?	A4_20	0	Flask choice	Open Chapel, kill Forael, use Goddess of Justice
+4	Abandoned Prison FRAG/MATIKI?	A4_21	0		Enter Solitary Confinement
+4	Solitary Confinement	A4_22	0	Fragment?	Kill The Prisoner
+4	Solitary Confinement	A4_23	0		Talk to Hooded One, sail to Isle of Kin
+4	Isle of Kin MATIKI? MAP	A4_24	0	Torn Map (4 in total)	Flayed Sailor near shore
+4	Isle of Kin MATIKI? MAP	A4_25	1	Lesser Jeweller's Orb	Doomed Mine - abandoned delving site (Fossilised Formation)
+4	Isle of Kin MATIKI? MAP	A4_26	1	Skill + Support Gem	Beast Pen
+4	Isle of Kin MATIKI? MAP	A4_27	0	Tier 4 Support Gem	Kill Mimok the Enslaved (Beast Pen boss)
+4	Isle of Kin MATIKI? MAP	A4_28	1	Greater Blank Rune	Primal Arena: Blind Beast
+4	Isle of Kin MATIKI? MAP	A4_29	0		Enter Volcanic Warrens
+4	Volcanic Warrens	A4_30	1	Ruby / Topaz Ring	Volcanic Nest: Magma Twins - kill order matters: Lightning first -> Ruby Ring · Fire first -> Topaz Ring
+4	Volcanic Warrens	A4_31	0		Kill Krutog, Lord of Kin (The Tyrant Throne)
+4	Volcanic Warrens	A4_32	0		TP to Kingsmarch
+4	Eye of Hinekora	A4_33	0		Talk to Matiki at the well (he's at the well, not in town), click well
+4	Eye of Hinekora	A4_34	1	Spirit Gem 12	Chest behind waterfall
+4	Eye of Hinekora	A4_35	0		Complete 3 Tests: Fire, Nature, Cold
+4	Eye of Hinekora	A4_36	0	+5% Max Mana	Silent Hall altar (Pay Respects), talk to Navali
+4	Eye of Hinekora	A4_37	0		Enter Halls of the Dead
+4	Halls of the Dead	A4_38	0	+5% Fire/Cold/Lightning Res (recommended)	Trial of Ngakanu (3 tests in clover-leaf), loot Tattoos - choose or +5 Str/Dex/Int
+4	Halls of the Dead	A4_39	0		Fight Yama the White (low life pool - easy stun)
+4	Halls of the Dead	A4_40	0		Enter Trial of Ancestors
+4	Trial of the Ancestors	A4_41	0	+2 Skill Points	Talk to Navali & Hinekora
+4	Trial of the Ancestors	A4_42	0		TP, sail to Kedge Bay
+4	Kedge Bay MAP	A4_43	0	Torn Map (4 in total)	Dead Man's Chest / Smuggler's Stash
+4	Kedge Bay MAP	A4_44	1		Abandoned Ship (loot)
+4	Kedge Bay MAP	A4_45	1		Tidal Cay with Tombgrowl (loot)
+4	Kedge Bay MAP	A4_47	1		Doran, the Deft - challenging, highly mobile Rogue Exile near the entrance (loot)
+4	Kedge Bay MAP	A4_46	0		Enter Journey's End
+4	Journey's End	A4_48	0		Talk to Tujen
+4	Journey's End	A4_49	0		Kill Captain Harlin, loot Verisium
+4	Journey's End	A4_50	0		Talk to Freya Hartlin
+4	Journey's End	A4_51	0		Town -> Dannig -> Verisium Spikes
+4	Journey's End	A4_52	0		Back to Journey's End -> Freya
+4	Journey's End	A4_53	0		Totem -> kill Omniphobia
+4	Journey's End	A4_54	0	+2 Skill Points	Talk to Tujen in town for reward
+4	Plunder's Point	A4_55	0		Give 4 maps to Makoru -> sail -> Dannig -> Expedition -> Deserted Post -> summon Farrow
+4	Arastas	A4_56	0		Missionari Lorandis -> follow -> destroy shield
+4	Arastas	A4_57	1	Evening -> 3 Exalted · Morning -> 3 Regal	Evening / Morning Bells
+4	Arastas	A4_58	0		Kill Torvian -> enter Excavation
+4	The Excavation	A4_59	0		Kill Benedictus (Precursor Forge), talk to Hooded One
+4	The Excavation	A4_60	1		Excavated Cache at the checkpoint (loot)
+4	The Excavation	A4_61	0		TP to Kingsmarch -> sail to Ngakanu
+4	Ngakanu	A4_63	1		Abyss -> Abyssal Depths (loot)
+4	Ngakanu	A4_64	1		Mad Butcher in the large hut (loot)
+4	Ngakanu	A4_62	0		Enter Heart of the Tribe
+4	Heart of the Tribe	A4_65	1		Meeting House in the Heart of the Tribe has chests (loot)
+4	Heart of the Tribe	A4_66	0		Kill Tavakai (Final Act 4 Boss), talk to him
+4	Heart of the Tribe	A4_67	0		Return, talk to Hooded One -> unlocks Interludes

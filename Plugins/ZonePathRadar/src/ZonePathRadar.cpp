@@ -11,6 +11,7 @@
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "lang_en.generated.h"   // once per DLL, after PluginSDK.h
 
+#include "LevelingGuide.h"
 #include "Pathfinder.h"
 #include "ZonePathSettings.h"
 
@@ -42,10 +43,13 @@ public:
             return;
         }
         m_s.Load(DirectoryPath());
+        m_guide.Load(DirectoryPath());
         ctx()->Log.Info("ZonePathRadar enabled");
     }
 
     void OnDisable() override {
+        m_guide.SaveProgress(DirectoryPath());
+        ctx()->Overlay.SetWantsOverlayInput(false);
         m_walkable.Reset();
         m_heights.Reset();
         m_rooms = {};
@@ -55,6 +59,9 @@ public:
         std::vector<ImVec2>().swap(m_dots);
         m_heightFactor = 0.f;
         m_areaId.clear();
+        m_areaName.clear();
+        m_guideZoneIdx = -1;
+        m_manualZoneIdx = -1;
         ctx()->Log.Info("ZonePathRadar disabled");
     }
 
@@ -75,6 +82,20 @@ public:
         ImGui::ColorEdit4(I18n::TrId("color_target_dot"),  &m_s.TargetDotColor.x);
         ImGui::ColorEdit4(I18n::TrId("color_transition"),  &m_s.TransitionColor.x);
         ImGui::ColorEdit4(I18n::TrId("color_walkable"),    &m_s.WalkableColor.x);
+
+        ImGui::Separator();
+        ImGui::Checkbox(I18n::TrId("settings_show_leveling"),   &m_s.ShowLevelingHud);
+        ImGui::Checkbox(I18n::TrId("settings_lock_leveling"),   &m_s.LockLevelingHud);
+        ImGui::Checkbox(I18n::TrId("settings_show_optional"),   &m_s.ShowOptionalSteps);
+        ImGui::Checkbox(I18n::TrId("settings_hide_completed"),  &m_s.HideCompletedSteps);
+        ImGui::SliderFloat(I18n::TrId("settings_hud_alpha"),    &m_s.LevelingHudAlpha, 0.25f, 1.0f, "%.2f");
+        if (ImGui::Button(I18n::TrId("btn_reset_progress"))) {
+            m_guide.ResetProgress();
+            m_guide.SaveProgress(DirectoryPath());
+            m_manualZoneIdx = -1;
+            m_guideZoneIdx = m_guide.FindZoneForArea(m_areaName);
+            m_statusMsg = I18n::Tr("status_progress_reset");
+        }
 
         ImGui::Separator();
         if (ImGui::Button(I18n::TrId("btn_reload_targets"))) {
@@ -99,16 +120,13 @@ public:
     }
 
     void DrawUI() override {
-        if (!HostCompatible() || !ctx()->Game.IsInGame()) return;
+        if (!HostCompatible() || !ctx()->Game.IsInGame()) {
+            ctx()->Overlay.SetWantsOverlayInput(false);
+            return;
+        }
         if (ctx()->ImGuiContext) {
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
         }
-
-        const PluginSDK::MapTransform t = ctx()->Render.GetLargeMapTransform();
-        if (!t.IsVisible) return;
-
-        ImDrawList* dl = ImGui::GetBackgroundDrawList();
-        if (!dl) return;
 
         const bool gridChanged = RefreshTerrainCaches();
         const bool roomsChanged = RefreshAreaRooms();
@@ -116,6 +134,16 @@ public:
             m_forceRescan = false;
             ScanAreaTargets();
         }
+
+        // Keep Leveling HUD updated even when the large map is closed.
+        RefreshAreaNameIfNeeded(gridChanged);
+        DrawLevelingHud();
+
+        const PluginSDK::MapTransform t = ctx()->Render.GetLargeMapTransform();
+        if (!t.IsVisible) return;
+
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        if (!dl) return;
 
         PluginSDK::Entity player;
         m_transitions.clear();
@@ -146,6 +174,7 @@ public:
 
     void SaveSettings() override {
         m_s.Save(DirectoryPath());
+        m_guide.SaveProgress(DirectoryPath());
     }
 
 private:
@@ -477,6 +506,114 @@ private:
         return m_heightFactor;
     }
 
+    void RefreshAreaNameIfNeeded(bool gridChanged) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!gridChanged && !m_areaName.empty() &&
+            (now - m_lastAreaCheck) < std::chrono::milliseconds(500)) {
+            return;
+        }
+        m_lastAreaCheck = now;
+        const auto snap = ctx()->Game.GetSnapshot(PluginSDK::EntityType::AreaTransition);
+        if (!snap.CurrentAreaName.empty() && snap.CurrentAreaName != m_areaName) {
+            m_areaName = snap.CurrentAreaName;
+            m_manualZoneIdx = -1;
+            m_guideZoneIdx = m_guide.FindZoneForArea(m_areaName);
+        }
+    }
+
+    void DrawLevelingHud() {
+        if (!m_s.ShowLevelingHud || !m_guide.Loaded()) {
+            ctx()->Overlay.SetWantsOverlayInput(false);
+            return;
+        }
+        const int activeIdx = (m_manualZoneIdx >= 0) ? m_manualZoneIdx : m_guideZoneIdx;
+        if (activeIdx < 0 || activeIdx >= static_cast<int>(m_guide.Zones().size())) {
+            ctx()->Overlay.SetWantsOverlayInput(false);
+            return;
+        }
+
+        const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
+        ctx()->Overlay.SetWantsOverlayInput(!m_s.LockLevelingHud);
+
+        const LevelingZone& zone = m_guide.Zones()[static_cast<size_t>(activeIdx)];
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoTitleBar |
+                                 ImGuiWindowFlags_NoSavedSettings;
+        if (!interactive) {
+            flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        }
+
+        ImGui::SetNextWindowPos(ImVec2(24.f, 120.f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(280.f, 0.f), ImVec2(420.f, 520.f));
+        ImGui::SetNextWindowBgAlpha(m_s.LevelingHudAlpha);
+
+        if (ImGui::Begin("##ZonePathLevelingHud", nullptr, flags)) {
+            const std::string header = "Act " + std::to_string(zone.Act) + " - " + zone.Name;
+            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", header.c_str());
+
+            if (interactive) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("<##zprev") && activeIdx > 0) {
+                    m_manualZoneIdx = activeIdx - 1;
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton(">##znext") &&
+                    activeIdx + 1 < static_cast<int>(m_guide.Zones().size())) {
+                    m_manualZoneIdx = activeIdx + 1;
+                }
+                if (m_manualZoneIdx >= 0 && m_guideZoneIdx >= 0) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Sync##zsync")) {
+                        m_manualZoneIdx = -1;
+                    }
+                }
+            }
+            ImGui::Separator();
+
+            bool progressDirty = false;
+            for (const auto& step : zone.Steps) {
+                if (step.Optional && !m_s.ShowOptionalSteps) continue;
+                bool done = m_guide.IsCompleted(step.Id);
+                if (done && m_s.HideCompletedSteps) continue;
+
+                ImGui::PushID(step.Id.c_str());
+                if (interactive) {
+                    if (ImGui::Checkbox("##chk", &done)) {
+                        m_guide.SetCompleted(step.Id, done);
+                        progressDirty = true;
+                    }
+                    ImGui::SameLine();
+                } else {
+                    ImGui::TextUnformatted(done ? "[x]" : "[ ]");
+                    ImGui::SameLine();
+                }
+
+                if (step.Optional) {
+                    ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.0f), "[Opt]");
+                    ImGui::SameLine();
+                }
+
+                const ImVec4 textCol = done ? ImVec4(0.50f, 0.55f, 0.50f, 0.85f)
+                                            : ImVec4(0.95f, 0.95f, 0.95f, 1.0f);
+                ImGui::PushStyleColor(ImGuiCol_Text, textCol);
+                ImGui::TextWrapped("%s", step.Text.c_str());
+                ImGui::PopStyleColor();
+
+                if (!step.Reward.empty()) {
+                    ImGui::Indent(22.f);
+                    ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 1.0f), "+ %s", step.Reward.c_str());
+                    ImGui::Unindent(22.f);
+                }
+                ImGui::PopID();
+            }
+
+            if (progressDirty) {
+                m_guide.SaveProgress(DirectoryPath());
+            }
+        }
+        ImGui::End();
+    }
+
     void DrawWalkable(ImDrawList* dl, const PluginSDK::MapTransform& t, float playerZ, float k) {
         if (!std::isfinite(t.ScaleX) || !std::isfinite(t.ScaleY) ||
             t.ScaleX == 0.f || t.ScaleY == 0.f) return;
@@ -508,11 +645,16 @@ private:
     }
 
     ZonePathSettings                      m_s;
+    LevelingGuide                         m_guide;
     PluginSDK::WalkableGridHandle         m_walkable;
     PluginSDK::HeightGridHandle           m_heights;
     PluginSDK::AreaRooms                  m_rooms;
     std::string                           m_areaId;
+    std::string                           m_areaName;
     std::string                           m_statusMsg;
+    int                                   m_guideZoneIdx    = -1;
+    int                                   m_manualZoneIdx   = -1;
+    std::chrono::steady_clock::time_point m_lastAreaCheck{};
     std::vector<TargetEntry>              m_targets;
     std::vector<PluginSDK::Entity>        m_transitions;
     std::vector<WalkPoint>                m_levels[kLevels];

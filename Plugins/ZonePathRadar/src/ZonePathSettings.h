@@ -22,12 +22,18 @@ struct TargetRule {
 };
 
 struct ZonePathSettings {
-    bool  DrawPathLines    = true;
-    bool  DrawTargetLabels = true;
-    bool  UseAutoHeuristic = true;
-    bool  DrawTransitions  = true;
-    bool  DrawWalkable     = false;
-    float LineThickness    = 2.5f;
+    bool  DrawPathLines      = true;
+    bool  DrawTargetLabels   = true;
+    bool  UseAutoHeuristic   = true;
+    bool  DrawTransitions    = true;
+    bool  DrawWalkable       = false;
+    float LineThickness      = 2.5f;
+
+    bool  ShowLevelingHud    = true;
+    bool  LockLevelingHud    = true;
+    bool  ShowOptionalSteps  = true;
+    bool  HideCompletedSteps = false;
+    float LevelingHudAlpha   = 0.78f;
 
     ImVec4 PathLineColor    { 0.10f, 0.95f, 0.45f, 0.95f };
     ImVec4 TargetDotColor   { 1.00f, 0.85f, 0.15f, 1.00f };
@@ -53,8 +59,13 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"DrawTargetLabels\": " << (DrawTargetLabels ? "true" : "false") << ",\n";
     out << "  \"UseAutoHeuristic\": " << (UseAutoHeuristic ? "true" : "false") << ",\n";
     out << "  \"DrawTransitions\": "  << (DrawTransitions  ? "true" : "false") << ",\n";
-    out << "  \"DrawWalkable\": "     << (DrawWalkable     ? "true" : "false") << ",\n";
-    out << "  \"LineThickness\": "    << LineThickness << "\n";
+    out << "  \"DrawWalkable\": "       << (DrawWalkable       ? "true" : "false") << ",\n";
+    out << "  \"LineThickness\": "      << LineThickness << ",\n";
+    out << "  \"ShowLevelingHud\": "    << (ShowLevelingHud    ? "true" : "false") << ",\n";
+    out << "  \"LockLevelingHud\": "    << (LockLevelingHud    ? "true" : "false") << ",\n";
+    out << "  \"ShowOptionalSteps\": "  << (ShowOptionalSteps  ? "true" : "false") << ",\n";
+    out << "  \"HideCompletedSteps\": " << (HideCompletedSteps ? "true" : "false") << ",\n";
+    out << "  \"LevelingHudAlpha\": "   << LevelingHudAlpha << "\n";
     out << "}\n";
 }
 
@@ -80,17 +91,23 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             DrawPathLines    = readBool("DrawPathLines", DrawPathLines);
             DrawTargetLabels = readBool("DrawTargetLabels", DrawTargetLabels);
             UseAutoHeuristic = readBool("UseAutoHeuristic", UseAutoHeuristic);
-            DrawTransitions  = readBool("DrawTransitions", DrawTransitions);
-            DrawWalkable     = readBool("DrawWalkable", DrawWalkable);
+            DrawTransitions    = readBool("DrawTransitions", DrawTransitions);
+            DrawWalkable       = readBool("DrawWalkable", DrawWalkable);
+            ShowLevelingHud    = readBool("ShowLevelingHud", ShowLevelingHud);
+            LockLevelingHud    = readBool("LockLevelingHud", LockLevelingHud);
+            ShowOptionalSteps  = readBool("ShowOptionalSteps", ShowOptionalSteps);
+            HideCompletedSteps = readBool("HideCompletedSteps", HideCompletedSteps);
 
-            const size_t lpos = content.find("\"LineThickness\"");
-            if (lpos != std::string::npos) {
-                const size_t colon = content.find(':', lpos);
-                if (colon != std::string::npos) {
-                    const float v = std::strtof(content.c_str() + colon + 1, nullptr);
-                    if (v >= 1.0f && v <= 10.0f) LineThickness = v;
-                }
-            }
+            auto readFloat = [&](const char* key, float lo, float hi, float& dst) {
+                const size_t fpos = content.find(std::string("\"") + key + "\"");
+                if (fpos == std::string::npos) return;
+                const size_t colon = content.find(':', fpos);
+                if (colon == std::string::npos) return;
+                const float v = std::strtof(content.c_str() + colon + 1, nullptr);
+                if (v >= lo && v <= hi) dst = v;
+            };
+            readFloat("LineThickness", 1.0f, 10.0f, LineThickness);
+            readFloat("LevelingHudAlpha", 0.2f, 1.0f, LevelingHudAlpha);
         }
     }
     LoadRules(directory);

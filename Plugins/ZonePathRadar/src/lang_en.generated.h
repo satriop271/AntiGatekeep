@@ -9,6 +9,7 @@
 inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "btn_dump_zone", "Dump Zone Rooms & TGTs" },
     { "btn_reload_targets", "Reload targets.json" },
+    { "btn_reset_progress", "Reset leveling progress" },
     { "color_path_line", "Path line" },
     { "color_target_dot", "Target marker" },
     { "color_transition", "Area transition" },
@@ -18,9 +19,15 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "settings_draw_paths", "Draw path lines" },
     { "settings_draw_transitions", "Draw nearby area transitions" },
     { "settings_draw_walkable", "Draw walkable grid" },
+    { "settings_hide_completed", "Hide completed steps" },
+    { "settings_hud_alpha", "HUD background opacity" },
     { "settings_line_thickness", "Line thickness" },
+    { "settings_lock_leveling", "Lock HUD (click-through while playing)" },
+    { "settings_show_leveling", "Show leveling guide HUD (Acts 1-4)" },
+    { "settings_show_optional", "Show optional steps" },
     { "status_dump_failed", "Failed to write config/zone_dump.txt." },
     { "status_dump_ok", "Dumped {rooms} rooms and {tgts} TGTs to config/zone_dump.txt." },
+    { "status_progress_reset", "Leveling progress reset." },
     { "status_rules_reloaded", "Reloaded {count} target rules." },
     { "status_summary", "Area: {area} | Targets: {targets} | Rules: {rules}" },
 };
