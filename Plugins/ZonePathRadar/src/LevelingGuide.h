@@ -143,9 +143,20 @@ public:
     int FindZoneForArea(const std::string& areaName) const {
         const std::string norm = NormalizeName(areaName);
         if (norm.empty()) return -1;
+        // Pass 1: exact normalized match.
         int lastMatch = -1;
         for (size_t i = 0; i < m_zones.size(); ++i) {
             if (m_zones[i].NormName == norm) {
+                lastMatch = static_cast<int>(i);
+                if (!IsZoneCompleted(m_zones[i])) return lastMatch;
+            }
+        }
+        if (lastMatch >= 0) return lastMatch;
+        // Pass 2: prefix/substring match (e.g. "Clearfell (Cruel)" -> "clearfell").
+        for (size_t i = 0; i < m_zones.size(); ++i) {
+            if (m_zones[i].NormName.size() < 4) continue;
+            if (norm.find(m_zones[i].NormName) != std::string::npos ||
+                m_zones[i].NormName.find(norm) != std::string::npos) {
                 lastMatch = static_cast<int>(i);
                 if (!IsZoneCompleted(m_zones[i])) return lastMatch;
             }

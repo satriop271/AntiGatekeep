@@ -44,7 +44,7 @@ public:
         }
         m_s.Load(DirectoryPath());
         m_guide.Load(DirectoryPath());
-        ctx()->Log.Info("ZonePathRadar enabled");
+        ctx()->Log.Info(("ZonePathRadar enabled (guide zones=" + std::to_string(m_guide.Zones().size()) + ")").c_str());
     }
 
     void OnDisable() override {
@@ -114,6 +114,15 @@ public:
             { "rules",   std::to_string(m_s.Rules.size()) }
         });
         ImGui::TextUnformatted(summary.c_str());
+        const int activeIdx = (m_manualZoneIdx >= 0) ? m_manualZoneIdx : m_guideZoneIdx;
+        const std::string matchedName =
+            (activeIdx >= 0 && activeIdx < static_cast<int>(m_guide.Zones().size()))
+                ? ("Act " + std::to_string(m_guide.Zones()[static_cast<size_t>(activeIdx)].Act) +
+                   " - " + m_guide.Zones()[static_cast<size_t>(activeIdx)].Name)
+                : "none";
+        const std::string guideDiag = "Guide: " + std::to_string(m_guide.Zones().size()) +
+            " zones | AreaName: \"" + m_areaName + "\" | Match: " + matchedName;
+        ImGui::TextUnformatted(guideDiag.c_str());
         if (!m_statusMsg.empty()) {
             ImGui::TextUnformatted(m_statusMsg.c_str());
         }
@@ -522,9 +531,16 @@ private:
     }
 
     void DrawLevelingHud() {
-        if (!m_s.ShowLevelingHud || !m_guide.Loaded()) {
+        if (!m_s.ShowLevelingHud) {
             ctx()->Overlay.SetWantsOverlayInput(false);
             return;
+        }
+        if (!m_guide.Loaded()) {
+            m_guide.Load(DirectoryPath());
+            if (!m_guide.Loaded()) {
+                ctx()->Overlay.SetWantsOverlayInput(false);
+                return;
+            }
         }
         const int activeIdx = (m_manualZoneIdx >= 0) ? m_manualZoneIdx : m_guideZoneIdx;
         if (activeIdx < 0 || activeIdx >= static_cast<int>(m_guide.Zones().size())) {
@@ -544,7 +560,7 @@ private:
         }
 
         ImGui::SetNextWindowPos(ImVec2(24.f, 120.f), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(280.f, 0.f), ImVec2(420.f, 520.f));
+        ImGui::SetNextWindowSize(ImVec2(320.f, 0.f), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(m_s.LevelingHudAlpha);
 
         if (ImGui::Begin("##ZonePathLevelingHud", nullptr, flags)) {
