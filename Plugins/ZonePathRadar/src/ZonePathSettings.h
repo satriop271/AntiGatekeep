@@ -102,13 +102,14 @@ inline void ZonePathSettings::WriteDefaultRules(const std::filesystem::path& pat
     std::ofstream out(path);
     if (!out.is_open()) return;
     out << "[\n";
-    out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*Exit*\", \"label\": \"Exit\" },\n";
-    out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*Boss*\", \"label\": \"Boss\" },\n";
-    out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*Arena*\", \"label\": \"Arena\" },\n";
-    out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*Waypoint*\", \"label\": \"Waypoint\" },\n";
-    out << "  { \"area\": \"*\", \"kind\": \"tgt\",  \"pattern\": \"*exit*\", \"label\": \"Exit\" },\n";
-    out << "  { \"area\": \"*\", \"kind\": \"tgt\",  \"pattern\": \"*transition*\", \"label\": \"Exit\" },\n";
-    out << "  { \"area\": \"*\", \"kind\": \"tgt\",  \"pattern\": \"*waypoint*\", \"label\": \"Waypoint\" }\n";
+    out << "  { \"area\": \"G1_2\", \"kind\": \"room\", \"pattern\": \"*exit_woods*\", \"label\": \"Grelwood (Next)\" },\n";
+    out << "  { \"area\": \"G1_2\", \"kind\": \"room\", \"pattern\": \"*mud_entrance*\", \"label\": \"Mud Burrow\" },\n";
+    out << "  { \"area\": \"G1_2\", \"kind\": \"room\", \"pattern\": \"*boss_hagwitch*\", \"label\": \"Beira (Boss)\" },\n";
+    out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*exit*\", \"label\": \"Exit\" },\n";
+    out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*entrance*\", \"label\": \"Entrance\" },\n";
+    out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*boss*\", \"label\": \"Boss\" },\n";
+    out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*arena*\", \"label\": \"Arena\" },\n";
+    out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*waypoint*\", \"label\": \"Waypoint\" }\n";
     out << "]\n";
 }
 

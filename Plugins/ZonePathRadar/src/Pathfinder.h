@@ -58,7 +58,7 @@ inline bool IsCellWalkable(const uint8_t* grid, int w, int h, size_t sizeBytes, 
 
 // Finds the nearest walkable cell to (gx, gy) within maxRadius cells.
 inline bool SnapToWalkable(const uint8_t* grid, int w, int h, size_t sizeBytes,
-                           int gx, int gy, int& outX, int& outY, int maxRadius = 28) {
+                           int gx, int gy, int& outX, int& outY, int maxRadius = 120) {
     if (IsCellWalkable(grid, w, h, sizeBytes, gx, gy)) {
         outX = gx;
         outY = gy;
@@ -77,17 +77,22 @@ inline bool SnapToWalkable(const uint8_t* grid, int w, int h, size_t sizeBytes,
     return false;
 }
 
-// 8-directional A* on a 2x downsampled grid (shortcut: step=2 trades 1-cell
-// tight doorways for ~4x faster search; drop kStep to 1 if narrow gaps fail).
+// 8-directional weighted A* on a 2x downsampled grid.
+// Falls back to the closest reachable cell if the goal center sits behind
+// an unwalkable doorway or on a disconnected decorative pocket.
 inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t sizeBytes,
                                     int startX, int startY, int goalX, int goalY,
-                                    int maxExpansions = 120000) {
+                                    int maxExpansions = 250000) {
     std::vector<GridPt> result;
     if (!grid || w <= 0 || h <= 0 || sizeBytes == 0) return result;
 
-    int sx = 0, sy = 0, tx = 0, ty = 0;
+    int sx = 0, sy = 0, tx = goalX, ty = goalY;
     if (!SnapToWalkable(grid, w, h, sizeBytes, startX, startY, sx, sy)) return result;
-    if (!SnapToWalkable(grid, w, h, sizeBytes, goalX, goalY, tx, ty)) return result;
+    // If goal snap fails, keep clamped (goalX, goalY) so closest-reachable fallback still works.
+    if (!SnapToWalkable(grid, w, h, sizeBytes, goalX, goalY, tx, ty)) {
+        tx = std::clamp(goalX, 0, w - 1);
+        ty = std::clamp(goalY, 0, h - 1);
+    }
 
     constexpr int kStep = 2;
     const int cw = (w + kStep - 1) / kStep;
@@ -137,8 +142,9 @@ inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t si
     };
 
     std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
+    const int32_t startH = heuristic(scx, scy);
     gScore[static_cast<size_t>(startIdx)] = 0;
-    open.push({ heuristic(scx, scy), startIdx });
+    open.push({ (startH * 12) / 10, startIdx });
 
     static constexpr int kDx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
     static constexpr int kDy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
@@ -146,6 +152,9 @@ inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t si
 
     int expansions = 0;
     bool found = false;
+    int32_t bestIdx = startIdx;
+    int32_t bestH = startH;
+
     while (!open.empty() && expansions < maxExpansions) {
         const Node cur = open.top();
         open.pop();
@@ -153,11 +162,17 @@ inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t si
         closed[static_cast<size_t>(cur.idx)] = 1;
         if (cur.idx == goalIdx) {
             found = true;
+            bestIdx = goalIdx;
             break;
         }
         ++expansions;
         const int cx = cur.idx % cw;
         const int cy = cur.idx / cw;
+        const int32_t curH = heuristic(cx, cy);
+        if (curH < bestH) {
+            bestH = curH;
+            bestIdx = cur.idx;
+        }
         const int32_t curG = gScore[static_cast<size_t>(cur.idx)];
 
         for (int d = 0; d < 8; ++d) {
@@ -172,23 +187,26 @@ inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t si
             if (ng < gScore[static_cast<size_t>(nIdx)]) {
                 gScore[static_cast<size_t>(nIdx)] = ng;
                 parent[static_cast<size_t>(nIdx)] = cur.idx;
-                open.push({ ng + heuristic(nx, ny), nIdx });
+                const int32_t nh = heuristic(nx, ny);
+                open.push({ ng + (nh * 12) / 10, nIdx });
             }
         }
     }
 
-    if (!found) return result;
+    const int32_t endIdx = found ? goalIdx : bestIdx;
+    if (endIdx == startIdx) return result;
 
-    // Reconstruct path from goal to start, then reverse.
+    // Reconstruct path from endIdx to start, then reverse.
     std::vector<GridPt> raw;
-    for (int cur = goalIdx; cur != -1; cur = parent[static_cast<size_t>(cur)]) {
+    for (int cur = endIdx; cur != -1; cur = parent[static_cast<size_t>(cur)]) {
         raw.push_back({ (cur % cw) * kStep, (cur / cw) * kStep });
         if (cur == startIdx) break;
     }
     std::reverse(raw.begin(), raw.end());
     if (!raw.empty()) {
         raw.front() = { sx, sy };
-        raw.back() = { tx, ty };
+        if (found) raw.back() = { tx, ty };
+        else raw.push_back({ goalX, goalY });
     }
 
     // Simplify collinear consecutive points so AddPolyline stays lightweight.
