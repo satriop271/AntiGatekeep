@@ -34,7 +34,7 @@ struct ZonePathSettings {
     float LineAlpha          = 0.95f;
     float DotRadius          = 5.0f;
     bool  ShowMechanic       = true;
-    bool  DrawMechanicLine   = true;
+    bool  DrawMechanicLine   = false;
 
     bool  AutoHideCampaignInEndgame = true;
     bool  ShowRitualDot      = true;

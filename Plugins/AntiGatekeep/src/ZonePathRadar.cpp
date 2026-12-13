@@ -379,6 +379,8 @@ public:
         m_breaches.clear();
         m_expeditions.clear();
         {
+            const bool inAbyssDepths = ZonePath::WildcardMatch(m_areaId, "*Abyss*");
+            std::vector<PluginSDK::Entity> rawAbyss;
             auto addDedup = [](std::vector<PluginSDK::Entity>& dst, PluginSDK::Entity&& e) {
                 for (const auto& ex : dst) {
                     const float dx = ex.GridPositionX - e.GridPositionX;
@@ -402,9 +404,9 @@ public:
                     } else if ((m_s.ShowRitualDot || m_s.ShowRitualLine) &&
                                (p.find(L"Ritual") != std::wstring::npos || p.find(L"ritual") != std::wstring::npos)) {
                         addDedup(m_rituals, std::move(e));
-                    } else if ((m_s.ShowAbyssDot || m_s.ShowAbyssLine) &&
+                    } else if (!inAbyssDepths && (m_s.ShowAbyssDot || m_s.ShowAbyssLine) &&
                                (p.find(L"Abyss") != std::wstring::npos || p.find(L"abyss") != std::wstring::npos)) {
-                        addDedup(m_abysses, std::move(e));
+                        rawAbyss.push_back(std::move(e));
                     } else if ((m_s.ShowBreachDot || m_s.ShowBreachLine) &&
                                (et == PluginSDK::EntityType::DeliriumSpawner ||
                                 p.find(L"Breach") != std::wstring::npos || p.find(L"breach") != std::wstring::npos ||
@@ -419,7 +421,7 @@ public:
             };
             scanType(PluginSDK::EntityType::OtherImportant);
             const bool wantLeagues = m_s.ShowRitualDot || m_s.ShowRitualLine ||
-                                     m_s.ShowAbyssDot || m_s.ShowAbyssLine ||
+                                     (!inAbyssDepths && (m_s.ShowAbyssDot || m_s.ShowAbyssLine)) ||
                                      m_s.ShowBreachDot || m_s.ShowBreachLine ||
                                      m_s.ShowExpeditionDot || m_s.ShowExpeditionLine;
             if (wantLeagues) {
@@ -431,6 +433,39 @@ public:
             }
             if (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) {
                 scanType(PluginSDK::EntityType::ExpeditionMarker);
+            }
+            // Cluster connected Abyss fissure nodes (<=160 grid cells apart) into 1 marker per Abyss.
+            if (!rawAbyss.empty()) {
+                std::vector<bool> visited(rawAbyss.size(), false);
+                constexpr float kClusterDistSq = 160.f * 160.f;
+                for (size_t i = 0; i < rawAbyss.size(); ++i) {
+                    if (visited[i]) continue;
+                    std::vector<size_t> q = { i };
+                    visited[i] = true;
+                    size_t bestIdx = i;
+                    float bestD2 = (rawAbyss[i].GridPositionX - player.GridPositionX) * (rawAbyss[i].GridPositionX - player.GridPositionX) +
+                                   (rawAbyss[i].GridPositionY - player.GridPositionY) * (rawAbyss[i].GridPositionY - player.GridPositionY);
+                    for (size_t head = 0; head < q.size(); ++head) {
+                        const auto& cur = rawAbyss[q[head]];
+                        for (size_t j = 0; j < rawAbyss.size(); ++j) {
+                            if (visited[j]) continue;
+                            const float dx = cur.GridPositionX - rawAbyss[j].GridPositionX;
+                            const float dy = cur.GridPositionY - rawAbyss[j].GridPositionY;
+                            if (dx * dx + dy * dy <= kClusterDistSq) {
+                                visited[j] = true;
+                                q.push_back(j);
+                                const float pdx = rawAbyss[j].GridPositionX - player.GridPositionX;
+                                const float pdy = rawAbyss[j].GridPositionY - player.GridPositionY;
+                                const float d2 = pdx * pdx + pdy * pdy;
+                                if (d2 < bestD2) {
+                                    bestD2 = d2;
+                                    bestIdx = j;
+                                }
+                            }
+                        }
+                    }
+                    m_abysses.push_back(std::move(rawAbyss[bestIdx]));
+                }
             }
         }
 
@@ -696,14 +731,18 @@ private:
         if (m_rooms.Ready) {
             // Always detect full-map static League rooms (e.g. */Leagues/Conquerors/* chest,
             // */Leagues/StoneCircle/*) so they appear immediately across the whole map!
-            for (const auto& room : m_rooms.Rooms) {
-                if (ZonePath::WildcardMatch(room.Name, "*/Leagues/*")) {
-                    const std::string lbl = ZonePath::WildcardMatch(room.Name, "*Conquerors*")
-                        ? "League Chest"
-                        : (ZonePath::WildcardMatch(room.Name, "*StoneCircle*")
-                            ? "Stone Circle"
-                            : PrettyRoomLabel(room.Name));
-                    AddTargetDeduped(lbl, room.Name, static_cast<int>(room.GridX), static_cast<int>(room.GridY));
+            // Skip inside Abyssal Depths (whose entire tileset lives under */Leagues/Abyss/*).
+            if (!ZonePath::WildcardMatch(m_areaId, "*Abyss*")) {
+                for (const auto& room : m_rooms.Rooms) {
+                    if (ZonePath::WildcardMatch(room.Name, "*/Leagues/*") &&
+                        !ZonePath::WildcardMatch(room.Name, "*/Leagues/Abyss/*")) {
+                        const std::string lbl = ZonePath::WildcardMatch(room.Name, "*Conquerors*")
+                            ? "League Chest"
+                            : (ZonePath::WildcardMatch(room.Name, "*StoneCircle*")
+                                ? "Stone Circle"
+                                : PrettyRoomLabel(room.Name));
+                        AddTargetDeduped(lbl, room.Name, static_cast<int>(room.GridX), static_cast<int>(room.GridY));
+                    }
                 }
             }
 
