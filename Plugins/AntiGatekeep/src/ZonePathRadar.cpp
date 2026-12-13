@@ -160,7 +160,7 @@ public:
             expChanged |= ImGui::SliderFloat(I18n::TrId("settings_exp_min_div"), &m_s.ExpMinDivPriority, 0.0f, 10.0f, "%.1f Div");
             if (expChanged) m_lastExpPlanTime = {};
             ImGui::TextDisabled("Detonator: %s | Planned bombs: %d | Radar weights: %d runes",
-                m_expPlan.HasDetonator ? "found" : "none",
+                m_expDetSource.c_str(),
                 static_cast<int>(m_expPlan.Bombs.size()),
                 static_cast<int>(m_radarRuneWeights.size()));
         }
@@ -1243,6 +1243,50 @@ private:
         for (const auto& r : roomRows) {
             out << std::fixed << std::setprecision(1)
                 << "dist=" << r.dist << " grid=(" << r.x << "," << r.y << ") " << r.name << "\n";
+        }
+
+        // Dump Expedition / Runeshape / NPC entities for exact path debugging.
+        struct EntRow { float dist; float x; float y; int type; std::string path; };
+        std::vector<EntRow> expEnts;
+        const PluginSDK::EntityType dumpTypes[] = {
+            PluginSDK::EntityType::OtherImportant,
+            PluginSDK::EntityType::NPC,
+            PluginSDK::EntityType::Renderable,
+            PluginSDK::EntityType::Unidentified,
+            PluginSDK::EntityType::ExpeditionMarker,
+            PluginSDK::EntityType::ExpeditionRemnant,
+            PluginSDK::EntityType::Chest
+        };
+        for (auto et : dumpTypes) {
+            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            for (const auto& e : s.Entities) {
+                if (!e.IsValid) continue;
+                const auto& wp = e.Path;
+                const bool match = (et == PluginSDK::EntityType::ExpeditionMarker ||
+                                    et == PluginSDK::EntityType::ExpeditionRemnant ||
+                                    wp.find(L"Expedition") != std::wstring::npos ||
+                                    wp.find(L"expedition") != std::wstring::npos ||
+                                    wp.find(L"Detonator") != std::wstring::npos ||
+                                    wp.find(L"detonator") != std::wstring::npos ||
+                                    wp.find(L"Explosive") != std::wstring::npos ||
+                                    wp.find(L"Rune") != std::wstring::npos ||
+                                    wp.find(L"Dannig") != std::wstring::npos ||
+                                    wp.find(L"Tujen") != std::wstring::npos ||
+                                    wp.find(L"Gwennen") != std::wstring::npos ||
+                                    wp.find(L"Rog") != std::wstring::npos);
+                if (!match) continue;
+                std::string ap;
+                ap.reserve(wp.size());
+                for (wchar_t wc : wp) ap.push_back(wc < 128 ? static_cast<char>(wc) : '?');
+                expEnts.push_back({ std::hypot(e.GridPositionX - px, e.GridPositionY - py),
+                                    e.GridPositionX, e.GridPositionY, static_cast<int>(e.EntityType), std::move(ap) });
+            }
+        }
+        std::sort(expEnts.begin(), expEnts.end(), [](const EntRow& a, const EntRow& b) { return a.dist < b.dist; });
+        out << "\n=== EXPEDITION / RUNESHAPE ENTITIES (" << expEnts.size() << ", nearest first) ===\n";
+        for (const auto& r : expEnts) {
+            out << std::fixed << std::setprecision(1)
+                << "dist=" << r.dist << " type=" << r.type << " grid=(" << r.x << "," << r.y << ") " << r.path << "\n";
         }
 
         std::vector<DumpRow> tgtRows;
@@ -2396,9 +2440,10 @@ private:
         }
         m_lastExpPlanTime = now;
         m_expPlan = ExpPlan::Result{};
+        m_expDetSource = "none";
 
-        // Locate Detonator (preferred) or Expedition NPC as chain origin.
-        bool hasDet = false;
+        // Locate Detonator (prio 3) -> Expedition NPC (prio 2) -> ExpeditionMarker (prio 1).
+        int detPrio = 0;
         PluginSDK::Entity detEnt;
         std::vector<ExpPlan::Node> nodes;
         std::unordered_set<uint64_t> seenIds;
@@ -2415,20 +2460,34 @@ private:
             const uint64_t eid = static_cast<uint64_t>(e.Id);
             const auto& p = e.Path;
 
-            if (p.find(L"Detonator") != std::wstring::npos) {
-                detEnt = e;
-                hasDet = true;
+            if (p.find(L"Detonator") != std::wstring::npos ||
+                p.find(L"detonator") != std::wstring::npos ||
+                (p.find(L"Expedition") != std::wstring::npos && p.find(L"Explosive") != std::wstring::npos)) {
+                if (detPrio < 3) {
+                    detEnt = e;
+                    detPrio = 3;
+                    m_expDetSource = "detonator";
+                }
                 return;
             }
-            if (!hasDet && e.EntityType == PluginSDK::EntityType::NPC &&
+            if (e.EntityType == PluginSDK::EntityType::NPC &&
                 (p.find(L"Expedition") != std::wstring::npos ||
                  p.find(L"Dannig") != std::wstring::npos ||
                  p.find(L"Tujen") != std::wstring::npos ||
                  p.find(L"Gwennen") != std::wstring::npos ||
                  p.find(L"Rog") != std::wstring::npos)) {
-                detEnt = e;
-                hasDet = true;
+                if (detPrio < 2) {
+                    detEnt = e;
+                    detPrio = 2;
+                    m_expDetSource = "npc";
+                }
                 return;
+            }
+            if (detPrio < 1 && p.find(L"ExpeditionMarker") != std::wstring::npos &&
+                p.find(L"Chest") == std::wstring::npos && p.find(L"Crack") == std::wstring::npos) {
+                detEnt = e;
+                detPrio = 1;
+                m_expDetSource = "marker";
             }
 
             if (seenIds.count(eid)) return;
@@ -2496,18 +2555,43 @@ private:
         };
         scanForExp(PluginSDK::EntityType::OtherImportant);
         scanForExp(PluginSDK::EntityType::NPC);
+        scanForExp(PluginSDK::EntityType::Renderable);
+        scanForExp(PluginSDK::EntityType::Unidentified);
         scanForExp(PluginSDK::EntityType::ExpeditionRemnant);
         scanForExp(PluginSDK::EntityType::ExpeditionMarker);
         scanForExp(PluginSDK::EntityType::Chest);
 
-        if (!hasDet || nodes.empty()) return;
+        if (nodes.empty()) return;
+
+        float detGX = detEnt.GridPositionX, detGY = detEnt.GridPositionY, detTZ = detEnt.TerrainHeight;
+        float detWX = detEnt.WorldX, detWY = detEnt.WorldY, detWZ = detEnt.WorldZ;
+        if (detPrio == 0) {
+            // Fallback anchor: nearest Expedition node to player so chain still renders.
+            const PluginSDK::Entity pl = ctx()->Entities.GetPlayer();
+            size_t nearI = 0;
+            float bestD2 = 1e30f;
+            for (size_t i = 0; i < nodes.size(); ++i) {
+                const float dx = nodes[i].GridX - (pl.IsValid ? pl.GridPositionX : 0.f);
+                const float dy = nodes[i].GridY - (pl.IsValid ? pl.GridPositionY : 0.f);
+                const float d2 = dx * dx + dy * dy;
+                if (d2 < bestD2) { bestD2 = d2; nearI = i; }
+            }
+            detGX = nodes[nearI].GridX;
+            detGY = nodes[nearI].GridY;
+            detTZ = nodes[nearI].TerrainZ;
+            const float scale = (pl.IsValid && pl.GridPositionX > 1.f && pl.WorldX > 1.f)
+                ? (pl.WorldX / pl.GridPositionX) : (250.f / 23.f);
+            detWX = detGX * scale;
+            detWY = detGY * scale;
+            detWZ = detTZ;
+            m_expDetSource = "fallback";
+        }
 
         ExpPlan::Config cfg;
         cfg.Charges     = m_s.ExpCharges;
         cfg.PlaceDist   = m_s.ExpPlaceDist;
         cfg.BlastRadius = m_s.ExpBlastRadius;
-        m_expPlan = ExpPlan::SolveChain(detEnt.GridPositionX, detEnt.GridPositionY, detEnt.TerrainHeight,
-                                        detEnt.WorldX, detEnt.WorldY, detEnt.WorldZ, nodes, cfg);
+        m_expPlan = ExpPlan::SolveChain(detGX, detGY, detTZ, detWX, detWY, detWZ, nodes, cfg);
     }
 
     void DrawExpeditionPlanOnMap(ImDrawList* dl, float playerZ) const {
@@ -2609,6 +2693,7 @@ private:
     std::unordered_set<uint64_t>          m_expandedRuneshapes;
     std::unordered_map<std::string, float> m_radarRuneWeights;
     ExpPlan::Result                       m_expPlan;
+    std::string                           m_expDetSource = "none";
     std::chrono::steady_clock::time_point m_lastExpPlanTime{};
     bool                                  m_isEndgame = false;
     std::vector<WalkPoint>                m_levels[kLevels];
