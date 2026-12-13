@@ -1,5 +1,5 @@
 """Fetch and parse Acts 1-4 from domistae/poe2-leveling + RePoE2 WorldAreas IDs
-into Plugins/ZonePathRadar/resources/leveling_guide.tsv.
+into Plugins/AntiGatekeep/resources/leveling_guide.tsv.
 
 TSV columns (7 columns, no tabs/newlines inside fields):
     act\tarea_ids\tzone\tstep_id\toptional\treward\ttext
@@ -115,7 +115,7 @@ def resolve_ids(act_num: int, zone: str, by_act_name: dict[tuple[int, str], list
 
 def main() -> None:
     by_act_name, by_name = load_world_area_map()
-    out_path = pathlib.Path(__file__).resolve().parent.parent / "Plugins" / "ZonePathRadar" / "resources" / "leveling_guide.tsv"
+    out_path = pathlib.Path(__file__).resolve().parent.parent / "Plugins" / "AntiGatekeep" / "resources" / "leveling_guide.tsv"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     all_rows: list[tuple[int, str, str, str, int, str, str]] = []
     unmatched: set[tuple[int, str]] = set()

@@ -18,11 +18,11 @@ try {
     & $msbuild 'AntiGatekeep.sln' /p:Configuration=Release /p:Platform=x64 /m /v:minimal
     if ($LASTEXITCODE -ne 0) { throw 'MSBuild failed' }
 
-    $dst = Join-Path $TargetRoot 'Plugins\AntiGatekeep'
+    $dst = Join-Path $TargetRoot 'Plugins/AntiGatekeep'
     New-Item -ItemType Directory -Force -Path (Join-Path $dst 'lang'), (Join-Path $dst 'resources') | Out-Null
-    Copy-Item 'x64\Release\Plugins\AntiGatekeep\AntiGatekeep.dll' $dst -Force
-    Copy-Item 'Plugins\AntiGatekeep\lang\*.json' (Join-Path $dst 'lang') -Force
-    Copy-Item 'Plugins\AntiGatekeep\resources\*' (Join-Path $dst 'resources') -Force
+    Copy-Item 'x64/Release/Plugins/AntiGatekeep/AntiGatekeep.dll' $dst -Force
+    Copy-Item 'Plugins/AntiGatekeep/lang/*.json' (Join-Path $dst 'lang') -Force
+    Copy-Item 'Plugins/AntiGatekeep/resources/*' (Join-Path $dst 'resources') -Force
     Write-Host "Installed updated AntiGatekeep.dll -> $dst" -ForegroundColor Green
 } finally {
     Pop-Location

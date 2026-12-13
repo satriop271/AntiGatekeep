@@ -1,5 +1,5 @@
 """Fetch and convert Lailloken/Exile-UI's PoE2 Acts 1-4 speedrun guide into
-Plugins/ZonePathRadar/resources/leveling_guide.tsv.
+Plugins/AntiGatekeep/resources/leveling_guide.tsv.
 
 TSV columns (7 columns, matching LevelingGuide.h):
     act\tarea_ids\tzone\tstep_id\toptional\treward\ttext
@@ -162,7 +162,7 @@ def main() -> None:
             cur_aid = next_aid
         print(f"Act {act_num}: {page_count} zone visits parsed")
 
-    out_path = pathlib.Path(__file__).resolve().parent.parent / "Plugins" / "ZonePathRadar" / "resources" / "leveling_guide.tsv"
+    out_path = pathlib.Path(__file__).resolve().parent.parent / "Plugins" / "AntiGatekeep" / "resources" / "leveling_guide.tsv"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8", newline="\n") as f:
         for act, area_ids, zone, step_id, opt, reward, text in out_rows:

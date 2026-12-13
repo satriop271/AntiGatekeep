@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates Plugins/ZonePathRadar/resources/leveling_guide_angormus.tsv
+"""Generates Plugins/AntiGatekeep/resources/leveling_guide_angormus.tsv
 based on Angormus's PoE 2 Acts 1-4 speedrun guide (routing, skips, boss tricks,
 buffs, rewards & vendor breakpoints — layout/wall-hug directions stripped for radar).
 """
@@ -500,7 +500,7 @@ VISITS = [
 
 
 def main() -> None:
-    out_path = Path(__file__).resolve().parent.parent / "Plugins" / "ZonePathRadar" / "resources" / "leveling_guide_angormus.tsv"
+    out_path = Path(__file__).resolve().parent.parent / "Plugins" / "AntiGatekeep" / "resources" / "leveling_guide_angormus.tsv"
     rows = []
     seen_ids = set()
     step_num = 0

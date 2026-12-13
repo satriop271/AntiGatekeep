@@ -28,17 +28,18 @@ jobs:
       - name: Package AntiGatekeep.zip
         shell: pwsh
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP "pkg\Plugins\AntiGatekeep"
+          $pkgRoot = Join-Path $env:RUNNER_TEMP "pkg"
+          $stage = Join-Path $pkgRoot "Plugins/AntiGatekeep"
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "lang") | Out-Null
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "resources") | Out-Null
-          Copy-Item "x64\Release\Plugins\AntiGatekeep\AntiGatekeep.dll" $stage
-          Copy-Item "Plugins\AntiGatekeep\lang\*.json" (Join-Path $stage "lang")
-          Copy-Item "Plugins\AntiGatekeep\resources\*" (Join-Path $stage "resources")
-          if (Test-Path "Plugins\AntiGatekeep\config\targets.json") {
+          Copy-Item "x64/Release/Plugins/AntiGatekeep/AntiGatekeep.dll" $stage
+          Copy-Item "Plugins/AntiGatekeep/lang/*.json" (Join-Path $stage "lang")
+          Copy-Item "Plugins/AntiGatekeep/resources/*" (Join-Path $stage "resources")
+          if (Test-Path "Plugins/AntiGatekeep/config/targets.json") {
             New-Item -ItemType Directory -Force -Path (Join-Path $stage "config") | Out-Null
-            Copy-Item "Plugins\AntiGatekeep\config\targets.json" (Join-Path $stage "config")
+            Copy-Item "Plugins/AntiGatekeep/config/targets.json" (Join-Path $stage "config")
           }
-          Compress-Archive -Path (Join-Path $env:RUNNER_TEMP "pkg\Plugins") -DestinationPath "AntiGatekeep.zip" -Force
+          python -c "import pathlib, zipfile; root = pathlib.Path(r'$pkgRoot'); z = zipfile.ZipFile('AntiGatekeep.zip', 'w', zipfile.ZIP_DEFLATED); [z.write(p, p.relative_to(root).as_posix()) for p in sorted(root.rglob('*')) if p.is_file()]; z.close()"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
