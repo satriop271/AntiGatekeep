@@ -2047,8 +2047,8 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 }
 
 POEFIXER_PLUGIN_INFO(
-    "ZonePathRadar",
-    "Zone Path Radar",
+    "AntiGatekeep",
+    "AntiGatekeep",
     "1.0.0",
-    "Custom",
-    "Draws full-map A* pathing lines to zone exits, rooms and TGT targets on the large map.")
+    "satriop271",
+    "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")

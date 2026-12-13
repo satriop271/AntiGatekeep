@@ -1,4 +1,4 @@
-# Builds Release|x64 ZonePathRadar.dll locally and copies it to Exile-UI-main.
+# Builds Release|x64 AntiGatekeep.dll locally and copies it to Exile-UI-main.
 param(
     [string]$TargetRoot = 'E:\1\Exile-UI-main'
 )
@@ -13,17 +13,17 @@ if (-not $msbuild) {
 
 Push-Location $root
 try {
-    python tools/plugin_i18n/gen.py --gate Plugins/ZonePathRadar
+    python tools/plugin_i18n/gen.py --gate Plugins/AntiGatekeep
     if ($LASTEXITCODE -ne 0) { throw 'i18n gate failed' }
-    & $msbuild 'ZonePathRadar.sln' /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+    & $msbuild 'AntiGatekeep.sln' /p:Configuration=Release /p:Platform=x64 /m /v:minimal
     if ($LASTEXITCODE -ne 0) { throw 'MSBuild failed' }
 
-    $dst = Join-Path $TargetRoot 'Plugins\ZonePathRadar'
+    $dst = Join-Path $TargetRoot 'Plugins\AntiGatekeep'
     New-Item -ItemType Directory -Force -Path (Join-Path $dst 'lang'), (Join-Path $dst 'resources') | Out-Null
-    Copy-Item 'x64\Release\Plugins\ZonePathRadar\ZonePathRadar.dll' $dst -Force
-    Copy-Item 'Plugins\ZonePathRadar\lang\*.json' (Join-Path $dst 'lang') -Force
-    Copy-Item 'Plugins\ZonePathRadar\resources\*' (Join-Path $dst 'resources') -Force
-    Write-Host "Installed updated ZonePathRadar.dll -> $dst" -ForegroundColor Green
+    Copy-Item 'x64\Release\Plugins\AntiGatekeep\AntiGatekeep.dll' $dst -Force
+    Copy-Item 'Plugins\AntiGatekeep\lang\*.json' (Join-Path $dst 'lang') -Force
+    Copy-Item 'Plugins\AntiGatekeep\resources\*' (Join-Path $dst 'resources') -Force
+    Write-Host "Installed updated AntiGatekeep.dll -> $dst" -ForegroundColor Green
 } finally {
     Pop-Location
 }
