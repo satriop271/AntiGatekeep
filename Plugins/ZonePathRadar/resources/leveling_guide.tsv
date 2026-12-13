@@ -1,291 +1,376 @@
-1	G1_1	Riverbank	A1_1	0		Talk to Wounded Man, equip starter weapon
-1	G1_1	Riverbank	A1_2	0		Loot Large Chests, equip items + skills
-1	G1_1	Riverbank	A1_3	0		Kill The Bloated Miller
-1	G1_1	Riverbank	A1_4	0		Enter Clearfell Encampment behind boss
-1	G1_town	Clearfell Encampment	A1_5	0	Skill Gem Lv1	Talk to Renly
-1	G1_town	Clearfell Encampment	A1_6	0		Enter Clearfell
-1	G1_2	Clearfell	A1_8	0	+10% Cold Res	Kill Beira of the Rotten Pack (north)
-1	G1_2	Clearfell	A1_9	1	Skill Gem Lv2	Mud Burrow -> The Devourer
-1	G1_2	Clearfell	A1_10	1	Skill Gem Lv1	Abandoned Stash (inside the Mysterious Campsite)
-1	G1_2	Clearfell	A1_11	0		Enter The Grelwood
-1	G1_4	The Grelwood	A1_12	0		Find/summon/talk Una
-1	G1_4	The Grelwood	A1_13	0		Take waypoint
-1	G1_4	The Grelwood	A1_14	0		Enter Grim Tangle -> take WP -> return
-1	G1_4	The Grelwood	A1_15	0		Enter The Red Vale -> take WP -> return
-1	G1_4	The Grelwood	A1_16	1	Skill Gem Lv2	Kill Gerung, the Brambleghast
-1	G1_4	The Grelwood	A1_17	1	Support Gem Lv1	Hut with Cauldron (medium life + mana flasks) -> Areagne
-1	G1_4	The Grelwood	A1_18	0		Enter The Red Vale
-1	G1_5	The Red Vale	A1_19	0		Find 3 Obelisks of Rust, loot Runed Girdle each
-1	G1_5	The Red Vale	A1_20	0	Skill Gem Lv3	The Rust King spawns on last obelisk
-1	G1_5	The Red Vale	A1_21	0		TP back to town
-1	G1_town	Clearfell Encampment	A1_22	0		Talk to Renly, get Runed Spikes
-1	G1_town	Clearfell Encampment	A1_23	0		TP to Grelwood
-1	G1_4	The Grelwood (Return)	A1_24	0		Activate 3 Runic Seals
-1	G1_4	The Grelwood (Return)	A1_25	0		Talk to Una
-1	G1_4	The Grelwood (Return)	A1_26	0		TP back to town
-1	G1_town	Clearfell Encampment	A1_27	0		Talk to Una
-1	G1_town	Clearfell Encampment	A1_28	0		TP to Grim Tangle
-1	G1_6	Grim Tangle	A1_29	1	Support Gem	Kill Ervig, the Rotted Druid
-1	G1_6	Grim Tangle	A1_30	0		Enter Cemetery of the Eternals
-1	G1_7	Cemetery of the Eternals	A1_31	0		Talk to Lachlann the Lost
-1	G1_7	Cemetery of the Eternals	A1_32	1	Iron or Lazuli Ring	Ancient Ruins (sarcophagus near checkpoint)
-1	G1_7	Cemetery of the Eternals	A1_33	0		Mausoleum of the Praetor -> Draven -> Draven's Memorial Key Piece, TP back
-1	G1_7	Cemetery of the Eternals	A1_34	1	Support Gem 1, Loot, Gold	Mausoleum of the Praetor - Forgotten Riches hidden cache
-1	G1_7	Cemetery of the Eternals	A1_35	0		Tomb of the Consort -> Asinia -> Asinia's Memorial Key Piece, TP back
-1	G1_7	Cemetery of the Eternals	A1_67	1	Support Gem Lv1	Haunted Treasure secret
-1	G1_7	Cemetery of the Eternals	A1_36	0		Open Memorial Gate next to Lachlann
-1	G1_7	Cemetery of the Eternals	A1_37	0	Skill Gem Lv3	Kill Lachlann, loot Ring
-1	G1_7	Cemetery of the Eternals	A1_38	0	WP	Exit to Hunting Grounds - take Waypoint
-1	G1_7	Cemetery of the Eternals	A1_39	0		TP to town
-1	G1_town	Clearfell Encampment	A1_40	0		Talk to Finn, Una, The Hooded One
-1	G1_11	Hunting Grounds	A1_42	1		Talk to Delwyn - starts the wisp mechanic only
-1	G1_11	Hunting Grounds	A1_43	0	+2 Skill Points	Kill The Crowbell
-1	G1_11	Hunting Grounds	A1_44	0		Enter Freythorn -> take WP -> return
-1	G1_11	Hunting Grounds	A1_45	0		Enter Ogham Farmlands -> take WP -> return
-1	G1_11	Hunting Grounds	A1_46	0	Support Gem Lv1	Small ritual event (not near the start of the zone) - do this one, it spawns the locust trail
-1	G1_11	Hunting Grounds	A1_47	0		TP to Freythorn
-1	G1_12	Freythorn	A1_48	0		Activate 3 small Ritual Altars
-1	G1_12	Freythorn	A1_49	0	+30 Spirit, Spirit Gem Lv4 (Persistent Buff)	Big Ritual Altar -> kill The King in the Mists
-1	G1_12	Freythorn	A1_50	1	Ruby/Sapphire/Topaz Charm	Ominous Altars -> cleanse, then claim a Charm from Finn in town
-1	G1_12	Freythorn	A1_51	0		TP to Ogham Farmlands
-1	G1_13_1	Ogham Farmlands	A1_52	0	+2 Skill Points	Una's Lute Box in house near checkpoint -> Una's Lute
-1	G1_13_1	Ogham Farmlands	A1_53	1	Skill Gem Lv4	Rare dogs in crop circle
-1	G1_13_1	Ogham Farmlands	A1_54	0		Enter Ogham Village
-1	G1_13_2	Ogham Village	A1_55	0	Salvage Bench	(1st char) Smithing Tools in house
-1	G1_13_2	Ogham Village	A1_56	1	Blank Rune + Artificer's Orb	Blacksmith's Chest same house
-1	G1_13_2	Ogham Village	A1_57	0	Support Gem Lv1	Kill The Executioner
-1	G1_13_2	Ogham Village	A1_58	0		Upstairs -> Lever -> talk to Leitis
-1	G1_13_2	Ogham Village	A1_59	0		Enter The Manor Ramparts
-1	G1_14	The Manor Ramparts	A1_60	1	Support Gem Lv1	Gallows secret (rope on hanging man, near checkpoint)
-1	G1_14	The Manor Ramparts	A1_61	0		Enter Ogham Manor
-1	G1_15	Ogham Manor	A1_62	0	+20 Max Life	Kill Candlemass (1st floor)
-1	G1_15	Ogham Manor	A1_63	0		Downstairs -> kill Geonor (Act Boss)
-1	G1_15	Ogham Manor	A1_64	0		TP back to town
-1	G1_town	Clearfell Encampment (End of Act)	A1_65	0		Talk to all NPCs
-1	G1_town	Clearfell Encampment (End of Act)	A1_66	0		Talk to The Hooded One -> "Follow the Beast's Trail"
-2	G2_1	Vastiri Outskirts	A2_1	0		Talk to The Hooded One
-2	G2_1	Vastiri Outskirts	A2_2	0		Kill Rathbreaker
-2	G2_1	Vastiri Outskirts	A2_3	0		TP back to start of zone
-2	G2_1	Vastiri Outskirts	A2_4	0	Uncut Skill Gem Lv5	Talk to Zarka
-2	G2_1	Vastiri Outskirts	A2_5	0		Enter The Ardura Caravan
-2	G2_town	The Ardura Caravan	A2_6	0		Talk to Hooded One + Sekhema Asala (×2)
-2	G2_town	The Ardura Caravan	A2_7	0		Use Desert Map -> travel to Halani Gates
-2	G2_town	The Ardura Caravan	A2_8	0		Enter Halani Gates -> talk to Sekhema Asala
-2	G2_town	The Ardura Caravan	A2_9	0		Back to Caravan -> talk to Sekhema Asala
-2	G2_town	The Ardura Caravan	A2_10	0		Travel to Mawdun Quarry
-2	G2_10_1	Mawdun Quarry	A2_11	1	Artificer's Orb	Faridun War Cache near checkpoint
-2	G2_10_1	Mawdun Quarry	A2_12	0		Enter Mawdun Mine (follow checkpoints)
-2	G2_10_2	Mawdun Mine	A2_13	0	Uncut Skill Gem Lv6	Kill Rudja
-2	G2_10_2	Mawdun Mine	A2_14	0		Talk to Risu in cage
-2	G2_10_2	Mawdun Mine	A2_15	0		TP back to town
-2	G2_town	The Ardura Caravan	A2_16	0		Talk to Risu + Sekhema Asala
-2	G2_town	The Ardura Caravan	A2_17	0		Travel to Traitor's Passage
-2	G2_2	Traitor's Passage	A2_18	0		Interact with Ancient Seal door + Runic Seals
-2	G2_2	Traitor's Passage	A2_19	1	Djinn Barya, Uncut Skill Gem Lv6	Kill Balbala, the Traitor
-2	G2_2	Traitor's Passage	A2_20	1	Random loot	Bell Chest in dead end
-2	G2_2	Traitor's Passage	A2_21	0		Enter The Halani Gates (stairs up)
-2	G2_3|G2_3a|G2_3s	The Halani Gates	A2_22	0		Summon Asala to open gates
-2	G2_3|G2_3a|G2_3s	The Halani Gates	A2_23	0		Kill Jamanra (first encounter)
-2	G2_3|G2_3a|G2_3s	The Halani Gates	A2_24	0		Stairs down, search checkpoint
-2	G2_3|G2_3a|G2_3s	The Halani Gates	A2_25	0		TP back to town
-2	G2_town	The Ardura Caravan	A2_26	0		Talk to Shambrin, Zarka, Sekhema Asala
-2	G2_town	The Ardura Caravan	A2_27	0	Run later at Lvl 28	Travel to Trial of Sekhemas -> take WP
-2	G2_town	The Ardura Caravan	A2_28	0		TP back -> travel to Mastodon Badlands
-2	G2_5_1	Mastodon Badlands	A2_29	1	Support Gem Lv2	Shrine of Bones (Effigy) near checkpoint
-2	G2_5_1	Mastodon Badlands	A2_30	0		Enter The Bone Pits
-2	G2_5_2	The Bone Pits	A2_31	0		Kill hyenas until Sun Clan Relic drops
-2	G2_5_2	The Bone Pits	A2_32	0		Kill Iktab & Ekbab -> loot Mastodon Tusks
-2	G2_5_2	The Bone Pits	A2_33	0		TP back to town
-2	G2_town	The Ardura Caravan	A2_34	0		Talk to Zarka
-2	G2_town	The Ardura Caravan	A2_35	0		Travel to Keth
-2	G2_4_1	Keth	A2_36	0		Kill snakes until Kabala Clan Relic drops
-2	G2_4_1	Keth	A2_37	1	Magic Amulet	Abandoned Prayer (down the stairs)
-2	G2_4_1	Keth	A2_38	0	+2 Skill Points	Kill Kabala, Constrictor Queen (the Venom Pit)
-2	G2_4_1	Keth	A2_39	0		Enter The Lost City
-2	G2_4_2	The Lost City	A2_40	1	Jewel	Kill Ninth Treasure of Keth (the Galleria)
-2	G2_4_2	The Lost City	A2_41	1	Spirit Gem Lv7	Golden Tomb
-2	G2_4_2	The Lost City	A2_42	0		Enter Buried Shrines
-2	G2_4_3	Buried Shrines	A2_43	1	Support Gem (Lesser Jeweller's Orb)	Guarded sarcophagus
-2	G2_4_3	Buried Shrines	A2_44	1	Resist Ring	Choose Offering (fire/water/lightning)
-2	G2_4_3	Buried Shrines	A2_45	0		Enter The Heart of Keth
-2	G2_4_1	The Heart of Keth	A2_46	0		Kill Azarian
-2	G2_4_1	The Heart of Keth	A2_47	0	Essence of Water	Talk Water Goddess (Halani) -> Everburning Cinders -> ignite Goddess
-2	G2_4_1	The Heart of Keth	A2_48	0		TP back to town
-2	G2_town	The Ardura Caravan	A2_49	0		Talk to Zarka
-2	G2_town	The Ardura Caravan	A2_50	0		Travel to Valley of the Titans
-2	G2_6	Valley of the Titans	A2_51	0		Find 3 Ancient Seals (perimeter)
-2	G2_6	Valley of the Titans	A2_52	0	+1 Charm Slot + choose buff	Find Medallion (Relic Altar), place both relics
-2	G2_6	Valley of the Titans	A2_53	0		Enter The Titan Grotto
-2	G2_7	The Titan Grotto	A2_54	0		Kill Zalmarath, the Colossus -> loot Flame Ruby
-2	G2_7	The Titan Grotto	A2_55	0		TP back to town
-2	G2_town	The Ardura Caravan	A2_56	0		Talk to Zarka + Sekhema Asala
-2	G2_town	The Ardura Caravan	A2_57	0		Travel to Traitor's Passage (don't enter)
-2	G2_town	The Ardura Caravan	A2_58	0		Sound Horn at top of caravan
-2	G2_town	The Ardura Caravan	A2_59	0		Talk to Sekhema Asala
-2	G2_town	The Ardura Caravan	A2_60	0		Travel to Deshar
-2	G2_8|G2_8a	Deshar	A2_61	0	+2 Skill Points	Find/loot Fallen Dekhara near tower
-2	G2_8|G2_8a	Deshar	A2_62	0	Backup Djinn Barya (Lvl 28)	Kill 2 Vultures on side area
-2	G2_8|G2_8a	Deshar	A2_63	1	Artificer's Orb	The Unremembered (skeleton) near checkpoint
-2	G2_8|G2_8a	Deshar	A2_64	0		Enter Path of Mourning
-2	G2_9_1	Path of Mourning	A2_65	1	4 rares + Support Gem Lv2	Shifting Vases / Hushed Urn encounter
-2	G2_9_1	Path of Mourning	A2_66	0		Enter The Spires of Deshar
-2	G2_9_2	The Spires of Deshar	A2_67	0	+10% Lightning Res	Interact with Sisters of Garukhan shrine
-2	G2_9_2	The Spires of Deshar	A2_68	0		Kill Tor Gul
-2	G2_9_2	The Spires of Deshar	A2_69	0		TP back to town -> speak with Sekhema Asala (×2)
-2	G2_13	Trial of the Sekhemas	A2_70	0		On entry, manually pick the Lvl 28 Djinn Barya (Deshar vultures) - not the default Lvl 22 Balbala one
-2	G2_13	Trial of the Sekhemas	A2_71	0		Set relic affinity to keep your inventory clean
-2	G2_13	Trial of the Sekhemas	A2_72	0		Room priority: Ritual > Chalice > Hourglass > Gauntlet
-2	G2_13	Trial of the Sekhemas	A2_73	0	1st Ascendancy	Complete the trial ->
-2	G2_12	The Dreadnought	A2_74	0		Travel to The Dreadnought
-2	G2_12	The Dreadnought	A2_75	0		Kill Jamanra, the Abomination (Act Boss)
-2	G2_12	The Dreadnought	A2_76	0		TP back to town
-2	G2_town	The Ardura Caravan (End of Act)	A2_77	0		Exit caravan (top left) -> talk Hooded One -> wait animation
-2	G2_town	The Ardura Caravan (End of Act)	A2_78	0		Back -> talk Sekhema Asala -> "Travel to the Sandswept Marsh"
-3	G3_1	Sandswept Marsh	A3_1	0		Talk to The Hooded One
-3	G3_1	Sandswept Marsh	A3_2	1	Skill Gem Lv9	Kill Rootdredge
-3	G3_1	Sandswept Marsh	A3_3	1	Lesser Jeweller's Orb	Basket at Orok Campsite
-3	G3_1	Sandswept Marsh	A3_4	1	Magic Ring, Skill Gem Lv9	Hanging tree corpse
-3	G3_1	Sandswept Marsh	A3_5	0		Enter Ziggurat Encampment
-3	G3_town	Ziggurat Encampment	A3_6	0		Talk Alva, Oswald, The Hooded One
-3	G3_town	Ziggurat Encampment	A3_7	0		Lvl 30 flask upgrade from the town vendor (Servi) - increased recovery + charges
-3	G3_town	Ziggurat Encampment	A3_8	0		Enter Jungle Ruins (top exit)
-3	G3_3	Jungle Ruins	A3_10	0	+2 Skill Points	Kill Mighty Silverfist
-3	G3_3	Jungle Ruins	A3_11	0	Rare Belt (choice)	Jungle Grave (ravaged corpse) -> Servi gives
-3	G3_3	Jungle Ruins	A3_12	1	Guaranteed Rare Gloves	Troubled Camp (Gwendolyn Albright)
-3	G3_3	Jungle Ruins	A3_14	0		Find WP near Venom Crypts -> Enter The Venom Crypts
-3	G3_4	The Venom Crypts ⚠	A3_15	1	Guaranteed Lv3 Support	Sarcophagus event
-3	G3_4	The Venom Crypts ⚠	A3_16	0		Find corpse -> loot Orok Poison -> head to the safe zone A Reprieve
-3	G3_4	The Venom Crypts ⚠	A3_18	0		TP back to town
-3	G3_town	Ziggurat Encampment	A3_19	0	PERMANENT CHOICE, Artificer's Orb	Hand Orok Poison to Servi
-3	G3_town	Ziggurat Encampment	A3_20	0		Head to the Infested Barrens (via the Jungle Ruins for now)
-3	G3_2_1	Infested Barrens	A3_21	0		Find/talk Alva, take WP near her
-3	G3_2_1	Infested Barrens	A3_22	1	Guaranteed Rare Boots	Troubled Camp (Sebastian Carroway)
-3	G3_2_1	Infested Barrens	A3_23	0		Enter Chimeral Wetlands
-3	G3_5	Chimeral Wetlands	A3_26	1	Guaranteed Rare Armour	Ravaged Camp -> Lost Temple Logbook (reveals the Temple of Chaos) + gold chest
-3	G3_5	Chimeral Wetlands	A3_27	1	Magic Amulet	Toxic Bloom point of interest (Noxious Behemoth)
-3	G3_5	Chimeral Wetlands	A3_28	1	Skill Gem Lv9	League mech
-3	G3_5	Chimeral Wetlands	A3_29	0	2nd Ascendancy	Enter Temple of Chaos -> take WP -> return
-3	G3_5	Chimeral Wetlands	A3_30	0		Kill Xyclucian, the Chimera -> loot Inscribed Ultimatum
-3	G3_5	Chimeral Wetlands	A3_31	0		Enter Jiquani's Machinarium behind boss
-3	G3_10	Trial of Chaos	A3_32	0		Use Inscribed Ultimatum at trial entrance
-3	G3_10	Trial of Chaos	A3_33	0		Pick favorable mods (avoid lightning runes if low Lightning Res)
-3	G3_10	Trial of Chaos	A3_34	0	2nd Ascendancy	Complete trial ->
-3	G3_6_1	Jiquani's Machinarium	A3_35	0		Summon/talk Alva
-3	G3_6_1	Jiquani's Machinarium	A3_36	0		Loot Small Soul Core -> use on Stone Altar next to Alva
-3	G3_6_1	Jiquani's Machinarium	A3_37	0		Loot the remaining Small Soul Cores (4 total) - 1 opens Jiquani's Sanctum, 2 for the optional Blackjaw door or a secret loot room
-3	G3_6_1	Jiquani's Machinarium	A3_38	0	+10% Fire Res	Open the Blackjaw door -> kill Blackjaw, the Remnant -> use Flame Core
-3	G3_6_1	Jiquani's Machinarium	A3_39	0		Open another door -> enter Jiquani's Sanctum
-3	G3_6_2	Jiquani's Sanctum	A3_40	0		Summon/talk Alva
-3	G3_6_2	Jiquani's Sanctum	A3_41	0		Loot 2 Medium Soul Cores, place in Generators
-3	G3_6_2	Jiquani's Sanctum	A3_42	0		Back to start -> click Large Soul Core -> kill Zicoatl, Warden of the Core -> loot core
-3	G3_6_2	Jiquani's Sanctum	A3_43	0		TP to the Jungle Ruins
-3	G3_3	Jungle Ruins (Return)	A3_44	0		Use the Large Soul Core on the Stone Altar -> resurfaces the Matlan Waterways entrance
-3	G3_3	Jungle Ruins (Return)	A3_45	0		Enter The Matlan Waterways
-3	G3_2_2	The Matlan Waterways	A3_46	1	Rare Weapon, Blacksmith's Whetstone	Narag's Hut -> kill Narag of the Vile Word
-3	G3_2_2	The Matlan Waterways	A3_47	0		Walk over pressure pads (6-8 per layout) - auto-activate on contact
-3	G3_2_2	The Matlan Waterways	A3_48	0		Proceed to end of zone - final section is now pre-drained
-3	G3_2_2	The Matlan Waterways	A3_88	1	Unidentified Rare Belt	Ravaged Corpse at the Azak Bog entrance -> summon Servi
-3	G3_2_2	The Matlan Waterways	A3_49	0		Take the Azak Bog side entrance (off the Waterways)
-3	G3_7	Azak Bog	A3_56	1	Ignagduk's Harvest (Fire Res + Rarity)	Flameskin rituals
-3	G3_7	Azak Bog	A3_57	0	+30 Spirit, Uncut Spirit Gem Lv10	Kill Ignagduk, the Bog Witch -> use Gemrot Skull
-3	G3_7	Azak Bog	A3_58	0	Charm (choice of 3)	Return Ignagduk's Ghastly Spear to Servi in town
-3	G3_7	Azak Bog	A3_59	0		TP back to town
-3	G3_town	Ziggurat Encampment	A3_50	0		Downstairs -> talk Alva
-3	G3_town	Ziggurat Encampment	A3_51	0		Enter The Drowned City (bottom exit)
-3	G3_8	The Drowned City	A3_52	0		Find Apex of Filth -> take WP -> return
-3	G3_8	The Drowned City	A3_53	0		Find The Molten Vault -> take WP -> return
-3	G3_8	The Drowned City	A3_90	1	Rune drops	Drowned Quarters - hidden rooms/doors with rare monsters, gold & chests
-3	G3_8	The Drowned City	A3_54	0		TP to The Molten Vault (1st char) or town
-3	G3_9	The Molten Vault	A3_60	0	Reforging Bench, Uncut Skill Gem Lv10, Artificer's Orb	(1st char) Kill Mektul, the Forgemaster
-3	G3_9	The Molten Vault	A3_61	0		TP back to town
-3	G3_town	Ziggurat Encampment	A3_62	0		Talk to Oswald
-3	G3_town	Ziggurat Encampment	A3_63	0		TP to Apex of Filth
-3	G3_11	Apex of Filth	A3_64	1	Quality Life/Mana Flasks	Find 3 Mushrooms -> use the Cauldron (Cauldron Keeper)
-3	G3_11	Apex of Filth	A3_65	0		Kill Queen of Filth -> loot Temple Door Idol
-3	G3_11	Apex of Filth	A3_66	0		TP back to town
-3	G3_town	Ziggurat Encampment	A3_67	0		Downstairs -> talk Alva
-3	G3_town	Ziggurat Encampment	A3_68	0		Door behind her -> enter Temple of Kopec
-3	G3_12	Temple of Kopec	A3_69	0		Kill Ketzuli, High Priest of the Sun (upstairs)
-3	G3_12	Temple of Kopec	A3_70	0		Talk Alva, wait for lore
-3	G3_town	Ziggurat Encampment	A3_71	0		Take the Gateway
-3	G3_town	Ziggurat Encampment	A3_72	0		Downstairs -> enter Utzaal
-3	G3_14	Utzaal	A3_73	1		Farm Sacrificial Heart from Vaal Goliaths (canister on shoulder)
-3	G3_14	Utzaal	A3_76	1		Side doors for idols (sell to Oswald for gold)
-3	G3_14	Utzaal	A3_77	0		Kill Viper Napuatzi
-3	G3_14	Utzaal	A3_78	0		Enter Aggorat
-3	G3_16	Aggorat	A3_79	0		Find Sacrificial Altar (top right of map)
-3	G3_16	Aggorat	A3_80	0	+2 Skill Points	Place Sacrificial Heart -> stab with Dagger
-3	G3_16	Aggorat	A3_81	1	Vaal Orb	League mech (Crag Tooth)
-3	G3_16	Aggorat	A3_82	0		Enter The Black Chambers (top left of map)
-3	G3_17	The Black Chambers	A3_83	0		Kill Doryani, Royal Thaumaturge (Act Boss)
-3	G3_17	The Black Chambers	A3_84	0		Wait for loot (~30s)
-3	G3_17	The Black Chambers	A3_85	0		TP back to town
-3	G3_town	Ziggurat Encampment (End of Act)	A3_86	0		Talk to Doryani
-3	G3_town	Ziggurat Encampment (End of Act)	A3_87	0		Talk Doryani again -> Alva -> Hooded One -> Alva
-4	G4_town	Kingsmarch	A4_1	0		Talk to Doryani
-4	G4_town	Kingsmarch	A4_2	0		Continue to town, talk to Alva (with Rog)
-4	G4_town	Kingsmarch	A4_3	0		Talk to Tujen -> accept quest
-4	G4_town	Kingsmarch	A4_4	0	Unlocks Verisium Anvil	Talk to Farrow -> accept the Runeseeker quest
-4	G4_town	Kingsmarch	A4_5	0		Talk to Makoru on ship, choose destination
-4	G4_3_1	Whakapanu Island FRAG/MATIKI? MAP	A4_6	0	Torn Map (4 in total)	Petrified Pirate on coast
-4	G4_3_1	Whakapanu Island FRAG/MATIKI? MAP	A4_7	1	Shark Fin	Shark Pit: Great White One
-4	G4_3_1	Whakapanu Island FRAG/MATIKI? MAP	A4_8	1	Support Gem 4	Crabshell Cavern: Clawcrunch
-4	G4_3_1	Whakapanu Island FRAG/MATIKI? MAP	A4_9	0		Enter Singing Caverns
-4	G4_3_2	Singing Caverns	A4_10	1		Beckoning Clam -> Humming Pearl (give to Rog)
-4	G4_3_2	Singing Caverns	A4_11	0	Fragment?	Kill Diamora, Song of Death
-4	G4_3_2	Singing Caverns	A4_12	0		Talk to Hooded One, TP to town
-4	G4_town	Kingsmarch - Hideout	A4_13	0		Talk to Ange -> Shoreline Hideout
-4	G4_town	Kingsmarch - Hideout	A4_14	0	Hideout + Trading	Clear hideout, talk to Ange
-4	G4_7	Shrike Island FRAG/MATIKI? MAP	A4_15	0	Torn Map (4 in total)	Corpse Nest (Impaled Karui)
-4	G4_7	Shrike Island FRAG/MATIKI? MAP	A4_16	0	Fragment?	Kill Scourge of the Skies
-4	G4_7	Shrike Island FRAG/MATIKI? MAP	A4_17	0		Talk to Hooded One, TP, sail next
-4	G4_5_1	Abandoned Prison FRAG/MATIKI?	A4_18	0		Kill mobs until Chapel Key drops
-4	G4_5_1	Abandoned Prison FRAG/MATIKI?	A4_19	1		Side areas: Armoury (kill the elite for a Jewel + Blackstone) & Forgotten Cells (loot)
-4	G4_5_1	Abandoned Prison FRAG/MATIKI?	A4_20	0	Flask choice	Open Chapel, kill Forael, use Goddess of Justice
-4	G4_5_1	Abandoned Prison FRAG/MATIKI?	A4_21	0		Enter Solitary Confinement
-4	G4_5_2	Solitary Confinement	A4_22	0	Fragment?	Kill The Prisoner
-4	G4_5_2	Solitary Confinement	A4_23	0		Talk to Hooded One, sail to Isle of Kin
-4	G4_1_1	Isle of Kin MATIKI? MAP	A4_24	0	Torn Map (4 in total)	Flayed Sailor near shore
-4	G4_1_1	Isle of Kin MATIKI? MAP	A4_25	1	Lesser Jeweller's Orb	Doomed Mine - abandoned delving site (Fossilised Formation)
-4	G4_1_1	Isle of Kin MATIKI? MAP	A4_26	1	Skill + Support Gem	Beast Pen
-4	G4_1_1	Isle of Kin MATIKI? MAP	A4_27	0	Tier 4 Support Gem	Kill Mimok the Enslaved (Beast Pen boss)
-4	G4_1_1	Isle of Kin MATIKI? MAP	A4_28	1	Greater Blank Rune	Primal Arena: Blind Beast
-4	G4_1_1	Isle of Kin MATIKI? MAP	A4_29	0		Enter Volcanic Warrens
-4	G4_1_2	Volcanic Warrens	A4_30	1	Ruby / Topaz Ring	Volcanic Nest: Magma Twins - kill order matters: Lightning first -> Ruby Ring · Fire first -> Topaz Ring
-4	G4_1_2	Volcanic Warrens	A4_31	0		Kill Krutog, Lord of Kin (The Tyrant Throne)
-4	G4_1_2	Volcanic Warrens	A4_32	0		TP to Kingsmarch
-4	G4_4_1	Eye of Hinekora	A4_33	0		Talk to Matiki at the well (he's at the well, not in town), click well
-4	G4_4_1	Eye of Hinekora	A4_34	1	Spirit Gem 12	Chest behind waterfall
-4	G4_4_1	Eye of Hinekora	A4_35	0		Complete 3 Tests: Fire, Nature, Cold
-4	G4_4_1	Eye of Hinekora	A4_36	0	+5% Max Mana	Silent Hall altar (Pay Respects), talk to Navali
-4	G4_4_1	Eye of Hinekora	A4_37	0		Enter Halls of the Dead
-4	G4_4_2	Halls of the Dead	A4_38	0	+5% Fire/Cold/Lightning Res (recommended)	Trial of Ngakanu (3 tests in clover-leaf), loot Tattoos - choose or +5 Str/Dex/Int
-4	G4_4_2	Halls of the Dead	A4_39	0		Fight Yama the White (low life pool - easy stun)
-4	G4_4_2	Halls of the Dead	A4_40	0		Enter Trial of Ancestors
-4	G4_4_3	Trial of the Ancestors	A4_41	0	+2 Skill Points	Talk to Navali & Hinekora
-4	G4_4_3	Trial of the Ancestors	A4_42	0		TP, sail to Kedge Bay
-4	G4_2_1	Kedge Bay MAP	A4_43	0	Torn Map (4 in total)	Dead Man's Chest / Smuggler's Stash
-4	G4_2_1	Kedge Bay MAP	A4_44	1		Abandoned Ship (loot)
-4	G4_2_1	Kedge Bay MAP	A4_45	1		Tidal Cay with Tombgrowl (loot)
-4	G4_2_1	Kedge Bay MAP	A4_47	1		Doran, the Deft - challenging, highly mobile Rogue Exile near the entrance (loot)
-4	G4_2_1	Kedge Bay MAP	A4_46	0		Enter Journey's End
-4	G4_2_2	Journey's End	A4_48	0		Talk to Tujen
-4	G4_2_2	Journey's End	A4_49	0		Kill Captain Harlin, loot Verisium
-4	G4_2_2	Journey's End	A4_50	0		Talk to Freya Hartlin
-4	G4_2_2	Journey's End	A4_51	0		Town -> Dannig -> Verisium Spikes
-4	G4_2_2	Journey's End	A4_52	0		Back to Journey's End -> Freya
-4	G4_2_2	Journey's End	A4_53	0		Totem -> kill Omniphobia
-4	G4_2_2	Journey's End	A4_54	0	+2 Skill Points	Talk to Tujen in town for reward
-4	G4_13	Plunder's Point	A4_55	0		Give 4 maps to Makoru -> sail -> Dannig -> Expedition -> Deserted Post -> summon Farrow
-4	G4_8a|G4_8b	Arastas	A4_56	0		Missionari Lorandis -> follow -> destroy shield
-4	G4_8a|G4_8b	Arastas	A4_57	1	Evening -> 3 Exalted · Morning -> 3 Regal	Evening / Morning Bells
-4	G4_8a|G4_8b	Arastas	A4_58	0		Kill Torvian -> enter Excavation
-4	G4_10	The Excavation	A4_59	0		Kill Benedictus (Precursor Forge), talk to Hooded One
-4	G4_10	The Excavation	A4_60	1		Excavated Cache at the checkpoint (loot)
-4	G4_10	The Excavation	A4_61	0		TP to Kingsmarch -> sail to Ngakanu
-4	G4_11_1a|G4_11_1b	Ngakanu	A4_63	1		Abyss -> Abyssal Depths (loot)
-4	G4_11_1a|G4_11_1b	Ngakanu	A4_64	1		Mad Butcher in the large hut (loot)
-4	G4_11_1a|G4_11_1b	Ngakanu	A4_62	0		Enter Heart of the Tribe
-4	G4_11_2	Heart of the Tribe	A4_65	1		Meeting House in the Heart of the Tribe has chests (loot)
-4	G4_11_2	Heart of the Tribe	A4_66	0		Kill Tavakai (Final Act 4 Boss), talk to him
-4	G4_11_2	Heart of the Tribe	A4_67	0		Return, talk to Hooded One -> unlocks Interludes
+1	G1_1	The Riverbank	E1_1	0		kill the bloated miller
+1	G1_1	The Riverbank	E1_2	0		enter Clearfell Encampment
+1	G1_town	Clearfell Encampment	E1_3	0	Skill Gem	[Quest] renly: Skill Gem | enter Clearfell
+1	G1_2	Clearfell	E1_4	1	Skill Gem	Skill Gem in [CP] mysterious camp
+1	G1_2	Clearfell	E1_5	1	Skill Gem	Skill Gem Boss: devourer in Mud Burrow
+1	G1_2	Clearfell	E1_6	0	Support Gem	Tip: Support Gem from [Quest] renly (reward)
+1	G1_2	Clearfell	E1_7	0		kill [CP] beira | enter Grelwood
+1	G1_4	Grelwood	E1_8	1	Rune, Skill Gem	ward Rune league | Skill Gem Boss: bramble
+1	G1_4	Grelwood	E1_9	1	Support Gem	flasks + Support Gem <witch> in [CP] hut
+1	G1_4	Grelwood	E1_10	0		follow 2: glow-roots to get [WP] ,
+1	G1_4	Grelwood	E1_11	0		Tip: mushrooms to Enter/WP Grim Tangle: [WP]
+1	G1_4	Grelwood	E1_12	0		follow river upstream: Red Vale
+1	G1_5	Red Vale	E1_13	1		atk weapons in refined arms
+1	G1_5	Red Vale	E1_14	0		clear 3 obelisks for 3 runes
+1	G1_5	Red Vale	E1_15	0		[TP] to Clearfell Encampment
+1	G1_town	Clearfell Encampment	E1_16	1		[LS] check vendors
+1	G1_town	Clearfell Encampment	E1_17	0		[Quest] renly: runed spikes
+1	G1_town	Clearfell Encampment	E1_18	0		[WP] to Grelwood
+1	G1_4	Grelwood	E1_19	0		break the 3 runic seals
+1	G1_4	Grelwood	E1_20	0		[TP] to Clearfell Encampment
+1	G1_town	Clearfell Encampment	E1_21	0		[Quest] una
+1	G1_town	Clearfell Encampment	E1_22	0		[WP] to Grim Tangle
+1	G1_6	Grim Tangle	E1_23	1	Skill Gem, Support Gem	Skill Gem league | Support Gem Boss: rotten druid
+1	G1_6	Grim Tangle	E1_24	0		[Quest] una | touch [CP] to skip roots
+1	G1_6	Grim Tangle	E1_25	0		reach Cemetery Of Eternals
+1	G1_7	Cemetery Of Eternals	E1_26	0		activate the [WP] and [CP]
+1	G1_7	Cemetery Of Eternals	E1_27	1		Ring in [CP] ancient ruin (edge)
+1	G1_7	Cemetery Of Eternals	E1_28	0		enter Tomb Of Consort
+1	G1_9	Tomb Of Consort	E1_29	1	Artificer's Orb	Artificer's Orb league
+1	G1_9	Tomb Of Consort	E1_30	1	Support Gem	Support Gem <knight> in [CP] treasure
+1	G1_9	Tomb Of Consort	E1_31	0		kill [CP] asinia (key piece)
+1	G1_9	Tomb Of Consort	E1_32	0		enter Cemetery Of Eternals
+1	G1_7	Cemetery Of Eternals	E1_33	1		Ring in [CP] ancient ruin (edge)
+1	G1_7	Cemetery Of Eternals	E1_34	0		enter Mausoleum Of Praetor
+1	G1_8	Mausoleum Of Praetor	E1_35	1	Support Gem	[regal] league | Support Gem in forg. riches
+1	G1_8	Mausoleum Of Praetor	E1_36	0		kill [CP] draven (key piece)
+1	G1_8	Mausoleum Of Praetor	E1_37	0		enter Cemetery Of Eternals
+1	G1_7	Cemetery Of Eternals	E1_38	0		[CP] -travel to [WP], open gate
+1	G1_7	Cemetery Of Eternals	E1_39	0		Tip: when it opens, esc: respawn
+1	G1_7	Cemetery Of Eternals	E1_40	1		[LS] kill lachlann (ring)
+1	G1_7	Cemetery Of Eternals	E1_41	1		[LS] [TP] Clearfell Encampment
+1	G1_7	Cemetery Of Eternals	E1_42	0		twinkrun: kill lachlann | leave ring
+1	G1_7	Cemetery Of Eternals	E1_43	0		twinkrun: enter Hunting Grounds
+1	G1_11	Hunting Grounds	E1_44	0		condition
+1	G1_11	Hunting Grounds	E1_45	0		lines
+1	G1_11	Hunting Grounds	E1_46	1	Exalted, Support Gem, Skill Gem	Exalted league | Support Gem <dryad> | Skill Gem ritual
+1	G1_11	Hunting Grounds	E1_47	0		2 tasks along the edge:
+1	G1_11	Hunting Grounds	E1_48	0		Tip: - Enter/WP Ogham Farmlands: [WP]
+1	G1_11	Hunting Grounds	E1_49	0		Tip: - kill [CP] crowbell (book)
+1	G1_11	Hunting Grounds	E1_50	0		follow edge: Freythorn
+1	G1_12	Freythorn	E1_51	0		[WP] to Ogham Farmlands
+1	G1_13_1	Ogham Farmlands	E1_52	0		road points to [CP] home (lute)
+1	G1_13_1	Ogham Farmlands	E1_53	0		Tip: then: follow one of the roads
+1	G1_13_1	Ogham Farmlands	E1_54	1	Skill Gem	Skill Gem in [CP] crop circle
+1	G1_13_1	Ogham Farmlands	E1_55	0		follow road: Ogham Village
+1	G1_13_2	Ogham Village	E1_56	0		[WP] to Clearfell Encampment [town2]
+1	G1_town	Clearfell Encampment	E1_57	0		[Quest] una: book
+1	G1_town	Clearfell Encampment	E1_58	1		[LS] check vendors
+1	G1_town	Clearfell Encampment	E1_59	0		[WP] to Freythorn
+1	G1_12	Freythorn	E1_60	1	Support Gem	Support Gem league
+1	G1_12	Freythorn	E1_61	0		find & clear 3 [CP] rituals
+1	G1_12	Freythorn	E1_62	0		Tip: cleared rituals point to next
+1	G1_12	Freythorn	E1_63	0		clear [CP] Boss: boss ritual (skull)
+1	G1_12	Freythorn	E1_64	1		[LS] [TP] to Clearfell Encampment
+1	G1_12	Freythorn	E1_65	0		twinkrun: [WP] to Ogham Village
+1	G1_13_2	Ogham Village	E1_66	0		condition
+1	G1_13_2	Ogham Village	E1_67	0		lines
+1	G1_13_2	Ogham Village	E1_68	1		[LS] follow road to [CP] workshop
+1	G1_13_2	Ogham Village	E1_69	0	Artificer's Orb	Tip: get tools + <chest>: Artificer's Orb + [b-rune]
+1	G1_13_2	Ogham Village	E1_70	1	Artificer's Orb	twinkrun: [b-rune] + Artificer's Orb: follow road to [CP] shop
+1	G1_13_2	Ogham Village	E1_71	0		find & kill [CP] the executioner
+1	G1_13_2	Ogham Village	E1_72	1		[LS] [Quest] leitis | [TP] Clearfell Encampment
+1	G1_13_2	Ogham Village	E1_73	0		twinkrun: [Quest] leitis | enter Manor Ramparts
+1	G1_14	Manor Ramparts	E1_74	0		condition
+1	G1_14	Manor Ramparts	E1_75	0		lines
+1	G1_14	Manor Ramparts	E1_76	1	Skill Gem	Skill Gem league
+1	G1_14	Manor Ramparts	E1_77	1	Support Gem	Support Gem in [CP] gallows (outer edge)
+1	G1_14	Manor Ramparts	E1_78	0		reach Ogham Manor
+1	G1_15	Ogham Manor	E1_79	1		alch orb: league
+1	G1_15	Ogham Manor	E1_80	0		floor 1: kill [CP] candlemass
+1	G1_15	Ogham Manor	E1_81	0		floor 3: kill [CP] geonor
+1	G1_15	Ogham Manor	E1_82	1		[LS] enter Clearfell Encampment
+1	G1_15	Ogham Manor	E1_83	0		twinkrun: [TP] Clearfell Encampment
+1	G1_town	Clearfell Encampment	E1_84	1		[LS] check vendors
+1	G1_town	Clearfell Encampment	E1_85	0	Skill Gem	twinkrun: [Quest] leitis: Skill Gem
+1	G1_town	Clearfell Encampment	E1_86	1	Rune	twinkrun: [Quest] renly: trade [b-rune] for Rune
+1	G1_town	Clearfell Encampment	E1_87	0		[Quest] hooded one: Vastiri Outskirts
+2	G2_1	Vastiri Outskirts	E2_88	1	Support Gem	[spirit2] league | Support Gem in [CP] raided camp
+2	G2_1	Vastiri Outskirts	E2_89	0		kill [CP] rathbreaker | [TP] out
+2	G2_1	Vastiri Outskirts	E2_90	0		Tip: follow spear-lines to bone passage
+2	G2_1	Vastiri Outskirts	E2_91	0	Skill Gem	[Quest] zarka: Skill Gem | enter Ardura Caravan
+2	G2_town	Ardura Caravan	E2_92	0		[Quest] asala
+2	G2_town	Ardura Caravan	E2_93	0		desert map: Mawdun Quarry
+2	G2_town	Ardura Caravan	E2_94	1		[LS] check vendors
+2	G2_10_1	Mawdun Quarry	E2_95	1	Artificer's Orb	Artificer's Orb in [CP] war cache (edge)
+2	G2_10_1	Mawdun Quarry	E2_96	0		reach Mawdun Mine
+2	G2_10_2	Mawdun Mine	E2_97	1	Exalted	Exalted league
+2	G2_10_2	Mawdun Mine	E2_98	0		go [0] / [1]: kill [CP] rudja
+2	G2_10_2	Mawdun Mine	E2_99	0		[Quest] risu | [TP] Ardura Caravan
+2	G2_town	Ardura Caravan	E2_100	0		[Quest] risu
+2	G2_town	Ardura Caravan	E2_101	0		desert map: Traitor's Passage
+2	G2_town	Ardura Caravan	E2_102	1		[LS] check vendors
+2	G2_2	Traitor's Passage	E2_103	1	Skill Gem	Skill Gem in [CP] bell chest
+2	G2_2	Traitor's Passage	E2_104	0		reach [CP] intersection
+2	G2_2	Traitor's Passage	E2_105	0		ascend early? follow parchment
+2	G2_2	Traitor's Passage	E2_106	0		Tip: then kill [CP] balbala (trial key)
+2	G2_2	Traitor's Passage	E2_107	0		follow blank walls: Halani Gates
+2	G2_3	Halani Gates	E2_108	1		[gcp] league | <atk weap> in [CP] tent
+2	G2_3	Halani Gates	E2_109	0		kill jamanra | use [arena] stairs
+2	G2_3	Halani Gates	E2_110	0		find [CP] | [TP] Ardura Caravan
+2	G2_town	Ardura Caravan	E2_111	0	Skill Gem	[Quest] zarka: Skill Gem
+2	G2_town	Ardura Caravan	E2_112	0		if you want to ascend early:
+2	G2_town	Ardura Caravan	E2_113	0		Tip: desert map: Trial Of Sekhemas
+2	G2_town	Ardura Caravan	E2_114	0		desert map: Mastodon Badlands
+2	G2_town	Ardura Caravan	E2_115	1		[LS] check vendors
+2	G2_5_1	Mastodon Badlands	E2_116	1	Jeweller's Orb, Support Gem	Jeweller's Orb league | Support Gem in [CP] fossil
+2	G2_5_1	Mastodon Badlands	E2_117	1		jawbone: abyss
+2	G2_5_1	Mastodon Badlands	E2_118	0		Enter/WP lightless passage: [WP]
+2	G2_5_1	Mastodon Badlands	E2_119	0		Tip: follow cracks in ground
+2	G2_5_1	Mastodon Badlands	E2_120	0		enter Bone Pits
+2	G2_5_2	Bone Pits	E2_121	0		kill hyenas (relic)
+2	G2_5_2	Bone Pits	E2_122	0		kill [CP] ekbab (tusks)
+2	G2_5_2	Bone Pits	E2_123	0		[TP] to Ardura Caravan
+2	G2_town	Ardura Caravan	E2_124	0	Support Gem	[Quest] zarka: Support Gem
+2	G2_town	Ardura Caravan	E2_125	0		desert map: Keth
+2	G2_town	Ardura Caravan	E2_126	1		[LS] check vendors
+2	G2_4_1	Keth	E2_127	1		amulet: check 2 [arena] stairs
+2	G2_4_1	Keth	E2_128	0		follow & kill serpents (relic)
+2	G2_4_1	Keth	E2_129	0		serpents lead to [CP] Boss: kabala (book)
+2	G2_4_1	Keth	E2_130	0		enter Lost City (far end of zone)
+2	G2_4_2	Lost City	E2_131	1		[spirit2] in [CP] tomb | jewel from <scarab>
+2	G2_4_2	Lost City	E2_132	0		reach [CP] Buried Shrines
+2	G2_4_2	Lost City	E2_133	0		Tip: - 1st corridor shows gen. direction
+2	G2_4_2	Lost City	E2_134	0		Tip: - find [CP] v-shaped bridge along edge
+2	G2_4_3	Buried Shrines	E2_135	1	Rune	resist Ring + Rune in [CP] elem. offering
+2	G2_4_3	Buried Shrines	E2_136	0		find [arena] heart of keth: kill azarian
+2	G2_4_3	Buried Shrines	E2_137	0		[Quest] halani: cinder | [Quest] halani: essence
+2	G2_4_3	Buried Shrines	E2_138	0		[TP] to Ardura Caravan
+2	G2_town	Ardura Caravan	E2_139	0	Support Gem	[Quest] zarka: Support Gem
+2	G2_town	Ardura Caravan	E2_140	0		desert map: Valley Of The Titans
+2	G2_town	Ardura Caravan	E2_141	1		[LS] check vendors
+2	G2_6	Valley Of The Titans	E2_142	1		gnawed rib: abyss
+2	G2_6	Valley Of The Titans	E2_143	0		traverse 3 canyons for 2 tasks
+2	G2_6	Valley Of The Titans	E2_144	0		Tip: - seals at the end of each canyon
+2	G2_6	Valley Of The Titans	E2_145	0		Tip: - find [WP] + use relics in 1 canyon
+2	G2_6	Valley Of The Titans	E2_146	0		enter Titan Grotto
+2	G2_7	Titan Grotto	E2_147	1	Support Gem, Rune	Support Gem league | Rune in [CP] sword
+2	G2_7	Titan Grotto	E2_148	0		kill zalmarath (ruby)
+2	G2_7	Titan Grotto	E2_149	0		[TP] to Ardura Caravan
+2	G2_town	Ardura Caravan	E2_150	0	Support Gem	[Quest] zarka: Support Gem + horn
+2	G2_town	Ardura Caravan	E2_151	0		desert map: Traitor's Passage
+2	G2_town	Ardura Caravan	E2_152	0		[Quest] sound the horn
+2	G2_town	Ardura Caravan	E2_153	0		[Quest] asala | desert map: Deshar
+2	G2_town	Ardura Caravan	E2_154	1		[LS] check vendors
+2	G2_8	Deshar	E2_155	1	Artificer's Orb	Artificer's Orb in [CP] side-path nearby
+2	G2_8	Deshar	E2_156	0		ascend late?: find [CP] corpses
+2	G2_8	Deshar	E2_157	0		Tip: then kill vultures (trial key)
+2	G2_8	Deshar	E2_158	0		find [Quest] dekhara near towers
+2	G2_8	Deshar	E2_159	0		enter Path Of Mourning
+2	G2_9_1	Path Of Mourning	E2_160	1		[LS] dmg issues?: [WP] to town [town2]
+2	G2_9_1	Path Of Mourning	E2_161	0		Tip: book: give letter to shambrin
+2	G2_9_1	Path Of Mourning	E2_162	1	Support Gem	Support Gem + <items> in [CP] hushed urn
+2	G2_9_1	Path Of Mourning	E2_163	0		reach [CP] Spires Of Deshar
+2	G2_9_2	Spires Of Deshar	E2_164	0		find 2: sister statue | Boss: tor gul
+2	G2_9_2	Spires Of Deshar	E2_165	0		Tip: - [CP] statue: g-pattern on map
+2	G2_9_2	Spires Of Deshar	E2_166	0		Tip: - [CP] Boss: tor gul: far end of zone
+2	G2_9_2	Spires Of Deshar	E2_167	0		[TP] to Ardura Caravan
+2	G2_town	Ardura Caravan	E2_168	0		book: give letter to shambrin
+2	G2_town	Ardura Caravan	E2_169	0		ascend late?: [Quest] zarka | [Quest] asala
+2	G2_town	Ardura Caravan	E2_170	0		Tip: desert map: Trial Of Sekhemas
+2	G2_town	Ardura Caravan	E2_171	0		desert map: The Dreadnought
+2	G2_town	Ardura Caravan	E2_172	1		[LS] check vendors
+2	G2_12	The Dreadnought	E2_173	0		kill jamanra | [Quest] asala
+2	G2_12	The Dreadnought	E2_174	0		[TP] to Ardura Caravan
+2	G2_town	Ardura Caravan	E2_175	0		go [7]: [Quest] hooded one
+2	G2_town	Ardura Caravan	E2_176	0		Tip: - wait for quest: "talk to asala..."
+2	G2_town	Ardura Caravan	E2_177	0		Tip: - opt. walk skip: esc: char selection
+2	G2_town	Ardura Caravan	E2_178	1		[LS] check vendors
+2	G2_town	Ardura Caravan	E2_179	0		[Quest] asala: Sandswept Marsh
+3	G3_1	Sandswept Marsh	E3_180	1	Skill Gem	Skill Gem Boss: rootdredge | Ring in [CP] tree
+3	G3_1	Sandswept Marsh	E3_181	1	Jeweller's Orb	Jeweller's Orb in [CP] azak camp near exit
+3	G3_1	Sandswept Marsh	E3_182	0		reach Ziggurat Encampment
+3	G3_town	Ziggurat Encampment	E3_183	1		[LS] [Quest] oswald
+3	G3_town	Ziggurat Encampment	E3_184	1		[LS] check vendors
+3	G3_town	Ziggurat Encampment	E3_185	0		enter Jungle Ruins
+3	G3_3	Jungle Ruins	E3_186	1	Support Gem	Support Gem league | <gloves>: [CP] camp chest
+3	G3_3	Jungle Ruins	E3_187	0		follow waterway edge: get [WP]
+3	G3_3	Jungle Ruins	E3_188	0		follow snakes: get [CP] near crypts
+3	G3_3	Jungle Ruins	E3_189	0		book: kill [CP] silverfist (center)
+3	G3_3	Jungle Ruins	E3_190	0		enter Venom Crypts
+3	G3_4	Venom Crypts	E3_191	1	Skill Gem, Support Gem	Skill Gem league | Support Gem in [CP] crypt
+3	G3_4	Venom Crypts	E3_192	1		collarbone: abyss
+3	G3_4	Venom Crypts	E3_193	0		find [CP] corpse for venom
+3	G3_4	Venom Crypts	E3_194	0		Tip: follow humanoid enemies
+3	G3_4	Venom Crypts	E3_195	0		use [arena] exit to Jungle Ruins
+3	G3_3	Jungle Ruins	E3_196	1	Support Gem	Support Gem league | <gloves>: [CP] camp chest
+3	G3_3	Jungle Ruins	E3_197	0		enter Infested Barrens nearby
+3	G3_2_1	Infested Barrens	E3_198	1		<boots>: [CP] camp chest
+3	G3_2_1	Infested Barrens	E3_199	0		reach Chimeral Wetlands
+3	G3_2_1	Infested Barrens	E3_200	0		Tip: [CP] camp npc can reveal it
+3	G3_5	Chimeral Wetlands	E3_201	0		activate the [WP]
+3	G3_5	Chimeral Wetlands	E3_202	0		[TP] to Ziggurat Encampment
+3	G3_5	Chimeral Wetlands	E3_203	0		Tip: portal = less town walking
+3	G3_town	Ziggurat Encampment	E3_204	0	Artificer's Orb	[Quest] servi: perma buff + Artificer's Orb
+3	G3_town	Ziggurat Encampment	E3_205	0		Tip: cannot be changed later
+3	G3_town	Ziggurat Encampment	E3_206	1		[LS] check vendors
+3	G3_town	Ziggurat Encampment	E3_207	0		enter [TP] Chimeral Wetlands
+3	G3_5	Chimeral Wetlands	E3_208	1		<helmet> + [Quest] log in [CP] camp
+3	G3_5	Chimeral Wetlands	E3_209	0		Tip: log reveals [arena] Temple Of Chaos
+3	G3_5	Chimeral Wetlands	E3_210	0		2 tasks along the edge:
+3	G3_5	Chimeral Wetlands	E3_211	0		Tip: - Enter/WP Temple Of Chaos: [WP]
+3	G3_5	Chimeral Wetlands	E3_212	0		Tip: - kill [CP] chimera (trial key)
+3	G3_5	Chimeral Wetlands	E3_213	0		enter Jiquani's Machinarium
+3	G3_6_1	Jiquani's Machinarium	E3_214	1	Artificer's Orb	Artificer's Orb league
+3	G3_6_1	Jiquani's Machinarium	E3_215	0		get core for altar | 2 cores for:
+3	G3_6_1	Jiquani's Machinarium	E3_216	0		Tip: - [CP] Boss: blackjaw: room on side edge
+3	G3_6_1	Jiquani's Machinarium	E3_217	0		Tip: - [CP] locked exit: follow red line
+3	G3_6_1	Jiquani's Machinarium	E3_218	0		enter Jiquani's Sanctum
+3	G3_6_2	Jiquani's Sanctum	E3_219	0		find 2 cores for 2 generators (v-shape)
+3	G3_6_2	Jiquani's Sanctum	E3_220	0		[CP] -travel to start, activate soul core
+3	G3_6_2	Jiquani's Sanctum	E3_221	0		kill zicoatl (core) | [WP] to Jungle Ruins
+3	G3_3	Jungle Ruins	E3_222	0		activate [Quest] stone altar
+3	G3_3	Jungle Ruins	E3_223	0		enter Matlan Waterways
+3	G3_2_2	Matlan Waterways	E3_224	1		[spirit2] league
+3	G3_2_2	Matlan Waterways	E3_225	1		<spell weap>: [CP] hut | <belt>: [CP] grave
+3	G3_2_2	Matlan Waterways	E3_226	0		find [WP] | reach mechanism (end)
+3	G3_2_2	Matlan Waterways	E3_227	0		[CP] -travel to [WP] | enter Azak Bog
+3	G3_7	Azak Bog	E3_228	0		kill [CP] ignagduk (skull)
+3	G3_7	Azak Bog	E3_229	0		Tip: [arena] start & [WP] point to her
+3	G3_7	Azak Bog	E3_230	0		[TP] Ziggurat Encampment
+3	G3_town	Ziggurat Encampment	E3_231	0		[Quest] servi: ailment charm
+3	G3_town	Ziggurat Encampment	E3_232	1		[LS] check vendors
+3	G3_town	Ziggurat Encampment	E3_233	0		ascension: [WP] to Temple Of Chaos
+3	G3_town	Ziggurat Encampment	E3_234	0		Tip: build-dependent: can be done later
+3	G3_town	Ziggurat Encampment	E3_235	0		go [3]: [Quest] alva, enter Drowned City
+3	G3_8	Drowned City	E3_236	1		medved's crest: league
+3	G3_8	Drowned City	E3_237	1		[LS] Enter/WP Molten Vault: [WP]
+3	G3_8	Drowned City	E3_238	0		reach [CP] Apex Of Filth
+3	G3_11	Apex Of Filth	E3_239	1		qual [flasks]: find 3 mushrooms
+3	G3_11	Apex Of Filth	E3_240	0		Tip: bring them to [CP] cauldron
+3	G3_11	Apex Of Filth	E3_241	0		Tip: (opposite the [WP] + start area)
+3	G3_11	Apex Of Filth	E3_242	0		kill queen of filth (idol)
+3	G3_11	Apex Of Filth	E3_243	0		[TP] to Ziggurat Encampment
+3	G3_town	Ziggurat Encampment	E3_244	1		[LS] check vendors
+3	G3_town	Ziggurat Encampment	E3_245	1		[LS] [WP] Molten Vault: kill mektul
+3	G3_town	Ziggurat Encampment	E3_246	0	Skill Gem, Artificer's Orb	Tip: - [Quest] oswald: Skill Gem, Artificer's Orb, reforge bench
+3	G3_town	Ziggurat Encampment	E3_247	0		Tip: - skippable for later if preferred
+3	G3_town	Ziggurat Encampment	E3_248	0		go [3] to door: Temple Of Kopec
+3	G3_12	Temple Of Kopec	E3_249	1		[spirit2] league
+3	G3_12	Temple Of Kopec	E3_250	0		find corner [arena] exits: kill ketzuli
+3	G3_12	Temple Of Kopec	E3_251	0		Tip: check the cracks around center
+3	G3_12	Temple Of Kopec	E3_252	0		[Quest] alva: Ziggurat Encampment
+3	G3_12	Temple Of Kopec	E3_253	0		Tip: opt. skip: [TP] when she says "wait"
+3	G3_town	Ziggurat Encampment	E3_254	0		enter the gateway
+3	G3_town	Ziggurat Encampment	E3_255	0		follow stairs to Utzaal
+3	G3_14	Utzaal	E3_256	0		kill goliaths (heart)
+3	G3_14	Utzaal	E3_257	0		Tip: plan b: next zone (2nd half)
+3	G3_14	Utzaal	E3_258	0		find & kill [CP] Boss: napuatzi
+3	G3_14	Utzaal	E3_259	0		Tip: war-cry sound leads to her
+3	G3_14	Utzaal	E3_260	0		enter [CP] Aggorat
+3	G3_16	Aggorat	E3_261	1	Skill Gem	Skill Gem league
+3	G3_16	Aggorat	E3_262	0		follow voice to plaza and [CP]
+3	G3_16	Aggorat	E3_263	0		find [CP] blood sacr.: use heart
+3	G3_16	Aggorat	E3_264	0		Tip: search in y-shape from plaza
+3	G3_16	Aggorat	E3_265	0		enter Black Chambers
+3	G3_17	Black Chambers	E3_266	0		find & defeat [CP] Boss: doryani
+3	G3_17	Black Chambers	E3_267	0		Tip: zone: mazes connected by bridges
+3	G3_17	Black Chambers	E3_268	0		[TP] to Ziggurat Encampment
+3	G3_town	Ziggurat Encampment	E3_269	0		[Quest] doryani: cut-scene
+3	G3_town	Ziggurat Encampment	E3_270	0		[Quest] doryani | [Quest] alva: Kingsmarch
+3	G3_town	Ziggurat Encampment	E3_271	0		Tip: [Quest] matiki's position is unknown, so
+3	G3_town	Ziggurat Encampment	E3_272	0		Tip: every Boss: boss has a free [Quest] matiki step
+4	G4_town	Kingsmarch	E4_273	0		[Quest] doryani | [Quest] alva: charter
+4	G4_town	Kingsmarch	E4_274	1		[LS] check (extra) vendors:
+4	G4_town	Kingsmarch	E4_275	0		Tip: - Arastas: <jewelry/caster>
+4	G4_town	Kingsmarch	E4_276	0		Tip: - Ngakanu: <atk weapons>
+4	G4_town	Kingsmarch	E4_277	0		[Quest] makoru (ship): Isle Of Kin
+4	G4_1_1	Isle Of Kin	E4_278	1	Jeweller's Orb	[LS] Jeweller's Orb in [CP] delve site
+4	G4_1_1	Isle Of Kin	E4_279	1	Skill Gem, Support Gem	[gcp] league | Skill Gem Support Gem in [CP] beast pen
+4	G4_1_1	Isle Of Kin	E4_280	1	Jeweller's Orb	twinkrun: Jeweller's Orb in [CP] delve | [Quest] map in [CP] boat
+4	G4_1_1	Isle Of Kin	E4_281	1		greater [b-rune] from [CP] Boss: blind beast
+4	G4_1_1	Isle Of Kin	E4_282	1		[LS] find [Quest] map-piece in [CP] boat
+4	G4_1_1	Isle Of Kin	E4_283	0		reach Volcanic Warrens
+4	G4_1_2	Volcanic Warrens	E4_284	1		qual fire/light Ring in [CP] nest
+4	G4_1_2	Volcanic Warrens	E4_285	0		Tip: - element = golem killed last
+4	G4_1_2	Volcanic Warrens	E4_286	0		Tip: - can roll multiple ele-mods
+4	G4_1_2	Volcanic Warrens	E4_287	0		follow lava upstream:
+4	G4_1_2	Volcanic Warrens	E4_288	0		Tip: kill [CP] krutog & free [Quest] matiki?
+4	G4_1_2	Volcanic Warrens	E4_289	0		makoru (ship): Kedge Bay
+4	G4_2_1	Kedge Bay	E4_290	1	Support Gem	Support Gem league | alch: [CP] tidal cay
+4	G4_2_1	Kedge Bay	E4_291	1		twinkrun: [Quest] map-piece in [CP] stash
+4	G4_2_1	Kedge Bay	E4_292	1		[LS] find [Quest] map-piece in [CP] stash
+4	G4_2_1	Kedge Bay	E4_293	0		follow beach: Journey's End
+4	G4_2_2	Journey's End	E4_294	0		activate [WP]
+4	G4_2_2	Journey's End	E4_295	0		kill [CP] hartlin for ingots
+4	G4_2_2	Journey's End	E4_296	0		enter [TP] | [TP] to Kingsmarch
+4	G4_town	Kingsmarch	E4_297	1		[LS] check vendors
+4	G4_town	Kingsmarch	E4_298	0		[Quest] dannig: verisium spikes
+4	G4_town	Kingsmarch	E4_299	0		enter [TP] Journey's End
+4	G4_2_2	Journey's End	E4_300	0		[Quest] tujen | [Quest] freya | kill omniphobia
+4	G4_2_2	Journey's End	E4_301	0		makoru (ship): Whakapanu Island
+4	G4_2_2	Journey's End	E4_302	0		[TP] to Kingsmarch
+4	G4_town	Kingsmarch	E4_303	0	Skill Gem	[Quest] tujen: book + Skill Gem
+4	G4_town	Kingsmarch	E4_304	0		enter [TP] Whakapanu Island
+4	G4_3_1	Whakapanu Island	E4_305	1	Support Gem	Support Gem in [CP] crabshell cavern
+4	G4_3_1	Whakapanu Island	E4_306	1		twinkrun: [Quest] map-piece on [CP] pirate
+4	G4_3_1	Whakapanu Island	E4_307	1		[LS] find 2:
+4	G4_3_1	Whakapanu Island	E4_308	0		Tip: - [Quest] map-piece: [CP] petr. pirate
+4	G4_3_1	Whakapanu Island	E4_309	0		Tip: - [Quest] fin: [CP] Boss: great white (edge)
+4	G4_3_1	Whakapanu Island	E4_310	0		twinkrun: kill [CP] great white (edge)
+4	G4_3_1	Whakapanu Island	E4_311	0		enter Singing Caverns
+4	G4_3_2	Singing Caverns	E4_312	1		<all-res amu>: pearl in [CP] clam
+4	G4_3_2	Singing Caverns	E4_313	0		Tip: give it to [Quest] rog in Kingsmarch
+4	G4_3_2	Singing Caverns	E4_314	0		follow the singing voice:
+4	G4_3_2	Singing Caverns	E4_315	0		Tip: kill diamora & free [Quest] matiki?
+4	G4_3_2	Singing Caverns	E4_316	0		makoru (ship): Ngakanu
+4	G4_11_1a	Ngakanu	E4_317	1		[LS] [Quest] ruhaki (vendor): <atk weapons>
+4	G4_11_1a	Ngakanu	E4_318	0		give shark fin to [Quest] kaimana
+4	G4_11_1a	Ngakanu	E4_319	0		Tip: buff is permanent: cannot be changed
+4	G4_11_1a	Ngakanu	E4_320	1		[LS] [Quest] kaimana (vendor): <jewelry>
+4	G4_11_1a	Ngakanu	E4_321	0		makoru (ship): Abandoned Prison
+4	G4_5_1	Abandoned Prison	E4_322	0		buff: 30% inc. flask recovery
+4	G4_5_1	Abandoned Prison	E4_323	0		Tip: - kill necromancers (key)
+4	G4_5_1	Abandoned Prison	E4_324	0		Tip: - find [CP] chapel, activate statue
+4	G4_5_1	Abandoned Prison	E4_325	0		enter Solitary Confinement
+4	G4_5_2	Solitary Confinement	E4_326	0		reach the end of the zone:
+4	G4_5_2	Solitary Confinement	E4_327	0		Tip: - follow ocean edge
+4	G4_5_2	Solitary Confinement	E4_328	0		Tip: - kill prisoner & free [Quest] matiki?
+4	G4_5_2	Solitary Confinement	E4_329	0		makoru (ship): Shrike Island
+4	G4_7	Shrike Island	E4_330	1		twinkrun: [Quest] map-piece in [CP] nest
+4	G4_7	Shrike Island	E4_331	1		[LS] find [Quest] map-piece in [CP] nest
+4	G4_7	Shrike Island	E4_332	0		reach the end of the zone:
+4	G4_7	Shrike Island	E4_333	0		Tip: - zone is a large circle
+4	G4_7	Shrike Island	E4_334	0		Tip: - kill scourge & free [Quest] matiki?
+4	G4_7	Shrike Island	E4_335	0		[TP] to Kingsmarch
+4	G4_town	Kingsmarch	E4_336	0		[Quest] hooded one
+4	G4_town	Kingsmarch	E4_337	1		twinkrun: makoru (ship): Plunder's Point
+4	G4_town	Kingsmarch	E4_338	1		[LS] check vendors
+4	G4_town	Kingsmarch	E4_339	1		[LS] makoru (ship): Plunder's Point
+4	G4_town	Kingsmarch	E4_340	0		Tip: clear expedition | enter [arena] post
+4	G4_town	Kingsmarch	E4_341	0		makoru (ship): Eye Of Hinekora
+4	G4_4_1	Eye Of Hinekora	E4_342	1		chaos orb: league
+4	G4_4_1	Eye Of Hinekora	E4_343	0		[Quest] matiki | [Quest] well | survive 3 tests
+4	G4_4_1	Eye Of Hinekora	E4_344	0		Tip: [spirit2]: waterfall between tests 2 & 3
+4	G4_4_1	Eye Of Hinekora	E4_345	0		[Quest] pay respects in [CP] silent hall
+4	G4_4_1	Eye Of Hinekora	E4_346	0		Tip: usually found along outer edge
+4	G4_4_1	Eye Of Hinekora	E4_347	0		enter Halls Of The Dead
+4	G4_4_2	Halls Of The Dead	E4_348	0		complete 3 [CP] tests: tattoos
+4	G4_4_2	Halls Of The Dead	E4_349	0		Tip: [Quest] totems: turn in tattoos
+4	G4_4_2	Halls Of The Dead	E4_350	0		defeat [CP] yama (silver coin)
+4	G4_4_2	Halls Of The Dead	E4_351	0		enter Trial Of The Ancestors
+4	G4_4_3	Trial Of The Ancestors	E4_352	0		[Quest] navali: tattoo of hinekora
+4	G4_4_3	Trial Of The Ancestors	E4_353	0		makoru (ship): Arastas (hostile)
+4	G4_8b	Arastas (hostile)	E4_354	0		[Quest] lorandis: follow & leave
+4	G4_8b	Arastas (hostile)	E4_355	1	Exalted	3 Exalted in [CP] bell (cliff side)
+4	G4_8b	Arastas (hostile)	E4_356	1		3 [regal] in [CP] bell (opposite side)
+4	G4_8b	Arastas (hostile)	E4_357	0		kill torvian: The Excavation
+4	G4_10	The Excavation	E4_358	0		kill [CP] benedictus
+4	G4_10	The Excavation	E4_359	0		enter the site: cut-scene
+4	G4_10	The Excavation	E4_360	0		Tip: esc: respawn when quest says
+4	G4_10	The Excavation	E4_361	0		Tip: "speak to the..." (opt. skip)
+4	G4_10	The Excavation	E4_362	0		[TP] to Kingsmarch
+4	G4_town	Kingsmarch	E4_363	1		[LS] check vendors
+4	G4_town	Kingsmarch	E4_364	0		[Quest] rhodri (ship): Ngakanu (hostile)
+4	G4_11_1b	Ngakanu (hostile)	E4_365	0	Jeweller's Orb	greater Jeweller's Orb: league
+4	G4_11_1b	Ngakanu (hostile)	E4_366	0		reach Heart Of The Tribe
+4	G4_11_2	Heart Of The Tribe	E4_367	0		find & defeat Boss: tavakai
+4	G4_11_2	Heart Of The Tribe	E4_368	0		Tip: [CP] checkpoints lead into
+4	G4_11_2	Heart Of The Tribe	E4_369	0		Tip: optional areas (dead ends)
+4	G4_11_2	Heart Of The Tribe	E4_370	0		[Quest] tavakai | [TP] Kingsmarch
+4	G4_town	Kingsmarch	E4_371	0		non-linear interludes: 2-3-2-1
+4	G4_town	Kingsmarch	E4_372	0		Tip: this order prioritizes buffs
+4	G4_town	Kingsmarch	E4_373	0		using the timer? extra step:
+4	G4_town	Kingsmarch	E4_374	0		Tip: [Quest] hooded one: ogham
+4	G4_town	Kingsmarch	E4_375	0		[Quest] hooded one: vastiri desert
+4	G4_town	Kingsmarch	E4_376	0		enter P2 town

@@ -19,6 +19,7 @@ struct TargetRule {
     std::string Kind;     // "room" (GetAreaRooms) or "tgt" (EnumerateTgtLocations)
     std::string Pattern;  // wildcard pattern, e.g. "*Exit*"
     std::string Label;    // display label on the map
+    std::string Category; // optional: "next", "main", "optional"
 };
 
 struct ZonePathSettings {
@@ -26,19 +27,67 @@ struct ZonePathSettings {
     bool  DrawTargetLabels   = true;
     bool  UseAutoHeuristic   = true;
     bool  DrawTransitions    = true;
+    bool  DrawWaypoints      = true;
+    bool  DrawCheckpoints    = true;
     bool  DrawWalkable       = false;
     float LineThickness      = 2.5f;
+    float LineAlpha          = 0.95f;
+    float DotRadius          = 5.0f;
+    bool  ShowMechanic       = true;
+    bool  DrawMechanicLine   = true;
 
-    bool  ShowLevelingHud    = true;
-    bool  LockLevelingHud    = true;
-    bool  ShowOptionalSteps  = true;
-    bool  HideCompletedSteps = false;
-    float LevelingHudAlpha   = 0.78f;
+    bool  AutoHideCampaignInEndgame = true;
+    bool  ShowRitualDot      = true;
+    bool  ShowRitualLine     = false;
+    bool  ShowAbyssDot       = true;
+    bool  ShowAbyssLine      = false;
+    bool  ShowBreachDot      = true;
+    bool  ShowBreachLine     = false;
+    bool  ShowExpeditionDot  = true;
+    bool  ShowExpeditionLine = false;
+    bool  ShowMapBossLine    = true;
 
-    ImVec4 PathLineColor    { 0.10f, 0.95f, 0.45f, 0.95f };
-    ImVec4 TargetDotColor   { 1.00f, 0.85f, 0.15f, 1.00f };
-    ImVec4 TransitionColor  { 0.80f, 0.40f, 1.00f, 1.00f };
-    ImVec4 WalkableColor    { 1.00f, 1.00f, 1.00f, 0.55f };
+    bool  ShowLevelingHud      = true;
+    bool  LockLevelingHud      = true;
+    bool  ShowOptionalSteps    = true;
+    bool  HideCompletedSteps   = false;
+    float LevelingHudAlpha     = 0.78f;  // Guide HUD opacity
+    float GuideHudScale        = 1.0f;
+    bool  ShowStatusHud        = true;
+    float StatusHudAlpha       = 0.78f;
+    float StatusHudScale       = 1.0f;
+    float LeagueHudAlpha       = 0.78f;
+    float GuideHudPosX         = 24.f;
+    float GuideHudPosY         = 120.f;
+    float StatusHudPosX        = 360.f;
+    float StatusHudPosY        = 24.f;
+    bool  ShowLeagueHud        = true;
+    float LeagueHudScale       = 1.5f;
+    float LeagueHudPosX        = 360.f;
+    float LeagueHudPosY        = 110.f;
+    float LeagueHudW           = 260.f;
+    float LeagueHudH           = 72.f;
+    bool  ShowSpeedrunTimer    = true;
+    bool  PauseTimerOutOfFocus = true;
+    bool  ShowExpPenalty       = true;
+
+    bool        VendorRegexEnabled = true;
+    std::string VendorRegex        = "mov|life|res|spirit";
+    std::string GuideFile          = "leveling_guide_angormus.tsv";
+
+    ImVec4 NextZoneColor     { 0.00f, 0.90f, 1.00f, 0.95f };  // Cyan: required next-zone exit
+    ImVec4 RequiredObjColor  { 1.00f, 0.84f, 0.04f, 0.95f };  // Yellow: main quest / required / boss
+    ImVec4 OptionalSideColor { 0.28f, 0.62f, 1.00f, 0.95f };  // Blue: optional side objective
+    ImVec4 CompletedColor    { 0.50f, 0.50f, 0.50f, 0.30f };  // Dim Gray: checked off in HUD
+    ImVec4 RitualColor       { 1.00f, 0.22f, 0.45f, 0.95f };  // Crimson Pink: Ritual Altar
+    ImVec4 AbyssColor        { 0.20f, 1.00f, 0.40f, 0.95f };  // Neon Green: Abyss
+    ImVec4 BreachColor       { 0.72f, 0.25f, 1.00f, 0.95f };  // Violet: Breach / Delirium
+    ImVec4 ExpeditionColor   { 0.20f, 0.80f, 1.00f, 0.95f };  // Sky Blue: Expedition
+    ImVec4 WaypointColor     { 0.16f, 1.00f, 0.43f, 1.00f };  // Lime Green: Waypoint
+    ImVec4 CheckpointColor   { 1.00f, 0.55f, 0.10f, 1.00f };  // Bright Orange: Checkpoint
+    ImVec4 TransitionColor   { 0.80f, 0.40f, 1.00f, 1.00f };
+    ImVec4 WalkableColor     { 1.00f, 1.00f, 1.00f, 0.55f };
+    ImVec4 MechanicColor     { 0.72f, 0.30f, 1.00f, 1.00f };  // Purple: league mechanic
 
     std::vector<TargetRule> Rules;
 
@@ -59,13 +108,79 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"DrawTargetLabels\": " << (DrawTargetLabels ? "true" : "false") << ",\n";
     out << "  \"UseAutoHeuristic\": " << (UseAutoHeuristic ? "true" : "false") << ",\n";
     out << "  \"DrawTransitions\": "  << (DrawTransitions  ? "true" : "false") << ",\n";
-    out << "  \"DrawWalkable\": "       << (DrawWalkable       ? "true" : "false") << ",\n";
-    out << "  \"LineThickness\": "      << LineThickness << ",\n";
+    out << "  \"DrawWaypoints\": "    << (DrawWaypoints    ? "true" : "false") << ",\n";
+    out << "  \"DrawCheckpoints\": "  << (DrawCheckpoints  ? "true" : "false") << ",\n";
+    out << "  \"DrawWalkable\": "     << (DrawWalkable     ? "true" : "false") << ",\n";
+    out << "  \"LineThickness\": "    << LineThickness << ",\n";
+    out << "  \"LineAlpha\": "        << LineAlpha << ",\n";
+    out << "  \"DotRadius\": "        << DotRadius << ",\n";
+    out << "  \"AutoHideCampaignInEndgame\": " << (AutoHideCampaignInEndgame ? "true" : "false") << ",\n";
+    out << "  \"ShowRitualDot\": "    << (ShowRitualDot    ? "true" : "false") << ",\n";
+    out << "  \"ShowRitualLine\": "   << (ShowRitualLine   ? "true" : "false") << ",\n";
+    out << "  \"ShowAbyssDot\": "     << (ShowAbyssDot     ? "true" : "false") << ",\n";
+    out << "  \"ShowAbyssLine\": "    << (ShowAbyssLine    ? "true" : "false") << ",\n";
+    out << "  \"ShowBreachDot\": "    << (ShowBreachDot    ? "true" : "false") << ",\n";
+    out << "  \"ShowBreachLine\": "   << (ShowBreachLine   ? "true" : "false") << ",\n";
+    out << "  \"ShowExpeditionDot\": " << (ShowExpeditionDot ? "true" : "false") << ",\n";
+    out << "  \"ShowExpeditionLine\": " << (ShowExpeditionLine ? "true" : "false") << ",\n";
+    out << "  \"ShowMapBossLine\": "  << (ShowMapBossLine  ? "true" : "false") << ",\n";
+    out << "  \"ShowMechanic\": "       << (ShowMechanic     ? "true" : "false") << ",\n";
+    out << "  \"DrawMechanicLine\": "   << (DrawMechanicLine ? "true" : "false") << ",\n";
+    out << "  \"MechanicR\": " << MechanicColor.x << ",\n";
+    out << "  \"MechanicG\": " << MechanicColor.y << ",\n";
+    out << "  \"MechanicB\": " << MechanicColor.z << ",\n";
+    out << "  \"MechanicA\": " << MechanicColor.w << ",\n";
+    out << "  \"GuideHudScale\": "       << GuideHudScale << ",\n";
+    out << "  \"ShowStatusHud\": "       << (ShowStatusHud ? "true" : "false") << ",\n";
+    out << "  \"StatusHudAlpha\": "      << StatusHudAlpha << ",\n";
+    out << "  \"StatusHudScale\": "      << StatusHudScale << ",\n";
+    out << "  \"LeagueHudAlpha\": "      << LeagueHudAlpha << ",\n";
     out << "  \"ShowLevelingHud\": "    << (ShowLevelingHud    ? "true" : "false") << ",\n";
     out << "  \"LockLevelingHud\": "    << (LockLevelingHud    ? "true" : "false") << ",\n";
     out << "  \"ShowOptionalSteps\": "  << (ShowOptionalSteps  ? "true" : "false") << ",\n";
-    out << "  \"HideCompletedSteps\": " << (HideCompletedSteps ? "true" : "false") << ",\n";
-    out << "  \"LevelingHudAlpha\": "   << LevelingHudAlpha << "\n";
+    auto escapeJson = [](const std::string& s) {
+        std::string out;
+        out.reserve(s.size() + 8);
+        for (char c : s) {
+            if (c == '\\' || c == '"') out.push_back('\\');
+            out.push_back(c);
+        }
+        return out;
+    };
+    out << "  \"HideCompletedSteps\": "   << (HideCompletedSteps   ? "true" : "false") << ",\n";
+    out << "  \"LevelingHudAlpha\": "     << LevelingHudAlpha << ",\n";
+    out << "  \"GuideHudPosX\": "         << GuideHudPosX << ",\n";
+    out << "  \"GuideHudPosY\": "         << GuideHudPosY << ",\n";
+    out << "  \"StatusHudPosX\": "        << StatusHudPosX << ",\n";
+    out << "  \"StatusHudPosY\": "        << StatusHudPosY << ",\n";
+    out << "  \"ShowLeagueHud\": "        << (ShowLeagueHud        ? "true" : "false") << ",\n";
+    out << "  \"LeagueHudScale\": "       << LeagueHudScale << ",\n";
+    out << "  \"LeagueHudPosX\": "        << LeagueHudPosX << ",\n";
+    out << "  \"LeagueHudPosY\": "        << LeagueHudPosY << ",\n";
+    out << "  \"LeagueHudW\": "           << LeagueHudW << ",\n";
+    out << "  \"LeagueHudH\": "           << LeagueHudH << ",\n";
+    out << "  \"ShowSpeedrunTimer\": "    << (ShowSpeedrunTimer    ? "true" : "false") << ",\n";
+    out << "  \"PauseTimerOutOfFocus\": " << (PauseTimerOutOfFocus ? "true" : "false") << ",\n";
+    out << "  \"ShowExpPenalty\": "       << (ShowExpPenalty       ? "true" : "false") << ",\n";
+    out << "  \"VendorRegexEnabled\": "   << (VendorRegexEnabled   ? "true" : "false") << ",\n";
+    auto writeColor = [&](const char* key, const ImVec4& c, bool comma) {
+        out << "  \"" << key << "\": [" << c.x << ", " << c.y << ", " << c.z << ", " << c.w << "]"
+            << (comma ? ",\n" : "\n");
+    };
+    out << "  \"VendorRegex\": \""      << escapeJson(VendorRegex) << "\",\n";
+    out << "  \"GuideFile\": \""        << escapeJson(GuideFile) << "\",\n";
+    writeColor("NextZoneColor",     NextZoneColor,     true);
+    writeColor("RequiredObjColor",  RequiredObjColor,  true);
+    writeColor("OptionalSideColor", OptionalSideColor, true);
+    writeColor("CompletedColor",    CompletedColor,    true);
+    writeColor("RitualColor",       RitualColor,       true);
+    writeColor("AbyssColor",        AbyssColor,        true);
+    writeColor("BreachColor",       BreachColor,       true);
+    writeColor("ExpeditionColor",   ExpeditionColor,   true);
+    writeColor("WaypointColor",     WaypointColor,     true);
+    writeColor("CheckpointColor",   CheckpointColor,   true);
+    writeColor("TransitionColor",   TransitionColor,   true);
+    writeColor("WalkableColor",     WalkableColor,     false);
     out << "}\n";
 }
 
@@ -92,11 +207,48 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             DrawTargetLabels = readBool("DrawTargetLabels", DrawTargetLabels);
             UseAutoHeuristic = readBool("UseAutoHeuristic", UseAutoHeuristic);
             DrawTransitions    = readBool("DrawTransitions", DrawTransitions);
+            DrawWaypoints      = readBool("DrawWaypoints", DrawWaypoints);
+            DrawCheckpoints    = readBool("DrawCheckpoints", DrawCheckpoints);
             DrawWalkable       = readBool("DrawWalkable", DrawWalkable);
+            AutoHideCampaignInEndgame = readBool("AutoHideCampaignInEndgame", AutoHideCampaignInEndgame);
+            ShowRitualDot      = readBool("ShowRitualDot", ShowRitualDot);
+            ShowRitualLine     = readBool("ShowRitualLine", ShowRitualLine);
+            ShowAbyssDot       = readBool("ShowAbyssDot", ShowAbyssDot);
+            ShowAbyssLine      = readBool("ShowAbyssLine", ShowAbyssLine);
+            ShowBreachDot      = readBool("ShowBreachDot", ShowBreachDot);
+            ShowBreachLine     = readBool("ShowBreachLine", ShowBreachLine);
+            ShowExpeditionDot  = readBool("ShowExpeditionDot", ShowExpeditionDot);
+            ShowExpeditionLine = readBool("ShowExpeditionLine", ShowExpeditionLine);
+            ShowMapBossLine    = readBool("ShowMapBossLine", ShowMapBossLine);
             ShowLevelingHud    = readBool("ShowLevelingHud", ShowLevelingHud);
+            ShowMechanic       = readBool("ShowMechanic", ShowMechanic);
+            DrawMechanicLine   = readBool("DrawMechanicLine", DrawMechanicLine);
+            ShowStatusHud      = readBool("ShowStatusHud", ShowStatusHud);
             LockLevelingHud    = readBool("LockLevelingHud", LockLevelingHud);
             ShowOptionalSteps  = readBool("ShowOptionalSteps", ShowOptionalSteps);
-            HideCompletedSteps = readBool("HideCompletedSteps", HideCompletedSteps);
+            HideCompletedSteps   = readBool("HideCompletedSteps", HideCompletedSteps);
+            ShowSpeedrunTimer    = readBool("ShowSpeedrunTimer", ShowSpeedrunTimer);
+            ShowLeagueHud        = readBool("ShowLeagueHud", ShowLeagueHud);
+            PauseTimerOutOfFocus = readBool("PauseTimerOutOfFocus", PauseTimerOutOfFocus);
+            ShowExpPenalty       = readBool("ShowExpPenalty", ShowExpPenalty);
+            VendorRegexEnabled   = readBool("VendorRegexEnabled", VendorRegexEnabled);
+
+            auto readString = [&](const char* key, std::string& dst) {
+                const std::string k = std::string("\"") + key + "\"";
+                const size_t rpos = content.find(k);
+                if (rpos == std::string::npos) return;
+                const size_t colon = content.find(':', rpos + k.size());
+                const size_t q1 = (colon != std::string::npos) ? content.find('"', colon + 1) : std::string::npos;
+                if (q1 == std::string::npos) return;
+                std::string val;
+                for (size_t i = q1 + 1; i < content.size() && content[i] != '"'; ++i) {
+                    if (content[i] == '\\' && i + 1 < content.size()) ++i;
+                    val.push_back(content[i]);
+                }
+                dst = std::move(val);
+            };
+            readString("VendorRegex", VendorRegex);
+            readString("GuideFile", GuideFile);
 
             auto readFloat = [&](const char* key, float lo, float hi, float& dst) {
                 const size_t fpos = content.find(std::string("\"") + key + "\"");
@@ -107,7 +259,56 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
                 if (v >= lo && v <= hi) dst = v;
             };
             readFloat("LineThickness", 1.0f, 10.0f, LineThickness);
-            readFloat("LevelingHudAlpha", 0.2f, 1.0f, LevelingHudAlpha);
+            readFloat("LineAlpha", 0.05f, 1.0f, LineAlpha);
+            readFloat("DotRadius", 2.0f, 12.0f, DotRadius);
+            readFloat("MechanicR", 0.0f, 1.0f, MechanicColor.x);
+            readFloat("MechanicG", 0.0f, 1.0f, MechanicColor.y);
+            readFloat("MechanicB", 0.0f, 1.0f, MechanicColor.z);
+            readFloat("MechanicA", 0.0f, 1.0f, MechanicColor.w);
+            readFloat("GuideHudScale", 0.6f, 2.5f, GuideHudScale);
+            readFloat("StatusHudAlpha", 0.05f, 1.0f, StatusHudAlpha);
+            readFloat("StatusHudScale", 0.6f, 3.0f, StatusHudScale);
+            readFloat("LeagueHudAlpha", 0.05f, 1.0f, LeagueHudAlpha);
+            readFloat("LevelingHudAlpha", 0.05f, 1.0f, LevelingHudAlpha);
+            readFloat("GuideHudPosX", 0.0f, 7680.0f, GuideHudPosX);
+            readFloat("GuideHudPosY", 0.0f, 4320.0f, GuideHudPosY);
+            readFloat("StatusHudPosX", 0.0f, 7680.0f, StatusHudPosX);
+            readFloat("StatusHudPosY", 0.0f, 4320.0f, StatusHudPosY);
+            readFloat("LeagueHudScale", 0.8f, 3.5f, LeagueHudScale);
+            readFloat("LeagueHudPosX", 0.0f, 7680.0f, LeagueHudPosX);
+            readFloat("LeagueHudPosY", 0.0f, 4320.0f, LeagueHudPosY);
+            readFloat("LeagueHudW", 120.0f, 1600.0f, LeagueHudW);
+            readFloat("LeagueHudH", 40.0f, 800.0f, LeagueHudH);
+
+            auto readColor = [&](const char* key, ImVec4& dst) {
+                const size_t pos = content.find(std::string("\"") + key + "\"");
+                if (pos == std::string::npos) return;
+                const size_t br = content.find('[', pos);
+                if (br == std::string::npos) return;
+                const char* p = content.c_str() + br + 1;
+                char* end = nullptr;
+                float v[4]{};
+                for (int i = 0; i < 4; ++i) {
+                    v[i] = std::strtof(p, &end);
+                    if (end == p) return;
+                    p = end;
+                    while (*p == ' ' || *p == ',') ++p;
+                }
+                dst = ImVec4(std::clamp(v[0], 0.f, 1.f), std::clamp(v[1], 0.f, 1.f),
+                             std::clamp(v[2], 0.f, 1.f), std::clamp(v[3], 0.f, 1.f));
+            };
+            readColor("NextZoneColor",     NextZoneColor);
+            readColor("RequiredObjColor",  RequiredObjColor);
+            readColor("OptionalSideColor", OptionalSideColor);
+            readColor("CompletedColor",    CompletedColor);
+            readColor("RitualColor",       RitualColor);
+            readColor("AbyssColor",        AbyssColor);
+            readColor("BreachColor",       BreachColor);
+            readColor("ExpeditionColor",   ExpeditionColor);
+            readColor("WaypointColor",     WaypointColor);
+            readColor("CheckpointColor",   CheckpointColor);
+            readColor("TransitionColor",   TransitionColor);
+            readColor("WalkableColor",     WalkableColor);
         }
     }
     LoadRules(directory);
@@ -119,9 +320,41 @@ inline void ZonePathSettings::WriteDefaultRules(const std::filesystem::path& pat
     std::ofstream out(path);
     if (!out.is_open()) return;
     out << "[\n";
-    out << "  { \"area\": \"G1_2\", \"kind\": \"room\", \"pattern\": \"*exit_woods*\", \"label\": \"Grelwood (Next)\" },\n";
-    out << "  { \"area\": \"G1_2\", \"kind\": \"room\", \"pattern\": \"*mud_entrance*\", \"label\": \"Mud Burrow\" },\n";
-    out << "  { \"area\": \"G1_2\", \"kind\": \"room\", \"pattern\": \"*boss_hagwitch*\", \"label\": \"Beira (Boss)\" },\n";
+    out << "  { \"area\": \"G1_1\", \"kind\": \"room\", \"pattern\": \"*arena_*\", \"label\": \"Bloated Miller / Town\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G1_2\", \"kind\": \"room\", \"pattern\": \"*exit_woods*\", \"label\": \"Grelwood (Next)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G1_2\", \"kind\": \"room\", \"pattern\": \"*mud_entrance*\", \"label\": \"Mud Burrow\", \"category\": \"optional\" },\n";
+    out << "  { \"area\": \"G1_2\", \"kind\": \"room\", \"pattern\": \"*boss_hagwitch*\", \"label\": \"Beira (Boss)\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G1_2\", \"kind\": \"room\", \"pattern\": \"*campsite*\", \"label\": \"Mysterious Campsite\", \"category\": \"optional\" },\n";
+    out << "  { \"area\": \"G1_4\", \"kind\": \"room\", \"pattern\": \"*tree_of_souls*\", \"label\": \"Una / Waypoint\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G1_4\", \"kind\": \"room\", \"pattern\": \"*grimtangle*\", \"label\": \"Grim Tangle (WP)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G1_4\", \"kind\": \"room\", \"pattern\": \"*redvale*\", \"label\": \"Red Vale (Next)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G1_4\", \"kind\": \"room\", \"pattern\": \"*bossman*\", \"label\": \"Brambleghast (Opt)\", \"category\": \"optional\" },\n";
+    out << "  { \"area\": \"G1_4\", \"kind\": \"room\", \"pattern\": \"*witchhut*\", \"label\": \"Witch Hut (Opt)\", \"category\": \"optional\" },\n";
+    out << "  { \"area\": \"G1_5\", \"kind\": \"room\", \"pattern\": \"*/Encounters/Encounter_*\", \"label\": \"Obelisk of Rust\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G1_11\", \"kind\": \"room\", \"pattern\": \"*Entrance_VillageRoad*\", \"label\": \"Ogham Farmlands (Next)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G1_11\", \"kind\": \"room\", \"pattern\": \"*Entrance_Canopy*\", \"label\": \"Freythorn (WP)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G1_11\", \"kind\": \"room\", \"pattern\": \"*Crowbell*\", \"label\": \"Crowbell (+2 Pts)\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G1_11\", \"kind\": \"room\", \"pattern\": \"*Ritual_*\", \"label\": \"Ritual (Skill Gem)\", \"category\": \"optional\" },\n";
+    out << "  { \"area\": \"G1_13_2\", \"kind\": \"room\", \"pattern\": \"*blacksmith*\", \"label\": \"Renly's Smithy (Tools)\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G1_13_2\", \"kind\": \"room\", \"pattern\": \"*exit_manor*\", \"label\": \"Executioner / Manor Ramparts\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G1_14\", \"kind\": \"room\", \"pattern\": \"*/Unique/exit_*\", \"label\": \"Ogham Manor (Next)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G1_14\", \"kind\": \"room\", \"pattern\": \"*/Unique/gallows_*\", \"label\": \"Gallows (Support Gem)\", \"category\": \"optional\" },\n";
+    out << "  { \"area\": \"G1_15\", \"kind\": \"room\", \"pattern\": \"*stairs_down_1*\", \"label\": \"Floor 2 Stairs (Next)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G1_15\", \"kind\": \"room\", \"pattern\": \"*chapel_*\", \"label\": \"Candlemass (+20 Life)\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G1_15\", \"kind\": \"room\", \"pattern\": \"*stairs_down_2*\", \"label\": \"Floor 3 Stairs (Next)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G1_15\", \"kind\": \"room\", \"pattern\": \"*boss_entry*\", \"label\": \"Count Geonor (Boss)\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G2_1\", \"kind\": \"room\", \"pattern\": \"*landmark*\", \"label\": \"Raided Camp (T2 Support)\", \"category\": \"optional\" },\n";
+    out << "  { \"area\": \"G2_1\", \"kind\": \"room\", \"pattern\": \"*Arena_*\", \"label\": \"Rathbreaker (Boss)\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G2_2\", \"kind\": \"room\", \"pattern\": \"*exit_outro*\", \"label\": \"Halani Gates (Next)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G2_2\", \"kind\": \"room\", \"pattern\": \"*bossentrance*\", \"label\": \"Balbala (Optional)\", \"category\": \"optional\" },\n";
+    out << "  { \"area\": \"G2_2\", \"kind\": \"room\", \"pattern\": \"*SpiderZone*\", \"label\": \"Bell Chest (Lv6 Skill)\", \"category\": \"optional\" },\n";
+    out << "  { \"area\": \"G2_5_1\", \"kind\": \"room\", \"pattern\": \"*/Unique/exit.arm\", \"label\": \"The Bone Pits (Next)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G2_5_1\", \"kind\": \"room\", \"pattern\": \"*Abyss_Entrance*\", \"label\": \"Lightless Passage (WP)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G2_5_1\", \"kind\": \"room\", \"pattern\": \"*bonesouter_landmark*\", \"label\": \"Fossilized Memorial (T2 Support)\", \"category\": \"optional\" },\n";
+    out << "  { \"area\": \"G2_5_2\", \"kind\": \"room\", \"pattern\": \"*/Unique/boss_*\", \"label\": \"Ekbab (Boss)\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G2_4_1\", \"kind\": \"room\", \"pattern\": \"*/Unique/exit_*\", \"label\": \"The Lost City (Next)\", \"category\": \"next\" },\n";
+    out << "  { \"area\": \"G2_4_1\", \"kind\": \"room\", \"pattern\": \"*/Unique/miniboss*\", \"label\": \"Kabala (+2 Pts)\", \"category\": \"main\" },\n";
+    out << "  { \"area\": \"G2_4_1\", \"kind\": \"room\", \"pattern\": \"*/Unique/subarea2_entrance*\", \"label\": \"Secret Amulet Stairs\", \"category\": \"optional\" },\n";
     out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*exit*\", \"label\": \"Exit\" },\n";
     out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*entrance*\", \"label\": \"Entrance\" },\n";
     out << "  { \"area\": \"*\", \"kind\": \"room\", \"pattern\": \"*boss*\", \"label\": \"Boss\" },\n";
@@ -170,10 +403,11 @@ inline void ZonePathSettings::LoadRules(const std::filesystem::path& directory) 
         if (close == std::string::npos) break;
         const std::string obj = text.substr(open + 1, close - open - 1);
         TargetRule r;
-        r.Area    = extractField(obj, "area");
-        r.Kind    = extractField(obj, "kind");
-        r.Pattern = extractField(obj, "pattern");
-        r.Label   = extractField(obj, "label");
+        r.Area     = extractField(obj, "area");
+        r.Kind     = extractField(obj, "kind");
+        r.Pattern  = extractField(obj, "pattern");
+        r.Label    = extractField(obj, "label");
+        r.Category = extractField(obj, "category");
         if (r.Area.empty()) r.Area = "*";
         if (!r.Kind.empty() && !r.Pattern.empty()) {
             if (r.Label.empty()) r.Label = r.Pattern;

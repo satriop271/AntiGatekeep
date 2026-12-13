@@ -47,31 +47,38 @@ inline bool WildcardMatch(const std::string& text, const std::string& pattern) {
 }
 
 // POE2 packs two cells per byte: even gx = low nibble, odd gx = high nibble.
-inline bool IsCellWalkable(const uint8_t* grid, int w, int h, size_t sizeBytes, int gx, int gy) {
-    if (!grid || gx < 0 || gy < 0 || gx >= w || gy >= h) return false;
+// Nibble 0 = solid wall, 1 = cliff/shootable-only edge, >= 2 = player-walkable.
+inline uint8_t GetWalkableCell(const uint8_t* grid, int w, int h, size_t sizeBytes, int gx, int gy) {
+    if (!grid || gx < 0 || gy < 0 || gx >= w || gy >= h) return 0;
     const size_t rowStride = static_cast<size_t>(w / 2);
     const size_t byteIdx = static_cast<size_t>(gy) * rowStride + static_cast<size_t>(gx / 2);
-    if (byteIdx >= sizeBytes) return false;
-    const uint8_t cell = (gx & 1) ? (grid[byteIdx] >> 4) : (grid[byteIdx] & 0x0F);
-    return cell != 0;
+    if (byteIdx >= sizeBytes) return 0;
+    return (gx & 1) ? static_cast<uint8_t>(grid[byteIdx] >> 4)
+                    : static_cast<uint8_t>(grid[byteIdx] & 0x0F);
+}
+
+inline bool IsCellWalkable(const uint8_t* grid, int w, int h, size_t sizeBytes,
+                           int gx, int gy, uint8_t minVal = 2) {
+    return GetWalkableCell(grid, w, h, sizeBytes, gx, gy) >= minVal;
 }
 
 // Finds the nearest walkable cell to (gx, gy) within maxRadius cells.
 inline bool SnapToWalkable(const uint8_t* grid, int w, int h, size_t sizeBytes,
-                           int gx, int gy, int& outX, int& outY, int maxRadius = 120) {
-    if (IsCellWalkable(grid, w, h, sizeBytes, gx, gy)) {
+                           int gx, int gy, int& outX, int& outY,
+                           int maxRadius = 120, uint8_t minVal = 2) {
+    if (IsCellWalkable(grid, w, h, sizeBytes, gx, gy, minVal)) {
         outX = gx;
         outY = gy;
         return true;
     }
     for (int r = 1; r <= maxRadius; ++r) {
         for (int dx = -r; dx <= r; ++dx) {
-            if (IsCellWalkable(grid, w, h, sizeBytes, gx + dx, gy - r)) { outX = gx + dx; outY = gy - r; return true; }
-            if (IsCellWalkable(grid, w, h, sizeBytes, gx + dx, gy + r)) { outX = gx + dx; outY = gy + r; return true; }
+            if (IsCellWalkable(grid, w, h, sizeBytes, gx + dx, gy - r, minVal)) { outX = gx + dx; outY = gy - r; return true; }
+            if (IsCellWalkable(grid, w, h, sizeBytes, gx + dx, gy + r, minVal)) { outX = gx + dx; outY = gy + r; return true; }
         }
         for (int dy = -r + 1; dy <= r - 1; ++dy) {
-            if (IsCellWalkable(grid, w, h, sizeBytes, gx - r, gy + dy)) { outX = gx - r; outY = gy + dy; return true; }
-            if (IsCellWalkable(grid, w, h, sizeBytes, gx + r, gy + dy)) { outX = gx + r; outY = gy + dy; return true; }
+            if (IsCellWalkable(grid, w, h, sizeBytes, gx - r, gy + dy, minVal)) { outX = gx - r; outY = gy + dy; return true; }
+            if (IsCellWalkable(grid, w, h, sizeBytes, gx + r, gy + dy, minVal)) { outX = gx + r; outY = gy + dy; return true; }
         }
     }
     return false;
@@ -86,10 +93,14 @@ inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t si
     std::vector<GridPt> result;
     if (!grid || w <= 0 || h <= 0 || sizeBytes == 0) return result;
 
+    uint8_t minVal = 2;
     int sx = 0, sy = 0, tx = goalX, ty = goalY;
-    if (!SnapToWalkable(grid, w, h, sizeBytes, startX, startY, sx, sy)) return result;
+    if (!SnapToWalkable(grid, w, h, sizeBytes, startX, startY, sx, sy, 120, minVal)) {
+        minVal = 1;
+        if (!SnapToWalkable(grid, w, h, sizeBytes, startX, startY, sx, sy, 120, minVal)) return result;
+    }
     // If goal snap fails, keep clamped (goalX, goalY) so closest-reachable fallback still works.
-    if (!SnapToWalkable(grid, w, h, sizeBytes, goalX, goalY, tx, ty)) {
+    if (!SnapToWalkable(grid, w, h, sizeBytes, goalX, goalY, tx, ty, 120, minVal)) {
         tx = std::clamp(goalX, 0, w - 1);
         ty = std::clamp(goalY, 0, h - 1);
     }
@@ -98,16 +109,19 @@ inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t si
     const int cw = (w + kStep - 1) / kStep;
     const int ch = (h + kStep - 1) / kStep;
     const int total = cw * ch;
-    if (total <= 0 || total > 2000000) return result;
+    if (total <= 0 || total > 8000000) return result;
 
     auto coarseWalkable = [&](int cx, int cy) -> bool {
         const int gx = cx * kStep;
         const int gy = cy * kStep;
-        // Walkable if any cell in the 2x2 block is walkable.
-        return IsCellWalkable(grid, w, h, sizeBytes, gx, gy) ||
-               IsCellWalkable(grid, w, h, sizeBytes, gx + 1, gy) ||
-               IsCellWalkable(grid, w, h, sizeBytes, gx, gy + 1) ||
-               IsCellWalkable(grid, w, h, sizeBytes, gx + 1, gy + 1);
+        // Require at least 2 of the 4 cells in the 2x2 block to be walkable
+        // so paths do not leak through 1-cell cliff edges or thin walls.
+        int count = 0;
+        if (IsCellWalkable(grid, w, h, sizeBytes, gx, gy, minVal)) ++count;
+        if (IsCellWalkable(grid, w, h, sizeBytes, gx + 1, gy, minVal)) ++count;
+        if (IsCellWalkable(grid, w, h, sizeBytes, gx, gy + 1, minVal)) ++count;
+        if (IsCellWalkable(grid, w, h, sizeBytes, gx + 1, gy + 1, minVal)) ++count;
+        return count >= 2;
     };
 
     const int scx = sx / kStep, scy = sy / kStep;
@@ -196,6 +210,16 @@ inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t si
     const int32_t endIdx = found ? goalIdx : bestIdx;
     if (endIdx == startIdx) return result;
 
+    // Reject disconnected targets (e.g. another floor in multi-floor zones like Ogham Manor)
+    // instead of drawing a straight laser line across the void.
+    if (!found) {
+        const int ex = (endIdx % cw) * kStep;
+        const int ey = (endIdx / cw) * kStep;
+        const int remDx = ex - goalX;
+        const int remDy = ey - goalY;
+        if (remDx * remDx + remDy * remDy > 140 * 140) return result;
+    }
+
     // Reconstruct path from endIdx to start, then reverse.
     std::vector<GridPt> raw;
     for (int cur = endIdx; cur != -1; cur = parent[static_cast<size_t>(cur)]) {
@@ -206,7 +230,9 @@ inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t si
     if (!raw.empty()) {
         raw.front() = { sx, sy };
         if (found) raw.back() = { tx, ty };
-        else raw.push_back({ goalX, goalY });
+        if (raw.back().x != goalX || raw.back().y != goalY) {
+            raw.push_back({ goalX, goalY });
+        }
     }
 
     // Simplify collinear consecutive points so AddPolyline stays lightweight.

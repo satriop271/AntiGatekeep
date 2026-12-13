@@ -18,13 +18,16 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace I18n = PluginSDK::I18n;
@@ -43,12 +46,16 @@ public:
             return;
         }
         m_s.Load(DirectoryPath());
-        m_guide.Load(DirectoryPath());
-        ctx()->Log.Info(("ZonePathRadar enabled (guide zones=" + std::to_string(m_guide.Zones().size()) + ")").c_str());
+        m_guide.Load(DirectoryPath(), m_s.GuideFile);
+        if (m_guide.Loaded()) m_s.GuideFile = m_guide.ActiveGuideFile();
+        LoadTimerState();
+        ctx()->Log.Info(("ZonePathRadar enabled (guide=" + m_s.GuideFile +
+                         ", zones=" + std::to_string(m_guide.Zones().size()) + ")").c_str());
     }
 
     void OnDisable() override {
         m_guide.SaveProgress(DirectoryPath());
+        SaveTimerState();
         ctx()->Overlay.SetWantsOverlayInput(false);
         m_walkable.Reset();
         m_heights.Reset();
@@ -60,8 +67,23 @@ public:
         m_heightFactor = 0.f;
         m_areaId.clear();
         m_areaName.clear();
+        m_charName.clear();
+        m_charKey.clear();
+        m_playerLevel = 0;
+        m_areaLevel = 0;
+        m_lastVendorCheckedLevel = 0;
+        m_lastFlaskTier = 0;
+        m_lastFlaskAct = 0;
+        m_questDropCollected = false;
         m_guideZoneIdx = -1;
         m_manualZoneIdx = -1;
+        m_vendorWasOpen = false;
+        m_isTownOrHideout = false;
+        m_isEndgame = false;
+        m_rituals.clear();
+        m_abysses.clear();
+        m_breaches.clear();
+        m_expeditions.clear();
         ctx()->Log.Info("ZonePathRadar disabled");
     }
 
@@ -70,31 +92,201 @@ public:
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
         }
 
-        ImGui::Checkbox(I18n::TrId("settings_draw_paths"),      &m_s.DrawPathLines);
-        ImGui::Checkbox(I18n::TrId("settings_draw_labels"),     &m_s.DrawTargetLabels);
-        ImGui::Checkbox(I18n::TrId("settings_auto_heuristic"),  &m_s.UseAutoHeuristic);
-        ImGui::Checkbox(I18n::TrId("settings_draw_transitions"),&m_s.DrawTransitions);
-        ImGui::Checkbox(I18n::TrId("settings_draw_walkable"),   &m_s.DrawWalkable);
-        ImGui::SliderFloat(I18n::TrId("settings_line_thickness"), &m_s.LineThickness, 1.0f, 6.0f, "%.1f");
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_map_lines"), ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox(I18n::TrId("settings_draw_paths"),       &m_s.DrawPathLines);
+            ImGui::Checkbox(I18n::TrId("settings_draw_labels"),      &m_s.DrawTargetLabels);
+            ImGui::Checkbox(I18n::TrId("settings_auto_heuristic"),   &m_s.UseAutoHeuristic);
+            ImGui::Checkbox(I18n::TrId("settings_draw_transitions"), &m_s.DrawTransitions);
+            ImGui::Checkbox(I18n::TrId("settings_draw_waypoints"),   &m_s.DrawWaypoints);
+            ImGui::Checkbox(I18n::TrId("settings_draw_checkpoints"), &m_s.DrawCheckpoints);
+            ImGui::Checkbox(I18n::TrId("settings_draw_walkable"),    &m_s.DrawWalkable);
+            ImGui::SliderFloat(I18n::TrId("settings_line_thickness"), &m_s.LineThickness, 1.0f, 8.0f, "%.1f");
+            ImGui::SliderFloat(I18n::TrId("settings_line_opacity"),   &m_s.LineAlpha,     0.05f, 1.0f, "%.2f");
+            ImGui::SliderFloat(I18n::TrId("settings_dot_radius"),     &m_s.DotRadius,     2.0f, 12.0f, "%.1f");
+        }
 
-        ImGui::Separator();
-        ImGui::ColorEdit4(I18n::TrId("color_path_line"),   &m_s.PathLineColor.x);
-        ImGui::ColorEdit4(I18n::TrId("color_target_dot"),  &m_s.TargetDotColor.x);
-        ImGui::ColorEdit4(I18n::TrId("color_transition"),  &m_s.TransitionColor.x);
-        ImGui::ColorEdit4(I18n::TrId("color_walkable"),    &m_s.WalkableColor.x);
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_endgame"), ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox(I18n::TrId("settings_autohide_campaign_endgame"), &m_s.AutoHideCampaignInEndgame);
+            ImGui::Checkbox(I18n::TrId("settings_show_map_boss_line"),        &m_s.ShowMapBossLine);
+            ImGui::Checkbox(I18n::TrId("settings_show_league_chest_dot"),     &m_s.ShowMechanic);
+            ImGui::SameLine();
+            ImGui::Checkbox(I18n::TrId("settings_show_league_chest_line"),    &m_s.DrawMechanicLine);
+            ImGui::Checkbox(I18n::TrId("settings_show_ritual_dot"),           &m_s.ShowRitualDot);
+            ImGui::SameLine();
+            ImGui::Checkbox(I18n::TrId("settings_show_ritual_line"),          &m_s.ShowRitualLine);
+            ImGui::Checkbox(I18n::TrId("settings_show_abyss_dot"),            &m_s.ShowAbyssDot);
+            ImGui::SameLine();
+            ImGui::Checkbox(I18n::TrId("settings_show_abyss_line"),           &m_s.ShowAbyssLine);
+            ImGui::Checkbox(I18n::TrId("settings_show_breach_dot"),           &m_s.ShowBreachDot);
+            ImGui::SameLine();
+            ImGui::Checkbox(I18n::TrId("settings_show_breach_line"),          &m_s.ShowBreachLine);
+            ImGui::Checkbox(I18n::TrId("settings_show_expedition_dot"),       &m_s.ShowExpeditionDot);
+            ImGui::SameLine();
+            ImGui::Checkbox(I18n::TrId("settings_show_expedition_line"),      &m_s.ShowExpeditionLine);
+        }
 
-        ImGui::Separator();
-        ImGui::Checkbox(I18n::TrId("settings_show_leveling"),   &m_s.ShowLevelingHud);
-        ImGui::Checkbox(I18n::TrId("settings_lock_leveling"),   &m_s.LockLevelingHud);
-        ImGui::Checkbox(I18n::TrId("settings_show_optional"),   &m_s.ShowOptionalSteps);
-        ImGui::Checkbox(I18n::TrId("settings_hide_completed"),  &m_s.HideCompletedSteps);
-        ImGui::SliderFloat(I18n::TrId("settings_hud_alpha"),    &m_s.LevelingHudAlpha, 0.25f, 1.0f, "%.2f");
-        if (ImGui::Button(I18n::TrId("btn_reset_progress"))) {
-            m_guide.ResetProgress();
-            m_guide.SaveProgress(DirectoryPath());
-            m_manualZoneIdx = -1;
-            m_guideZoneIdx = m_guide.FindZoneForArea(m_areaName);
-            m_statusMsg = I18n::Tr("status_progress_reset");
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_colors"))) {
+            ImGui::ColorEdit4(I18n::TrId("color_next_zone"),    &m_s.NextZoneColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_required_obj"), &m_s.RequiredObjColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_optional_side"),&m_s.OptionalSideColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_completed"),    &m_s.CompletedColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_league_chest"), &m_s.MechanicColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_ritual"),       &m_s.RitualColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_abyss"),        &m_s.AbyssColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_breach"),       &m_s.BreachColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_expedition"),   &m_s.ExpeditionColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_waypoint"),     &m_s.WaypointColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_checkpoint"),   &m_s.CheckpointColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_transition"),   &m_s.TransitionColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_walkable"),     &m_s.WalkableColor.x);
+        }
+
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_campaign"))) {
+            ImGui::Checkbox(I18n::TrId("settings_show_leveling"),   &m_s.ShowLevelingHud);
+            ImGui::Checkbox(I18n::TrId("settings_lock_leveling"),   &m_s.LockLevelingHud);
+            ImGui::Checkbox(I18n::TrId("settings_show_optional"),   &m_s.ShowOptionalSteps);
+            ImGui::Checkbox(I18n::TrId("settings_hide_completed"),  &m_s.HideCompletedSteps);
+            ImGui::SliderFloat(I18n::TrId("settings_hud_alpha"),    &m_s.LevelingHudAlpha, 0.05f, 1.0f, "%.2f");
+            {
+                const auto guides = LevelingGuide::ListGuides(DirectoryPath());
+                if (!guides.empty()) {
+                    const std::string curLabel = LevelingGuide::DisplayNameForFile(m_s.GuideFile);
+                    if (ImGui::BeginCombo(I18n::TrId("settings_guide_file"), curLabel.c_str())) {
+                        for (const auto& gf : guides) {
+                            const bool selected = (gf == m_s.GuideFile);
+                            const std::string label = LevelingGuide::DisplayNameForFile(gf);
+                            if (ImGui::Selectable(label.c_str(), selected)) {
+                                if (m_guide.Loaded()) m_guide.SaveProgress(DirectoryPath());
+                                m_s.GuideFile = gf;
+                                m_s.Save(DirectoryPath());
+                                m_guide.Load(DirectoryPath(), m_s.GuideFile);
+                                m_manualZoneIdx = -1;
+                                m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
+                                m_forceRescan = true;
+                            }
+                            if (selected) ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
+                }
+            }
+            if (ImGui::Button(I18n::TrId("btn_reset_progress"))) {
+                m_guide.ResetProgress();
+                m_guide.SaveProgress(DirectoryPath());
+                m_manualZoneIdx = -1;
+                m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
+                m_statusMsg = I18n::Tr("status_progress_reset");
+            }
+            if (m_guide.Loaded()) {
+                const int cur = m_guide.ProgressIndex();
+                const int total = static_cast<int>(m_guide.Zones().size());
+                ImGui::SameLine();
+                if (ImGui::Button(I18n::TrId("btn_prev_step")) && cur > 0) {
+                    m_guide.SetProgressIndex(cur - 1);
+                    m_guideZoneIdx = m_guide.ProgressIndex();
+                    m_manualZoneIdx = -1;
+                    m_guide.SaveProgress(DirectoryPath());
+                    m_forceRescan = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(I18n::TrId("btn_next_step")) && cur + 1 < total) {
+                    m_guide.SetProgressIndex(cur + 1);
+                    m_guideZoneIdx = m_guide.ProgressIndex();
+                    m_manualZoneIdx = -1;
+                    m_guide.SaveProgress(DirectoryPath());
+                    m_forceRescan = true;
+                }
+
+                const auto& curZ = m_guide.Zones()[static_cast<size_t>(cur)];
+                const std::string preview = "#" + std::to_string(cur) + " Act " +
+                    std::to_string(curZ.Act) + " - " + curZ.Name;
+                if (ImGui::BeginCombo(I18n::TrId("settings_jump_zone"), preview.c_str())) {
+                    for (int i = 0; i < total; ++i) {
+                        const auto& z = m_guide.Zones()[static_cast<size_t>(i)];
+                        const std::string item = "#" + std::to_string(i) + " Act " +
+                            std::to_string(z.Act) + " - " + z.Name;
+                        const bool selected = (i == cur);
+                        if (ImGui::Selectable(item.c_str(), selected)) {
+                            m_guide.SetProgressIndex(i);
+                            m_guideZoneIdx = i;
+                            m_manualZoneIdx = -1;
+                            m_guide.SaveProgress(DirectoryPath());
+                            m_forceRescan = true;
+                        }
+                        if (selected) ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+
+                // Inline guide reader inside Settings so you can read & check steps while paused.
+                if (ImGui::BeginChild("##SettingsGuideReader", ImVec2(0.f, 170.f), ImGuiChildFlags_Borders)) {
+                    const std::string hdr = "Act " + std::to_string(curZ.Act) + " - " + curZ.Name;
+                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", hdr.c_str());
+                    ImGui::Separator();
+                    for (const auto& step : curZ.Steps) {
+                        if (step.Optional && !m_s.ShowOptionalSteps) continue;
+                        bool done = m_guide.IsCompleted(step.Id);
+                        if (done && m_s.HideCompletedSteps) continue;
+                        const CampaignCategory cat = m_guide.ClassifyStep(step);
+                        const ImVec4 col = ColorForCategory(cat);
+                        const std::string chkId = "##s_" + step.Id;
+                        if (ImGui::Checkbox(chkId.c_str(), &done)) {
+                            m_guide.SetCompleted(step.Id, done);
+                            m_guide.SaveProgress(DirectoryPath());
+                        }
+                        ImGui::SameLine();
+                        ImGui::PushStyleColor(ImGuiCol_Text, col);
+                        ImGui::TextWrapped("%s", step.Text.c_str());
+                        ImGui::PopStyleColor();
+                        if (!step.Reward.empty() && !done) {
+                            ImGui::Indent(26.f);
+                            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 0.95f), "+ %s", step.Reward.c_str());
+                            ImGui::Unindent(26.f);
+                        }
+                    }
+                }
+                ImGui::EndChild();
+            }
+        }
+
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_timer_alerts"))) {
+            ImGui::Checkbox(I18n::TrId("settings_show_timer"),        &m_s.ShowSpeedrunTimer);
+            ImGui::Checkbox(I18n::TrId("settings_pause_timer_focus"), &m_s.PauseTimerOutOfFocus);
+            ImGui::Checkbox(I18n::TrId("settings_show_exp_penalty"),  &m_s.ShowExpPenalty);
+            ImGui::Checkbox(I18n::TrId("settings_show_league_hud"),   &m_s.ShowLeagueHud);
+            ImGui::SliderFloat(I18n::TrId("settings_league_hud_scale"), &m_s.LeagueHudScale, 1.0f, 3.0f, "%.1fx");
+            if (ImGui::Button(I18n::TrId("btn_timer_toggle"))) {
+                m_timerRunning = !m_timerRunning;
+                m_timerLastTick = std::chrono::steady_clock::now();
+                SaveTimerState();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(I18n::TrId("btn_timer_reset"))) {
+                ResetTimerState();
+                SaveTimerState();
+            }
+            {
+                std::string splits;
+                for (int a = 0; a < 4; ++a) {
+                    if (m_actSplits[a] > 0.0) {
+                        if (!splits.empty()) splits += " | ";
+                        splits += "A" + std::to_string(a + 1) + ": " + FormatDuration(m_actSplits[a], true);
+                    }
+                }
+                if (!splits.empty()) {
+                    ImGui::TextDisabled("Splits: %s", splits.c_str());
+                }
+            }
+        }
+
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_vendor"))) {
+            ImGui::Checkbox(I18n::TrId("settings_vendor_regex_enable"), &m_s.VendorRegexEnabled);
+            char regexBuf[512]{};
+            const size_t copyLen = (std::min)(m_s.VendorRegex.size(), sizeof(regexBuf) - 1);
+            std::memcpy(regexBuf, m_s.VendorRegex.data(), copyLen);
+            if (ImGui::InputText(I18n::TrId("settings_vendor_regex_pattern"), regexBuf, sizeof(regexBuf))) {
+                m_s.VendorRegex = regexBuf;
+            }
         }
 
         ImGui::Separator();
@@ -120,8 +312,10 @@ public:
                 ? ("Act " + std::to_string(m_guide.Zones()[static_cast<size_t>(activeIdx)].Act) +
                    " - " + m_guide.Zones()[static_cast<size_t>(activeIdx)].Name)
                 : "none";
-        const std::string guideDiag = "Guide: " + std::to_string(m_guide.Zones().size()) +
-            " zones | AreaName: \"" + m_areaName + "\" | Match: " + matchedName;
+        const std::string guideDiag = "Char: " + (m_charName.empty() ? "-" : m_charName) +
+            " (Lv " + std::to_string(m_playerLevel) + ") | Guide: " + std::to_string(m_guide.Zones().size()) +
+            " zones | Cursor: #" + std::to_string(m_guide.ProgressIndex()) +
+            " | Area: \"" + m_areaName + "\" (Lv " + std::to_string(m_areaLevel) + ") | Match: " + matchedName;
         ImGui::TextUnformatted(guideDiag.c_str());
         if (!m_statusMsg.empty()) {
             ImGui::TextUnformatted(m_statusMsg.c_str());
@@ -129,7 +323,13 @@ public:
     }
 
     void DrawUI() override {
-        if (!HostCompatible() || !ctx()->Game.IsInGame()) {
+        if (!HostCompatible()) {
+            ctx()->Overlay.SetWantsOverlayInput(false);
+            return;
+        }
+        // Tick before IsInGame() so loading screens & char-select keep ticking while PoE2 is focused.
+        TickSpeedrunTimer();
+        if (!ctx()->Game.IsInGame()) {
             ctx()->Overlay.SetWantsOverlayInput(false);
             return;
         }
@@ -144,9 +344,15 @@ public:
             ScanAreaTargets();
         }
 
-        // Keep Leveling HUD updated even when the large map is closed.
+        // Keep Leveling HUD, Status Mini-HUD, and League HUD updated even when the large map is closed.
         RefreshAreaNameIfNeeded(gridChanged);
         DrawLevelingHud();
+        DrawStatusMiniHud();
+        DrawLeagueRewardHud();
+        CheckVendorWindowAndApplyRegex();
+
+        // Hide pathing lines in town/hideout.
+        if (m_isTownOrHideout) return;
 
         const PluginSDK::MapTransform t = ctx()->Render.GetLargeMapTransform();
         if (!t.IsVisible) return;
@@ -156,7 +362,9 @@ public:
 
         PluginSDK::Entity player;
         m_transitions.clear();
-        if (m_s.DrawTransitions) {
+        m_waypoints.clear();
+        m_checkpoints.clear();
+        if (m_s.DrawTransitions || m_s.DrawPathLines) {
             PluginSDK::Snapshot part = ctx()->Game.GetSnapshot(PluginSDK::EntityType::AreaTransition);
             player = std::move(part.Player);
             m_transitions = std::move(part.Entities);
@@ -164,6 +372,69 @@ public:
             player = ctx()->Entities.GetPlayer();
         }
         if (!player.IsValid) return;
+
+        // Collect live Waypoint, Checkpoint, Ritual, Abyss, Breach/Delirium & Expedition entities.
+        m_rituals.clear();
+        m_abysses.clear();
+        m_breaches.clear();
+        m_expeditions.clear();
+        {
+            auto addDedup = [](std::vector<PluginSDK::Entity>& dst, PluginSDK::Entity&& e) {
+                for (const auto& ex : dst) {
+                    const float dx = ex.GridPositionX - e.GridPositionX;
+                    const float dy = ex.GridPositionY - e.GridPositionY;
+                    if (dx * dx + dy * dy < 30.f * 30.f) return;
+                }
+                dst.push_back(std::move(e));
+            };
+            auto scanType = [&](PluginSDK::EntityType et) {
+                PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+                for (auto& e : s.Entities) {
+                    if (!e.IsValid) continue;
+                    const auto& p = e.Path;
+                    if (et == PluginSDK::EntityType::OtherImportant &&
+                        (p.find(L"Waypoint") != std::wstring::npos || p.find(L"waypoint") != std::wstring::npos)) {
+                        m_waypoints.push_back(std::move(e));
+                    } else if (et == PluginSDK::EntityType::OtherImportant &&
+                               (p.find(L"Checkpoint") != std::wstring::npos || p.find(L"CheckPoint") != std::wstring::npos ||
+                                p.find(L"checkpoint") != std::wstring::npos)) {
+                        m_checkpoints.push_back(std::move(e));
+                    } else if ((m_s.ShowRitualDot || m_s.ShowRitualLine) &&
+                               (p.find(L"Ritual") != std::wstring::npos || p.find(L"ritual") != std::wstring::npos)) {
+                        addDedup(m_rituals, std::move(e));
+                    } else if ((m_s.ShowAbyssDot || m_s.ShowAbyssLine) &&
+                               (p.find(L"Abyss") != std::wstring::npos || p.find(L"abyss") != std::wstring::npos)) {
+                        addDedup(m_abysses, std::move(e));
+                    } else if ((m_s.ShowBreachDot || m_s.ShowBreachLine) &&
+                               (et == PluginSDK::EntityType::DeliriumSpawner ||
+                                p.find(L"Breach") != std::wstring::npos || p.find(L"breach") != std::wstring::npos ||
+                                p.find(L"Delirium") != std::wstring::npos || p.find(L"Affliction") != std::wstring::npos)) {
+                        addDedup(m_breaches, std::move(e));
+                    } else if ((m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) &&
+                               (et == PluginSDK::EntityType::ExpeditionMarker ||
+                                p.find(L"Expedition") != std::wstring::npos)) {
+                        addDedup(m_expeditions, std::move(e));
+                    }
+                }
+            };
+            scanType(PluginSDK::EntityType::OtherImportant);
+            const bool wantLeagues = m_s.ShowRitualDot || m_s.ShowRitualLine ||
+                                     m_s.ShowAbyssDot || m_s.ShowAbyssLine ||
+                                     m_s.ShowBreachDot || m_s.ShowBreachLine ||
+                                     m_s.ShowExpeditionDot || m_s.ShowExpeditionLine;
+            if (wantLeagues) {
+                scanType(PluginSDK::EntityType::Shrine);
+                scanType(PluginSDK::EntityType::Renderable);
+            }
+            if (m_s.ShowBreachDot || m_s.ShowBreachLine) {
+                scanType(PluginSDK::EntityType::DeliriumSpawner);
+            }
+            if (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) {
+                scanType(PluginSDK::EntityType::ExpeditionMarker);
+            }
+        }
+
+        RefineTargetsWithTransitions();
 
         const float playerZ = player.TerrainHeight;
         const float k = HeightFactor(t);
@@ -179,18 +450,29 @@ public:
         if (m_s.DrawTransitions) {
             DrawTransitions(dl, playerZ);
         }
+        DrawWaypoints(dl, playerZ);
+        DrawEndgameLeagueMarkers(dl, t, static_cast<int>(player.GridPositionX),
+                                 static_cast<int>(player.GridPositionY), playerZ, k);
     }
 
     void SaveSettings() override {
         m_s.Save(DirectoryPath());
         m_guide.SaveProgress(DirectoryPath());
+        SaveTimerState();
     }
 
 private:
     struct TargetEntry {
         std::string Label;
+        std::string RawName;
+        std::string StepId;
+        CampaignCategory FallbackCat = CampaignCategory::OptionalSide;
+        bool        HasExplicitCat = false;
         int         GridX = 0;
         int         GridY = 0;
+        bool        SnappedToTransition = false;
+        bool        IsWaypoint = false;
+        bool        IsLeagueRoom = false;
         std::vector<ZonePath::GridPt> Path;
     };
 
@@ -199,7 +481,7 @@ private:
     static constexpr size_t kMaxDots         = 20000;
     static constexpr int    kLevels          = 6;
     static constexpr float  kDedupeDistSq    = 25.f * 25.f;
-    static constexpr int    kRepathMoveCells = 12;
+    static constexpr int    kRepathMoveCells = 6;
 
     struct WalkPoint {
         uint16_t ix, iy;
@@ -246,17 +528,146 @@ private:
         return hd ? hd[static_cast<size_t>(gy) * static_cast<size_t>(hw) + static_cast<size_t>(gx)] : 0.f;
     }
 
-    void AddTargetDeduped(const std::string& label, int gx, int gy) {
+    ImVec4 ColorForCategory(CampaignCategory cat) const {
+        switch (cat) {
+            case CampaignCategory::NextZone:          return m_s.NextZoneColor;
+            case CampaignCategory::RequiredObjective: return m_s.RequiredObjColor;
+            case CampaignCategory::OptionalSide:      return m_s.OptionalSideColor;
+            case CampaignCategory::Completed:         return m_s.CompletedColor;
+        }
+        return m_s.OptionalSideColor;
+    }
+
+    CampaignCategory GuessFallbackCategory(const std::string& label, const std::string& rawName) const {
+        if (ZonePath::WildcardMatch(label, "*next*") || ZonePath::WildcardMatch(label, "*exit*") ||
+            ZonePath::WildcardMatch(rawName, "*exit*")) {
+            return CampaignCategory::NextZone;
+        }
+        if (ZonePath::WildcardMatch(label, "*waypoint*") || ZonePath::WildcardMatch(rawName, "*waypoint*") ||
+            ZonePath::WildcardMatch(rawName, "*tree_of_souls*") || ZonePath::WildcardMatch(rawName, "*quest*") ||
+            ZonePath::WildcardMatch(rawName, "*altar*")) {
+            return CampaignCategory::RequiredObjective;
+        }
+        if (ZonePath::WildcardMatch(label, "*boss*") || ZonePath::WildcardMatch(label, "*arena*") ||
+            ZonePath::WildcardMatch(rawName, "*boss*") || ZonePath::WildcardMatch(rawName, "*arena*")) {
+            // Check if the current zone has any required (non-optional) kill/boss step.
+            if (m_guideZoneIdx >= 0 && m_guideZoneIdx < static_cast<int>(m_guide.Zones().size())) {
+                bool hasReqKill = false;
+                bool hasOptKill = false;
+                for (const auto& s : m_guide.Zones()[static_cast<size_t>(m_guideZoneIdx)].Steps) {
+                    if (ZonePath::WildcardMatch(s.Text, "*kill*") || ZonePath::WildcardMatch(s.Text, "*boss*")) {
+                        if (s.Optional) hasOptKill = true;
+                        else hasReqKill = true;
+                    }
+                }
+                if (hasOptKill && !hasReqKill) return CampaignCategory::OptionalSide;
+            }
+            return CampaignCategory::RequiredObjective;
+        }
+        return CampaignCategory::OptionalSide;
+    }
+
+    static bool ParseExplicitCategory(const std::string& cat, CampaignCategory& out) {
+        if (cat == "next")     { out = CampaignCategory::NextZone; return true; }
+        if (cat == "main")     { out = CampaignCategory::RequiredObjective; return true; }
+        if (cat == "optional") { out = CampaignCategory::OptionalSide; return true; }
+        return false;
+    }
+
+    void AddTargetDeduped(const std::string& label, const std::string& rawName, int gx, int gy,
+                          const std::string& explicitCat = {}) {
         for (const auto& existing : m_targets) {
             const float dx = static_cast<float>(existing.GridX - gx);
             const float dy = static_cast<float>(existing.GridY - gy);
             if (dx * dx + dy * dy <= kDedupeDistSq) return;
         }
         TargetEntry e;
-        e.Label = label;
+        e.Label       = label;
+        e.RawName     = rawName;
+        e.HasExplicitCat = ParseExplicitCategory(explicitCat, e.FallbackCat);
+        if (!e.HasExplicitCat) {
+            e.FallbackCat = GuessFallbackCategory(label, rawName);
+        }
+        if (const LevelingStep* step = m_guide.MatchStepForTarget(m_guideZoneIdx, label, rawName)) {
+            e.StepId = step->Id;
+        }
         e.GridX = gx;
         e.GridY = gy;
+        e.IsWaypoint = ZonePath::WildcardMatch(rawName, "*waypoint*") ||
+                       ZonePath::WildcardMatch(label, "*waypoint*");
+        e.IsLeagueRoom = ZonePath::WildcardMatch(rawName, "*/Leagues/*");
         m_targets.push_back(std::move(e));
+    }
+
+    static bool IsLikelyPoiRoom(const std::string& path) {
+        // Match explicit POI keywords on filename only (never blanket */Unique/* which
+        // spams decorative rooms like summoning_*, bone_glyph_*, loreobject_*, unique_01).
+        const std::string fname = ShortName(path);
+        static constexpr const char* kPoi[] = {
+            "*exit*", "*entrance*", "*transition*",
+            "*boss*", "*arena*", "*waypoint*", "*stairs*", "*portal*",
+            "*altar*", "*shrine*", "*trial*", "*encounter*", "*quest*", "*tree_of_souls*"
+        };
+        for (const char* pat : kPoi) {
+            if (ZonePath::WildcardMatch(fname, pat)) return true;
+        }
+        return false;
+    }
+
+    static bool IsFillerRoom(const std::string& path) {
+        // Never treat explicit Fill/Overlay/Jut folders, checkpoints, or structural
+        // hallway tiles (e.g. Bossleadup_St_2, Bossleadup_Cnr_1) as POIs.
+        static constexpr const char* kHardSkip[] = {
+            "*/Fill/*", "*/Fills/*", "*/Overlay/*", "*/Overlays/*", "*/Jut/*",
+            "*checkpoint*", "*leadup*",
+            "*_st_*", "*_cc_*", "*_cv_*", "*_cnr_*", "*_tri_*", "*_end_*", "*_quad_*",
+            "*/St_*", "*/Tri_*", "*/Cnr_*", "*/Cc_*", "*/Cv_*"
+        };
+        for (const char* pat : kHardSkip) {
+            if (ZonePath::WildcardMatch(path, pat)) return true;
+        }
+        // Protect real exits/bosses/arenas/stairs by FILENAME only (never parent folders like BossPath/).
+        const std::string fname = ShortName(path);
+        static constexpr const char* kProtected[] = {
+            "*boss*", "*arena*", "*exit*", "*entrance*", "*stairs*", "*waypoint*"
+        };
+        for (const char* pat : kProtected) {
+            if (ZonePath::WildcardMatch(fname, pat)) return false;
+        }
+        static constexpr const char* kSkip[] = {
+            "*fill*", "*overlay*", "*lore*", "*statue*", "*summoning*", "*glyph*",
+            "*connection*", "*connector*", "*bridge*", "*river*",
+            "*source*", "*sink*", "*/Road/*", "*road_overlay*", "*wall*",
+            "*corridor*", "*hallway*", "*corner*", "*straight*",
+            "*junction*", "*deadend*", "*blank*", "*tree_root*",
+            "*outloop*", "*jut_*", "*curve*", "*flow*",
+            "*stream*", "*cliff*", "*shallow*", "*fence*", "*ledge*",
+            "*concave*", "*convex*", "*alleyway*"
+        };
+        for (const char* pat : kSkip) {
+            if (ZonePath::WildcardMatch(path, pat)) return true;
+        }
+        return false;
+    }
+
+    static std::string PrettyRoomLabel(const std::string& path) {
+        std::string s = ShortName(path);
+        for (char& c : s) {
+            if (c == '_' || c == '-') c = ' ';
+        }
+        // Capitalize first letter of each word.
+        bool cap = true;
+        for (char& c : s) {
+            if (c == ' ') {
+                cap = true;
+            } else if (cap && c >= 'a' && c <= 'z') {
+                c = static_cast<char>(c - ('a' - 'A'));
+                cap = false;
+            } else {
+                cap = false;
+            }
+        }
+        return s;
     }
 
     void ScanAreaTargets() {
@@ -267,21 +678,76 @@ private:
         const std::string areaId = ctx()->Game.GetAreaId();
         if (!areaId.empty()) m_areaId = areaId;
 
-        // 1. Match user rules from config/targets.json.
-        std::vector<const TargetRule*> roomRules;
+        // 1. Match area-specific rules first, then global "*" rules from config/targets.json.
+        std::vector<const TargetRule*> specificRoomRules;
+        std::vector<const TargetRule*> globalRoomRules;
         std::vector<const TargetRule*> tgtRules;
         for (const auto& r : m_s.Rules) {
-            if (r.Area != "*" && !ZonePath::WildcardMatch(m_areaId, r.Area)) continue;
-            if (r.Kind == "room") roomRules.push_back(&r);
-            else if (r.Kind == "tgt") tgtRules.push_back(&r);
+            const bool isGlobal = (r.Area == "*");
+            if (!isGlobal && !ZonePath::WildcardMatch(m_areaId, r.Area)) continue;
+            if (r.Kind == "room") {
+                if (isGlobal) globalRoomRules.push_back(&r);
+                else specificRoomRules.push_back(&r);
+            } else if (r.Kind == "tgt") {
+                tgtRules.push_back(&r);
+            }
         }
 
-        if (m_rooms.Ready && !roomRules.empty()) {
+        if (m_rooms.Ready) {
+            // Always detect full-map static League rooms (e.g. */Leagues/Conquerors/* chest,
+            // */Leagues/StoneCircle/*) so they appear immediately across the whole map!
             for (const auto& room : m_rooms.Rooms) {
-                for (const TargetRule* r : roomRules) {
+                if (ZonePath::WildcardMatch(room.Name, "*/Leagues/*")) {
+                    const std::string lbl = ZonePath::WildcardMatch(room.Name, "*Conquerors*")
+                        ? "League Chest"
+                        : (ZonePath::WildcardMatch(room.Name, "*StoneCircle*")
+                            ? "Stone Circle"
+                            : PrettyRoomLabel(room.Name));
+                    AddTargetDeduped(lbl, room.Name, static_cast<int>(room.GridX), static_cast<int>(room.GridY));
+                }
+            }
+
+            // Pass A: area-specific rules.
+            for (const auto& room : m_rooms.Rooms) {
+                for (const TargetRule* r : specificRoomRules) {
                     if (room.Matches(r->Pattern.c_str())) {
-                        AddTargetDeduped(r->Label, static_cast<int>(room.GridX), static_cast<int>(room.GridY));
+                        AddTargetDeduped(r->Label, room.Name, static_cast<int>(room.GridX), static_cast<int>(room.GridY), r->Category);
                         break;
+                    }
+                }
+            }
+
+            // Pass B: global room rules only when no area-specific rules exist for this zone
+            // (so curated zones never get extra global *entrance* junk).
+            if (specificRoomRules.empty()) {
+                for (const auto& room : m_rooms.Rooms) {
+                    if (IsFillerRoom(room.Name)) continue;
+                    const std::string fname = ShortName(room.Name);
+                    for (const TargetRule* r : globalRoomRules) {
+                        const bool hasSlash = (r->Pattern.find('/') != std::string::npos);
+                        const bool matched = hasSlash
+                            ? room.Matches(r->Pattern.c_str())
+                            : ZonePath::WildcardMatch(fname, r->Pattern);
+                        if (matched) {
+                            AddTargetDeduped(PrettyRoomLabel(room.Name), room.Name,
+                                             static_cast<int>(room.GridX), static_cast<int>(room.GridY));
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Pass C: allowlist-only auto-detection (POI keywords or campaign-guide
+            // step match) so new biomes never spam generic cave/terrain rooms.
+            if (specificRoomRules.empty() && m_s.UseAutoHeuristic) {
+                for (const auto& room : m_rooms.Rooms) {
+                    if (IsFillerRoom(room.Name)) continue;
+                    const std::string nice = PrettyRoomLabel(room.Name);
+                    const bool matchesGuide =
+                        m_guide.MatchStepForTarget(m_guideZoneIdx, nice, "") != nullptr;
+                    if (IsLikelyPoiRoom(room.Name) || matchesGuide) {
+                        AddTargetDeduped(nice, room.Name,
+                                         static_cast<int>(room.GridX), static_cast<int>(room.GridY));
                     }
                 }
             }
@@ -291,35 +757,7 @@ private:
             ctx()->Terrain.EnumerateTgtLocations([&](const PluginSDK::TgtLocation& loc) {
                 for (const TargetRule* r : tgtRules) {
                     if (ZonePath::WildcardMatch(loc.Path, r->Pattern)) {
-                        AddTargetDeduped(r->Label, static_cast<int>(loc.X), static_cast<int>(loc.Y));
-                        break;
-                    }
-                }
-                return true;
-            });
-        }
-
-        // 2. Fallback heuristic when no custom rule matched.
-        if (m_targets.empty() && m_s.UseAutoHeuristic) {
-            static constexpr const char* kFallbackPatterns[] = {
-                "*exit*", "*transition*", "*boss*", "*arena*", "*stairs*", "*waypoint*"
-            };
-            if (m_rooms.Ready) {
-                for (const auto& room : m_rooms.Rooms) {
-                    for (const char* pat : kFallbackPatterns) {
-                        if (room.Matches(pat)) {
-                            AddTargetDeduped(ShortName(room.Name),
-                                             static_cast<int>(room.GridX), static_cast<int>(room.GridY));
-                            break;
-                        }
-                    }
-                }
-            }
-            ctx()->Terrain.EnumerateTgtLocations([&](const PluginSDK::TgtLocation& loc) {
-                for (const char* pat : kFallbackPatterns) {
-                    if (ZonePath::WildcardMatch(loc.Path, pat)) {
-                        AddTargetDeduped(ShortName(loc.Path),
-                                         static_cast<int>(loc.X), static_cast<int>(loc.Y));
+                        AddTargetDeduped(r->Label, loc.Path, static_cast<int>(loc.X), static_cast<int>(loc.Y));
                         break;
                     }
                 }
@@ -334,6 +772,40 @@ private:
         const size_t dot = name.find_last_of('.');
         if (dot != std::string::npos) name.resize(dot);
         return name;
+    }
+
+    // Once an AreaTransition entity enters range, lock the nearest matching room
+    // target onto the exact doorway coordinates so the dot & path end at the door.
+    void RefineTargetsWithTransitions() {
+        if (m_transitions.empty() || m_targets.empty()) return;
+        constexpr float kSnapRangeSq = 150.f * 150.f;
+        bool changed = false;
+        for (auto& target : m_targets) {
+            if (target.SnappedToTransition) continue;
+            // Only snap exits / side-zone entrances, never boss/quest rooms.
+            if (target.FallbackCat == CampaignCategory::RequiredObjective) continue;
+            const PluginSDK::Entity* best = nullptr;
+            float bestDistSq = kSnapRangeSq;
+            for (const auto& tr : m_transitions) {
+                if (!tr.IsValid) continue;
+                const float dx = tr.GridPositionX - static_cast<float>(target.GridX);
+                const float dy = tr.GridPositionY - static_cast<float>(target.GridY);
+                const float d2 = dx * dx + dy * dy;
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2;
+                    best = &tr;
+                }
+            }
+            if (best) {
+                target.GridX = static_cast<int>(best->GridPositionX);
+                target.GridY = static_cast<int>(best->GridPositionY);
+                target.SnappedToTransition = true;
+                changed = true;
+            }
+        }
+        if (changed) {
+            m_lastPathPlayerX = -99999; // trigger immediate repath to exact doorway
+        }
     }
 
     void UpdatePathsIfNeeded(int playerX, int playerY) {
@@ -356,6 +828,10 @@ private:
         const size_t sz = m_walkable.SizeBytes();
 
         for (auto& target : m_targets) {
+            if (target.IsWaypoint || (target.IsLeagueRoom && !m_s.DrawMechanicLine)) {
+                target.Path.clear();
+                continue;
+            }
             target.Path = ZonePath::FindPath(grid, w, h, sz, playerX, playerY, target.GridX, target.GridY);
         }
     }
@@ -373,13 +849,76 @@ private:
         if (!std::isfinite(t.ScaleX) || !std::isfinite(t.ScaleY) ||
             t.ScaleX == 0.f || t.ScaleY == 0.f) return;
 
-        const ImU32 lineCol = ImGui::ColorConvertFloat4ToU32(m_s.PathLineColor);
-        const ImU32 dotCol  = ImGui::ColorConvertFloat4ToU32(m_s.TargetDotColor);
-        const ImU32 bgCol   = IM_COL32(0, 0, 0, 210);
+        const ImU32 bgCol = IM_COL32(0, 0, 0, 210);
 
         std::vector<ImVec2> screenPts;
         for (const auto& target : m_targets) {
-            if (m_s.DrawPathLines && target.Path.size() >= 2) {
+            if (target.IsWaypoint) {
+                if (!m_s.DrawWaypoints) continue;
+                const float tz = SampleHeight(target.GridX, target.GridY);
+                const ImVec2 pt = ProjectGrid(t, static_cast<float>(target.GridX), static_cast<float>(target.GridY), tz, playerZ, k);
+                const ImU32 wpCol = ImGui::ColorConvertFloat4ToU32(m_s.WaypointColor);
+                dl->AddCircleFilled(pt, m_s.DotRadius + 2.0f, IM_COL32(0, 0, 0, 220), 14);
+                dl->AddCircleFilled(pt, m_s.DotRadius, wpCol, 14);
+                if (m_s.DrawTargetLabels) {
+                    const char* lbl = "WP";
+                    const ImVec2 ts = ImGui::CalcTextSize(lbl);
+                    const ImVec2 tp(pt.x - ts.x * 0.5f, pt.y - ts.y - m_s.DotRadius - 4.f);
+                    dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 2.f),
+                                      ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 2.f), bgCol, 3.f);
+                    dl->AddText(tp, wpCol, lbl);
+                }
+                continue;
+            }
+            if (target.IsLeagueRoom) {
+                if (!m_s.ShowMechanic && !m_s.DrawMechanicLine) continue;
+                const ImVec4 baseCol = m_s.MechanicColor;
+                const ImU32 col = ImGui::ColorConvertFloat4ToU32(baseCol);
+                ImVec4 lv = baseCol;
+                lv.w = std::clamp(lv.w * m_s.LineAlpha, 0.05f, 1.0f);
+                const ImU32 lineCol = ImGui::ColorConvertFloat4ToU32(lv);
+                if (m_s.DrawPathLines && m_s.DrawMechanicLine && target.Path.size() >= 2) {
+                    screenPts.clear();
+                    screenPts.reserve(target.Path.size());
+                    for (const auto& pt : target.Path) {
+                        const float z = SampleHeight(pt.x, pt.y);
+                        screenPts.push_back(ProjectGrid(t, static_cast<float>(pt.x),
+                                                        static_cast<float>(pt.y), z, playerZ, k));
+                    }
+                    dl->AddPolyline(screenPts.data(), static_cast<int>(screenPts.size()),
+                                    lineCol, ImDrawFlags_None, m_s.LineThickness);
+                }
+                if (m_s.ShowMechanic) {
+                    const float tz = SampleHeight(target.GridX, target.GridY);
+                    const ImVec2 pos = ProjectGrid(t, static_cast<float>(target.GridX),
+                                                   static_cast<float>(target.GridY), tz, playerZ, k);
+                    dl->AddCircleFilled(pos, m_s.DotRadius + 2.0f, bgCol, 14);
+                    dl->AddCircleFilled(pos, m_s.DotRadius, col, 14);
+                    if (m_s.DrawTargetLabels && !target.Label.empty()) {
+                        const ImVec2 txtPos(pos.x + m_s.DotRadius + 3.f, pos.y - 7.f);
+                        dl->AddText(ImVec2(txtPos.x + 1.f, txtPos.y + 1.f), bgCol, target.Label.c_str());
+                        dl->AddText(txtPos, col, target.Label.c_str());
+                    }
+                }
+                continue;
+            }
+            CampaignCategory cat = target.FallbackCat;
+            if (const LevelingStep* step = m_guide.FindStepById(m_guideZoneIdx, target.StepId)) {
+                const CampaignCategory stepCat = m_guide.ClassifyStep(*step);
+                if (stepCat == CampaignCategory::Completed || !target.HasExplicitCat) {
+                    cat = stepCat;
+                }
+            }
+            if (cat == CampaignCategory::Completed && m_s.HideCompletedSteps) continue;
+
+            const ImVec4 baseCol = ColorForCategory(cat);
+            const ImU32 col = ImGui::ColorConvertFloat4ToU32(baseCol);
+            ImVec4 lineVec = baseCol;
+            lineVec.w = std::clamp(lineVec.w * m_s.LineAlpha, 0.05f, 1.0f);
+            const ImU32 lineCol = ImGui::ColorConvertFloat4ToU32(lineVec);
+
+            const bool allowLine = m_s.DrawPathLines && (!m_isEndgame || m_s.ShowMapBossLine);
+            if (allowLine && target.Path.size() >= 2) {
                 screenPts.clear();
                 screenPts.reserve(target.Path.size());
                 for (const auto& pt : target.Path) {
@@ -394,12 +933,12 @@ private:
             const float tz = SampleHeight(target.GridX, target.GridY);
             const ImVec2 pos = ProjectGrid(t, static_cast<float>(target.GridX),
                                            static_cast<float>(target.GridY), tz, playerZ, k);
-            dl->AddCircleFilled(pos, 5.f, dotCol);
+            dl->AddCircleFilled(pos, m_s.DotRadius, col);
 
             if (m_s.DrawTargetLabels && !target.Label.empty()) {
-                const ImVec2 txtPos(pos.x + 8.f, pos.y - 7.f);
+                const ImVec2 txtPos(pos.x + m_s.DotRadius + 3.f, pos.y - 7.f);
                 dl->AddText(ImVec2(txtPos.x + 1.f, txtPos.y + 1.f), bgCol, target.Label.c_str());
-                dl->AddText(txtPos, dotCol, target.Label.c_str());
+                dl->AddText(txtPos, col, target.Label.c_str());
             }
         }
     }
@@ -411,9 +950,102 @@ private:
             float sx = 0.f, sy = 0.f;
             if (ctx()->Render.GridToLargeMap(e.GridPositionX, e.GridPositionY,
                                              e.TerrainHeight - playerZ, sx, sy)) {
-                dl->AddCircleFilled(ImVec2(sx, sy), 5.f, col);
+                dl->AddCircleFilled(ImVec2(sx, sy), m_s.DotRadius, col);
             }
         }
+    }
+
+    void DrawWaypoints(ImDrawList* dl, float playerZ) const {
+        const ImU32 bgCol = IM_COL32(0, 0, 0, 220);
+        if (m_s.DrawWaypoints && !m_waypoints.empty()) {
+            const ImU32 wpCol = ImGui::ColorConvertFloat4ToU32(m_s.WaypointColor);
+            for (const auto& wp : m_waypoints) {
+                float sx = 0.f, sy = 0.f;
+                if (!ctx()->Render.GridToLargeMap(wp.GridPositionX, wp.GridPositionY,
+                                                  wp.TerrainHeight - playerZ, sx, sy)) continue;
+                const ImVec2 pt(sx, sy);
+                dl->AddCircleFilled(pt, m_s.DotRadius + 2.0f, bgCol, 14);
+                dl->AddCircleFilled(pt, m_s.DotRadius, wpCol, 14);
+                if (m_s.DrawTargetLabels) {
+                    const char* lbl = "WP";
+                    const ImVec2 ts = ImGui::CalcTextSize(lbl);
+                    const ImVec2 tp(pt.x - ts.x * 0.5f, pt.y - ts.y - m_s.DotRadius - 4.f);
+                    dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 2.f),
+                                      ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 2.f), bgCol, 3.f);
+                    dl->AddText(tp, wpCol, lbl);
+                }
+            }
+        }
+        if (m_s.DrawCheckpoints && !m_checkpoints.empty()) {
+            const ImU32 cpCol = ImGui::ColorConvertFloat4ToU32(m_s.CheckpointColor);
+            for (const auto& cp : m_checkpoints) {
+                float sx = 0.f, sy = 0.f;
+                if (!ctx()->Render.GridToLargeMap(cp.GridPositionX, cp.GridPositionY,
+                                                  cp.TerrainHeight - playerZ, sx, sy)) continue;
+                const ImVec2 pt(sx, sy);
+                dl->AddCircleFilled(pt, m_s.DotRadius + 1.4f, bgCol, 12);
+                dl->AddCircleFilled(pt, (std::max)(2.5f, m_s.DotRadius - 0.5f), cpCol, 12);
+                if (m_s.DrawTargetLabels) {
+                    const char* lbl = "CP";
+                    const ImVec2 ts = ImGui::CalcTextSize(lbl);
+                    const ImVec2 tp(pt.x - ts.x * 0.5f, pt.y - ts.y - m_s.DotRadius - 3.f);
+                    dl->AddRectFilled(ImVec2(tp.x - 3.f, tp.y - 1.f),
+                                      ImVec2(tp.x + ts.x + 3.f, tp.y + ts.y + 1.f), bgCol, 3.f);
+                    dl->AddText(tp, cpCol, lbl);
+                }
+            }
+        }
+    }
+
+    void DrawEndgameLeagueMarkers(ImDrawList* dl, const PluginSDK::MapTransform& t,
+                                  int playerX, int playerY, float playerZ, float k) {
+        const ImU32 bgCol = IM_COL32(0, 0, 0, 220);
+        auto drawGroup = [&](const std::vector<PluginSDK::Entity>& list,
+                             bool showDot, bool showLine,
+                             const ImVec4& color, const char* label) {
+            if ((!showDot && !showLine) || list.empty()) return;
+            const ImU32 dotCol = ImGui::ColorConvertFloat4ToU32(color);
+            ImVec4 lv = color;
+            lv.w = std::clamp(lv.w * m_s.LineAlpha, 0.05f, 1.0f);
+            const ImU32 lineCol = ImGui::ColorConvertFloat4ToU32(lv);
+            std::vector<ImVec2> screenPts;
+            for (const auto& e : list) {
+                if (showLine && m_s.DrawPathLines && m_walkable.Valid()) {
+                    const auto path = ZonePath::FindPath(
+                        m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
+                        playerX, playerY, static_cast<int>(e.GridPositionX), static_cast<int>(e.GridPositionY), 60000);
+                    if (path.size() >= 2) {
+                        screenPts.clear();
+                        screenPts.reserve(path.size());
+                        for (const auto& p : path) {
+                            const float z = SampleHeight(p.x, p.y);
+                            screenPts.push_back(ProjectGrid(t, static_cast<float>(p.x), static_cast<float>(p.y), z, playerZ, k));
+                        }
+                        dl->AddPolyline(screenPts.data(), static_cast<int>(screenPts.size()),
+                                        lineCol, ImDrawFlags_None, m_s.LineThickness);
+                    }
+                }
+                if (showDot) {
+                    float sx = 0.f, sy = 0.f;
+                    if (!ctx()->Render.GridToLargeMap(e.GridPositionX, e.GridPositionY,
+                                                      e.TerrainHeight - playerZ, sx, sy)) continue;
+                    const ImVec2 pt(sx, sy);
+                    dl->AddCircleFilled(pt, m_s.DotRadius + 2.0f, bgCol, 14);
+                    dl->AddCircleFilled(pt, m_s.DotRadius, dotCol, 14);
+                    if (m_s.DrawTargetLabels) {
+                        const ImVec2 ts = ImGui::CalcTextSize(label);
+                        const ImVec2 tp(pt.x - ts.x * 0.5f, pt.y - ts.y - m_s.DotRadius - 4.f);
+                        dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 2.f),
+                                          ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 2.f), bgCol, 3.f);
+                        dl->AddText(tp, dotCol, label);
+                    }
+                }
+            }
+        };
+        drawGroup(m_rituals,     m_s.ShowRitualDot,     m_s.ShowRitualLine,     m_s.RitualColor,     "Ritual");
+        drawGroup(m_abysses,     m_s.ShowAbyssDot,      m_s.ShowAbyssLine,      m_s.AbyssColor,      "Abyss");
+        drawGroup(m_breaches,    m_s.ShowBreachDot,     m_s.ShowBreachLine,     m_s.BreachColor,     "Breach/Deli");
+        drawGroup(m_expeditions, m_s.ShowExpeditionDot, m_s.ShowExpeditionLine, m_s.ExpeditionColor, "Expedition");
     }
 
     void DumpCurrentZone() {
@@ -523,20 +1155,178 @@ private:
         }
         m_lastAreaCheck = now;
         const auto snap = ctx()->Game.GetSnapshot(PluginSDK::EntityType::AreaTransition);
+        m_areaLevel = snap.CurrentAreaLevel;
+        const bool wasTown = m_isTownOrHideout;
+        m_isTownOrHideout = snap.IsTown || snap.IsHideout ||
+            ZonePath::WildcardMatch(snap.CurrentAreaName, "*town*") ||
+            ZonePath::WildcardMatch(snap.CurrentAreaName, "*hideout*");
+        const bool isCampaignId = !snap.CurrentAreaName.empty() &&
+            (snap.CurrentAreaName.rfind("G1_", 0) == 0 ||
+             snap.CurrentAreaName.rfind("G2_", 0) == 0 ||
+             snap.CurrentAreaName.rfind("G3_", 0) == 0 ||
+             snap.CurrentAreaName.rfind("G4_", 0) == 0 ||
+             snap.CurrentAreaName.rfind("Sanctum_", 0) == 0);
+        m_isEndgame = !m_isTownOrHideout && !snap.CurrentAreaName.empty() && !isCampaignId;
+        if (wasTown && !m_isTownOrHideout) {
+            bool dirty = false;
+            if (m_playerLevel > m_lastVendorCheckedLevel) {
+                m_lastVendorCheckedLevel = m_playerLevel;
+                dirty = true;
+            }
+            const int fTier = FlaskTierForLevel(m_playerLevel);
+            if (fTier > m_lastFlaskTier) {
+                m_lastFlaskTier = fTier;
+                dirty = true;
+            }
+            const int curAct = TownActNumber(m_areaName);
+            if (curAct > m_lastFlaskAct) {
+                m_lastFlaskAct = curAct;
+                dirty = true;
+            }
+            if (dirty) SaveTimerState();
+        }
+
+        // Sync active character name & level (switches per-character progress & timer automatically).
+        if (snap.Player.IsValid && snap.Player.Components.HasPlayer()) {
+            const PluginSDK::Player pComp = ctx()->Components.ReadPlayer(snap.Player.Components.Player);
+            if (pComp.Valid) {
+                if (pComp.Level > 0) m_playerLevel = static_cast<int>(pComp.Level);
+                if (!pComp.Name.empty()) {
+                    const std::string newKey = LevelingGuide::SanitizeCharKey(pComp.Name);
+                    if (!newKey.empty() && newKey != m_charKey) {
+                        if (!m_charKey.empty()) {
+                            m_guide.SaveProgress(DirectoryPath());
+                            SaveTimerState();
+                        }
+                        m_charName = pComp.Name;
+                        m_charKey = newKey;
+                        m_guide.SetCharacterKey(m_charKey);
+                        m_guide.LoadProgress(DirectoryPath());
+                        LoadTimerState();
+                        m_manualZoneIdx = -1;
+                        if (!snap.CurrentAreaName.empty()) {
+                            m_areaName = snap.CurrentAreaName;
+                            m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
+                        }
+                        m_forceRescan = true;
+                        ctx()->Log.Info(("ZonePathRadar: active character -> " + m_charName).c_str());
+                    }
+                }
+            }
+        }
+
         if (!snap.CurrentAreaName.empty() && snap.CurrentAreaName != m_areaName) {
             m_areaName = snap.CurrentAreaName;
+            m_questDropCollected = false;
+            m_lastQuestDropCheck = {};
             m_manualZoneIdx = -1;
-            m_guideZoneIdx = m_guide.FindZoneForArea(m_areaName);
+            const int prevCursor = m_guide.ProgressIndex();
+            m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
+            if (m_guide.ProgressIndex() != prevCursor) {
+                m_guide.SaveProgress(DirectoryPath());
+            }
+            OnTimerAreaChanged();
+            m_forceRescan = true;
         }
     }
 
+    static void SendCtrlKey(WORD vk) {
+        INPUT inputs[4]{};
+        inputs[0].type = INPUT_KEYBOARD; inputs[0].ki.wVk = VK_CONTROL;
+        inputs[1].type = INPUT_KEYBOARD; inputs[1].ki.wVk = vk;
+        inputs[2].type = INPUT_KEYBOARD; inputs[2].ki.wVk = vk;         inputs[2].ki.dwFlags = KEYEVENTF_KEYUP;
+        inputs[3].type = INPUT_KEYBOARD; inputs[3].ki.wVk = VK_CONTROL; inputs[3].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(4, inputs, sizeof(INPUT));
+    }
+
+    static bool SetClipboardUtf8(const std::string& utf8, std::wstring& prevOut, bool& hadPrev) {
+        hadPrev = false;
+        prevOut.clear();
+        if (!OpenClipboard(nullptr)) return false;
+        if (HANDLE hPrev = GetClipboardData(CF_UNICODETEXT)) {
+            if (const wchar_t* p = static_cast<const wchar_t*>(GlobalLock(hPrev))) {
+                prevOut = p;
+                hadPrev = true;
+                GlobalUnlock(hPrev);
+            }
+        }
+        const int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+        if (wlen <= 0) { CloseClipboard(); return false; }
+        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, static_cast<size_t>(wlen) * sizeof(wchar_t));
+        if (!hMem) { CloseClipboard(); return false; }
+        if (wchar_t* dst = static_cast<wchar_t*>(GlobalLock(hMem))) {
+            MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, dst, wlen);
+            GlobalUnlock(hMem);
+        }
+        EmptyClipboard();
+        SetClipboardData(CF_UNICODETEXT, hMem);
+        CloseClipboard();
+        return true;
+    }
+
+    static void RestoreClipboardWide(const std::wstring& prev) {
+        if (!OpenClipboard(nullptr)) return;
+        const size_t bytes = (prev.size() + 1) * sizeof(wchar_t);
+        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if (hMem) {
+            if (wchar_t* dst = static_cast<wchar_t*>(GlobalLock(hMem))) {
+                std::memcpy(dst, prev.c_str(), bytes);
+                GlobalUnlock(hMem);
+            }
+            EmptyClipboard();
+            SetClipboardData(CF_UNICODETEXT, hMem);
+        }
+        CloseClipboard();
+    }
+
+    void CheckVendorWindowAndApplyRegex() {
+        if (!m_s.VendorRegexEnabled || m_s.VendorRegex.empty()) {
+            m_vendorWasOpen = false;
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if ((now - m_lastVendorCheck) < std::chrono::milliseconds(200)) return;
+        m_lastVendorCheck = now;
+
+        const auto wins = ctx()->Ui.FindElements(
+            0, "NPCBuyWindow", PluginSDK::UiMatchKind::ControlName, 12, true, 1);
+        const bool isOpen = !wins.empty();
+
+        if (isOpen && !m_vendorWasOpen && !m_vendorPasting.load()) {
+            const HWND gameHwnd = ctx()->Game.GetGameWindow();
+            if (gameHwnd && GetForegroundWindow() == gameHwnd &&
+                !ctx()->Game.IsHostAutomationActive()) {
+                const std::string regex = m_s.VendorRegex;
+                m_vendorPasting.store(true);
+                std::thread([this, regex, gameHwnd]() {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(140));
+                    if (GetForegroundWindow() == gameHwnd) {
+                        std::wstring prev;
+                        bool hadPrev = false;
+                        if (SetClipboardUtf8(regex, prev, hadPrev)) {
+                            SendCtrlKey('F');
+                            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                            SendCtrlKey('A');
+                            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                            SendCtrlKey('V');
+                            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+                            if (hadPrev) RestoreClipboardWide(prev);
+                        }
+                    }
+                    m_vendorPasting.store(false);
+                }).detach();
+            }
+        }
+        m_vendorWasOpen = isOpen;
+    }
+
     void DrawLevelingHud() {
-        if (!m_s.ShowLevelingHud) {
+        if (!m_s.ShowLevelingHud || (m_isEndgame && m_s.AutoHideCampaignInEndgame)) {
             ctx()->Overlay.SetWantsOverlayInput(false);
             return;
         }
         if (!m_guide.Loaded()) {
-            m_guide.Load(DirectoryPath());
+            m_guide.Load(DirectoryPath(), m_s.GuideFile);
             if (!m_guide.Loaded()) {
                 ctx()->Overlay.SetWantsOverlayInput(false);
                 return;
@@ -559,11 +1349,18 @@ private:
             flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
         }
 
-        ImGui::SetNextWindowPos(ImVec2(24.f, 120.f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ImVec2(m_s.GuideHudPosX, m_s.GuideHudPosY), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowSize(ImVec2(320.f, 0.f), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(m_s.LevelingHudAlpha);
 
         if (ImGui::Begin("##ZonePathLevelingHud", nullptr, flags)) {
+            if (interactive) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                if (std::abs(pos.x - m_s.GuideHudPosX) > 1.f || std::abs(pos.y - m_s.GuideHudPosY) > 1.f) {
+                    m_s.GuideHudPosX = pos.x;
+                    m_s.GuideHudPosY = pos.y;
+                }
+            }
             const std::string header = "Act " + std::to_string(zone.Act) + " - " + zone.Name;
             ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", header.c_str());
 
@@ -604,13 +1401,13 @@ private:
                     ImGui::SameLine();
                 }
 
+                const CampaignCategory cat = m_guide.ClassifyStep(step);
+                const ImVec4 textCol = ColorForCategory(cat);
                 if (step.Optional) {
-                    ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.0f), "[Opt]");
+                    ImGui::TextColored(textCol, "[Opt]");
                     ImGui::SameLine();
                 }
 
-                const ImVec4 textCol = done ? ImVec4(0.50f, 0.55f, 0.50f, 0.85f)
-                                            : ImVec4(0.95f, 0.95f, 0.95f, 1.0f);
                 ImGui::PushStyleColor(ImGuiCol_Text, textCol);
                 ImGui::TextWrapped("%s", step.Text.c_str());
                 ImGui::PopStyleColor();
@@ -660,6 +1457,536 @@ private:
         }
     }
 
+    void DrawStatusMiniHud() {
+        if (m_isEndgame && m_s.AutoHideCampaignInEndgame) return;
+        const ZoneExpHint* hint = FindZoneExpHint(m_areaName);
+        const bool showTimer  = m_s.ShowSpeedrunTimer;
+        const bool showExp    = m_s.ShowExpPenalty && m_playerLevel > 0;
+        if (!showTimer && !showExp) return;
+
+        const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
+        if (!m_s.LockLevelingHud) {
+            ctx()->Overlay.SetWantsOverlayInput(true);
+        }
+
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoTitleBar |
+                                 ImGuiWindowFlags_NoSavedSettings;
+        if (!interactive) {
+            flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        }
+
+        ImGui::SetNextWindowPos(ImVec2(m_s.StatusHudPosX, m_s.StatusHudPosY), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(m_s.LevelingHudAlpha);
+
+        if (ImGui::Begin("##ZonePathStatusHud", nullptr, flags)) {
+            if (interactive) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                if (std::abs(pos.x - m_s.StatusHudPosX) > 1.f || std::abs(pos.y - m_s.StatusHudPosY) > 1.f) {
+                    m_s.StatusHudPosX = pos.x;
+                    m_s.StatusHudPosY = pos.y;
+                }
+            }
+
+            if (showTimer) {
+                const bool paused = !m_timerRunning || m_timerFocusPaused;
+                const ImVec4 tCol = paused
+                    ? ImVec4(0.85f, 0.70f, 0.30f, 0.90f)
+                    : ImVec4(0.35f, 0.95f, 0.55f, 1.00f);
+                std::string timerLine = FormatDuration(m_timerTotalSec, true) +
+                    " | Act " + FormatDuration(m_timerActSec, false) +
+                    " | Zone " + FormatDuration(m_timerZoneSec, false);
+                if (!m_timerRunning) timerLine += " [PAUSED]";
+                else if (m_timerFocusPaused) timerLine += " [OUT OF FOCUS]";
+                ImGui::TextColored(tCol, "%s", timerLine.c_str());
+            }
+
+            if (m_s.ShowExpPenalty && m_playerLevel > 0) {
+                const int safe = 3 + (m_playerLevel / 16);
+                const std::string recTag = (hint && hint->RecLevel > 0)
+                    ? (" (Rec " + std::to_string(hint->RecLevel) + ")")
+                    : "";
+                if (m_isTownOrHideout || m_areaLevel <= 0) {
+                    const std::string lvlLine = "Lv " + std::to_string(m_playerLevel) +
+                        " | Safe max: " + std::to_string(m_playerLevel + safe);
+                    ImGui::TextColored(ImVec4(0.80f, 0.85f, 0.90f, 0.95f), "%s", lvlLine.c_str());
+                } else {
+                    const int absDiff = std::abs(m_areaLevel - m_playerLevel);
+                    const int eff = (absDiff > safe) ? (absDiff - safe) : 0;
+                    double mult = 1.0;
+                    if (eff > 0) {
+                        const double base = static_cast<double>(m_playerLevel) + 5.0;
+                        mult = std::pow(base / (base + std::pow(static_cast<double>(eff), 2.5)), 1.3);
+                    }
+                    const int pct = std::clamp(static_cast<int>(std::lround(mult * 100.0)), 1, 100);
+                    const ImVec4 xpCol = (pct == 100)
+                        ? ImVec4(0.35f, 0.95f, 0.55f, 1.00f)
+                        : ((pct >= 80) ? ImVec4(1.00f, 0.84f, 0.25f, 1.00f)
+                                       : ImVec4(1.00f, 0.35f, 0.35f, 1.00f));
+                    const std::string xpLine = "Lv " + std::to_string(m_playerLevel) + recTag +
+                        " | Zone " + std::to_string(m_areaLevel) + " | " +
+                        std::to_string(pct) + "% XP";
+                    ImGui::TextColored(xpCol, "%s", xpLine.c_str());
+                }
+
+                if (hint && hint->Quality > 0) {
+                    const bool behind = (hint->RecLevel > 0 && m_playerLevel < hint->RecLevel);
+                    const ImVec4 bCol = behind
+                        ? ImVec4(1.00f, 0.84f, 0.15f, 1.00f)
+                        : ImVec4(0.20f, 0.92f, 1.00f, 1.00f);
+                    std::string badge = behind ? "[GREAT XP - CATCH UP!] " : "[GREAT XP] ";
+                    badge += (hint->Note && hint->Note[0]) ? hint->Note : "Kill magic packs";
+                    ImGui::TextColored(bCol, "%s", badge.c_str());
+                } else if (hint && hint->Quality < 0) {
+                    const char* note = (hint->Note && hint->Note[0]) ? hint->Note : "Skip mobs";
+                    ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.65f, 0.90f), "[LOW XP] %s", note);
+                }
+            }
+        }
+        ImGui::End();
+    }
+
+    void DrawLeagueRewardHud() {
+        if (!m_s.ShowLeagueHud || (m_isEndgame && m_s.AutoHideCampaignInEndgame)) return;
+        const ZoneExpHint* hint = FindZoneExpHint(m_areaName);
+        const bool hasReward = (hint && hint->LeagueReward && hint->LeagueReward[0]);
+        const bool hasBonus  = (!m_isTownOrHideout && hint && hint->BonusNote && hint->BonusNote[0]);
+        const bool isGreatXp = (!m_isTownOrHideout && hint && hint->Quality > 0);
+        const QuestDropInfo* qDrop = m_isTownOrHideout ? nullptr : FindQuestDrop(m_areaName);
+        if (qDrop && !m_questDropCollected) {
+            const auto now = std::chrono::steady_clock::now();
+            if (m_lastQuestDropCheck.time_since_epoch().count() == 0 ||
+                (now - m_lastQuestDropCheck) >= std::chrono::seconds(1)) {
+                m_lastQuestDropCheck = now;
+                const auto items = ctx()->Inventory.GetItems(1);
+                for (const auto& it : items) {
+                    if (ZonePath::WildcardMatch(it.BaseTypeName, qDrop->MatchName) ||
+                        ZonePath::WildcardMatch(it.Path, qDrop->MatchPath)) {
+                        m_questDropCollected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        const bool hasQuestDrop = (qDrop != nullptr && !m_questDropCollected);
+        const bool hasTownVendor = (m_isTownOrHideout && m_playerLevel >= 2 &&
+                                    m_playerLevel > m_lastVendorCheckedLevel);
+        bool isMajorCraftBp = false;
+        std::string vendorNote;
+        if (hasTownVendor) {
+            if (m_playerLevel == 5 || m_playerLevel == 6) {
+                vendorNote = "Vendor: Lv5 Weapon (Trans/Aug, save Regals)";
+            } else if (m_playerLevel == 10 || m_playerLevel == 11) {
+                vendorNote = "Vendor: Lv11 Weapon + Renly Storm Rune";
+            } else if (m_playerLevel == 16 || m_playerLevel == 17) {
+                isMajorCraftBp = true;
+                vendorNote = "Craft Lv16 Weapon: 3-prefix + Storm Rune";
+            } else if (m_playerLevel == 33 || m_playerLevel == 34) {
+                isMajorCraftBp = true;
+                vendorNote = "Craft Lv33 Weapon: 3-prefix (NO Lesser Ess)";
+            } else if (m_playerLevel == 46 || m_playerLevel == 47) {
+                isMajorCraftBp = true;
+                vendorNote = "Craft Lv46 Weapon: Ruhaki + Greater Rune";
+            } else {
+                vendorNote = "Vendor: Fresh stock (Lv " + std::to_string(m_playerLevel) + ")";
+            }
+        }
+        // Flask upgrade reminder in town: tiers Lv 4, 10, 16, 23, 30, 40, 50, 60
+        // OR first entry into a new Act's town (vendors stock next-tier flasks even if under-level).
+        std::string flaskNote;
+        if (m_isTownOrHideout && m_playerLevel > 0) {
+            const int curAct = TownActNumber(m_areaName);
+            const int curTier = FlaskTierForLevel(m_playerLevel);
+            const int newActTier = (curAct > m_lastFlaskAct) ? FlaskTierForAct(curAct) : 0;
+            if (curTier > m_lastFlaskTier) {
+                flaskNote = std::string("Flask: ") + FlaskNameForTier(curTier) + " (Lv" + std::to_string(curTier) + ")";
+            } else if (newActTier > 0) {
+                flaskNote = std::string("New Act Flask: ") + FlaskNameForTier(newActTier) + " (Lv" + std::to_string(newActTier) + ")";
+            }
+        }
+        const bool hasFlaskNote = !flaskNote.empty();
+
+        std::string townTurnIn;
+        std::string townNext;
+        if (m_isTownOrHideout && m_guide.Loaded()) {
+            const int activeIdx = (m_manualZoneIdx >= 0) ? m_manualZoneIdx : m_guideZoneIdx;
+            if (activeIdx >= 0 && activeIdx < static_cast<int>(m_guide.Zones().size())) {
+                for (const auto& s : m_guide.Zones()[static_cast<size_t>(activeIdx)].Steps) {
+                    const CampaignCategory cat = m_guide.ClassifyStep(s);
+                    if (cat == CampaignCategory::NextZone && townNext.empty()) {
+                        townNext = s.Text;
+                    } else if (cat == CampaignCategory::RequiredObjective && townTurnIn.empty()) {
+                        townTurnIn = s.Text;
+                    }
+                }
+            }
+        }
+        const bool hasTownDir = !townTurnIn.empty() || !townNext.empty();
+        const int lvDeficit = (!m_isTownOrHideout && m_playerLevel > 0 && hint && hint->RecLevel > 0 &&
+                               m_playerLevel < hint->RecLevel)
+            ? (hint->RecLevel - m_playerLevel)
+            : 0;
+        const bool showAlert = hasReward || hasBonus || isGreatXp || (lvDeficit > 0) || hasTownVendor || hasQuestDrop || hasTownDir || hasFlaskNote;
+        const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
+        // Auto-hide during gameplay when no league reward and on-level;
+        // always show while unlocked/menu open so user can drag & resize it anywhere.
+        if (!showAlert && !interactive) return;
+
+        if (!m_s.LockLevelingHud) {
+            ctx()->Overlay.SetWantsOverlayInput(true);
+        }
+
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoTitleBar |
+                                 ImGuiWindowFlags_NoSavedSettings;
+        if (!interactive) {
+            flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        }
+
+        ImGui::SetNextWindowPos(ImVec2(m_s.LeagueHudPosX, m_s.LeagueHudPosY), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(m_s.LevelingHudAlpha);
+
+        const bool hiVal = (hasReward && hint->HighValueLeague) || isMajorCraftBp || hasQuestDrop || hasFlaskNote;
+        const ImVec4 borderCol = (lvDeficit >= 2)
+            ? ImVec4(1.00f, 0.25f, 0.25f, 0.95f)
+            : (hiVal ? ImVec4(1.00f, 0.80f, 0.15f, 0.95f)
+                     : ((lvDeficit == 1) ? ImVec4(1.00f, 0.62f, 0.15f, 0.95f)
+                                         : ImVec4(0.30f, 0.85f, 1.00f, 0.85f)));
+        ImGui::PushStyleColor(ImGuiCol_Border, borderCol);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, (lvDeficit >= 2 || hiVal) ? 2.5f : 1.5f);
+
+        if (ImGui::Begin("##ZonePathLeagueHud", nullptr, flags)) {
+            if (interactive) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                if (std::abs(pos.x - m_s.LeagueHudPosX) > 1.f || std::abs(pos.y - m_s.LeagueHudPosY) > 1.f) {
+                    m_s.LeagueHudPosX = pos.x;
+                    m_s.LeagueHudPosY = pos.y;
+                }
+            }
+
+            ImGui::SetWindowFontScale(m_s.LeagueHudScale);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340.f * m_s.LeagueHudScale);
+            auto bullet = [](const ImVec4& col, const std::string& msg) {
+                ImGui::PushStyleColor(ImGuiCol_Text, col);
+                ImGui::TextWrapped("> %s", msg.c_str());
+                ImGui::PopStyleColor();
+            };
+
+            if (showAlert) {
+                if (hasReward) {
+                    const ImVec4 rCol = hint->HighValueLeague
+                        ? ImVec4(1.00f, 0.84f, 0.15f, 1.00f)
+                        : ImVec4(0.45f, 0.92f, 1.00f, 1.00f);
+                    bullet(rCol, std::string("League: ") + hint->LeagueReward);
+                }
+                if (hasBonus) {
+                    bullet(ImVec4(0.55f, 0.95f, 0.45f, 1.00f), std::string("Bonus: ") + hint->BonusNote);
+                }
+                if (hasQuestDrop) {
+                    bullet(ImVec4(1.00f, 0.90f, 0.20f, 1.00f), std::string("Drop: ") + qDrop->Note);
+                }
+                if (lvDeficit > 0) {
+                    const ImVec4 wCol = (lvDeficit >= 2)
+                        ? ImVec4(1.00f, 0.30f, 0.30f, 1.00f)
+                        : ImVec4(1.00f, 0.68f, 0.20f, 1.00f);
+                    const std::string warn = (lvDeficit >= 2 ? "Underleveled: Lv " : "Low Lv: ") +
+                        std::to_string(m_playerLevel) + " / " + std::to_string(hint->RecLevel);
+                    bullet(wCol, warn);
+                }
+                if (isGreatXp) {
+                    const std::string xpNote = (hint->Note && hint->Note[0])
+                        ? (std::string("Great XP: ") + hint->Note)
+                        : std::string("Great XP: Clear packs");
+                    bullet(ImVec4(0.35f, 0.92f, 0.80f, 0.95f), xpNote);
+                }
+                if (!townTurnIn.empty()) {
+                    bullet(ImVec4(1.00f, 0.88f, 0.20f, 1.00f), "Turn in: " + townTurnIn);
+                }
+                if (!townNext.empty()) {
+                    bullet(ImVec4(0.15f, 0.92f, 1.00f, 1.00f), "Next: " + townNext);
+                }
+                if (hasFlaskNote) {
+                    bullet(ImVec4(1.00f, 0.55f, 0.85f, 1.00f), flaskNote);
+                }
+                if (hasTownVendor) {
+                    const ImVec4 vCol = isMajorCraftBp
+                        ? ImVec4(1.00f, 0.84f, 0.15f, 1.00f)
+                        : ImVec4(0.35f, 0.92f, 0.80f, 0.95f);
+                    bullet(vCol, vendorNote);
+                }
+            } else {
+                ImGui::TextDisabled("> Alert HUD (Drag to move)");
+            }
+            ImGui::PopTextWrapPos();
+            ImGui::SetWindowFontScale(1.0f);
+        }
+        ImGui::End();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
+
+    static int FlaskTierForLevel(int lv) {
+        static constexpr int kTiers[] = { 60, 50, 40, 30, 23, 16, 10, 4 };
+        for (int t : kTiers) if (lv >= t) return t;
+        return 0;
+    }
+
+    static int TownActNumber(const std::string& area) {
+        if (area == "G1_town") return 1;
+        if (area == "G2_town") return 2;
+        if (area == "G3_town") return 3;
+        if (area == "G4_town") return 4;
+        return 0;
+    }
+
+    static int FlaskTierForAct(int act) {
+        if (act == 2) return 16;
+        if (act == 3) return 30;
+        if (act == 4) return 40;
+        return 0;
+    }
+
+    static const char* FlaskNameForTier(int tier) {
+        switch (tier) {
+            case 4:  return "Medium Flask";
+            case 10: return "Greater Flask";
+            case 16: return "Grand Flask";
+            case 23: return "Giant Flask";
+            case 30: return "Colossal Flask";
+            case 40: return "Gargantuan Flask";
+            case 50: return "Transcendent Flask";
+            case 60: return "Ultimate Flask";
+            default: return "Flask";
+        }
+    }
+
+    struct QuestDropInfo {
+        const char* AreaId;
+        const char* Note;
+        const char* MatchName;
+        const char* MatchPath;
+    };
+
+    static const QuestDropInfo* FindQuestDrop(const std::string& areaId) {
+        static constexpr QuestDropInfo kDrops[] = {
+            { "G2_5_2", "Kill Hyenas -> Sun Clan Relic (+1 Charm Slot)",        "*Sun Clan Relic*",    "*SunClan*" },
+            { "G2_4_1", "Kill Serpents -> Kabala Clan Relic (+1 Charm Slot)",   "*Kabala*",            "*Kabala*" },
+            { "G3_14",  "Kill Vaal Goliaths -> Sacrificial Heart (+2 Pts)",     "*Sacrificial Heart*", "*SacrificialHeart*" },
+            { "G4_5_1", "Kill Necromancers -> Chapel Key (NO CP-reset!)",       "*Chapel Key*",        "*ChapelKey*" },
+        };
+        for (const auto& d : kDrops) {
+            if (areaId == d.AreaId) return &d;
+        }
+        return nullptr;
+    }
+
+    struct ZoneExpHint {
+        const char* AreaId;
+        int         RecLevel;        // Recommended entry level
+        int8_t      Quality;         // +1 = Great XP, -1 = Low XP skip, 0 = Normal
+        const char* Note;
+        const char* LeagueReward;    // League mechanic reward in this zone (Mobalytics)
+        bool        HighValueLeague; // Gold highlight for high-value rewards
+        const char* BonusNote = "";  // Guaranteed optional Jeweller's / Artificer's / Essence
+    };
+
+    static const ZoneExpHint* FindZoneExpHint(const std::string& areaId) {
+        static constexpr ZoneExpHint kHints[] = {
+            // Act 1 (Mobalytics Campaign League Mechanic Reward Cheat Sheet)
+            { "G1_1",    1, -1, "Skip mobs -> Red Vale",          "",                            false },
+            { "G1_2",    1, -1, "Skip mobs -> Red Vale",          "",                            false },
+            { "G1_4",    2, -1, "Skip mobs -> Red Vale",          "",                            false },
+            { "G1_5",    2,  1, "Clear packs",                    "Uncut Skill Gem (Lv2)",       true  },
+            { "G1_6",    4,  0, "",                               "Uncut Skill Gem (Lv3)",       true  },
+            { "G1_7",    5,  1, "Clear packs",                    "Regal Orb",                   false },
+            { "G1_9",    6,  1, "Clear packs",                    "",                            false },
+            { "G1_8",    7,  0, "",                               "Lesser Rune",                 false },
+            { "G1_11",   7,  1, "Clear packs",                    "Exalted Orb",                 false },
+            { "G1_12",   8,  0, "",                               "Uncut Support Gem",           false },
+            { "G1_13_1", 9,  0, "",                               "Uncut Skill Gem (Lv4)",       true  },
+            { "G1_13_2", 10, 0, "",                               "Artificer's Orb",             true,  "Artificer's + Blank Rune (Smithy chest)" },
+            { "G1_14",   11, 1, "Magic pack by Gallows support",  "Uncut Skill Gem (Lv5)",       false },
+            { "G1_15",   12, 0, "",                               "Orb of Alchemy",              false },
+            // Act 2 (Mobalytics)
+            { "G2_1",    13, 0, "",                               "Exalted Orb",                 false },
+            { "G2_10_1", 14, 0, "",                               "Uncut Spirit Gem (Lv5)",      true,  "Artificer's Orb (War Cache)" },
+            { "G2_10_2", 15, 0, "",                               "Uncut Support Gem (Lv2)",     true,  "Essence of Insulation (guaranteed)" },
+            { "G2_2",    16, 0, "",                               "Artificer's Orb",             true  },
+            { "G2_3",    17, 0, "",                               "Exalted Orb",                 false },
+            { "G2_5_1",  18, 0, "",                               "Regal Orb",                   false },
+            { "G2_5_2",  19, 0, "",                               "Exalted Orb",                 false },
+            { "G2_4_1",  19, 0, "",                               "Gemcutter's Prism (GCP)",     true  },
+            { "G2_4_2",  20, 0, "",                               "Orb of Alchemy",              false },
+            { "G2_4_3",  21, 1, "Guaranteed magic packs on bridges", "Lesser Jeweller's Orb",    true,  "Lesser Jeweller's Orb (4L)" },
+            { "G2_6",    22, 0, "",                               "Unique Item",                 true,  "Essence of Enhancement (1 canyon)" },
+            { "G2_7",    23, 0, "",                               "",                            false },
+            { "G2_8",    24, 1, "Clear packs",                    "Lesser Rune",                 false, "Artificer's Orb (side-path near start)" },
+            { "G2_9_1",  25, 0, "",                               "",                            false },
+            { "G2_9_2",  25, 1, "Clear packs",                    "Gemcutter's Prism (GCP)",     true  },
+            { "G2_11",   26, 1, "Aim Lv28-29 for Act 3",          "",                            false },
+            { "G2_12",   26, 1, "Aim Lv28-29 for Act 3",          "",                            false },
+            // Act 3 (Mobalytics — enter Act 3 at 28.5+ / reach 29 in Sandswept Marsh)
+            { "G3_1",    29, 0, "",                               "Uncut Support Gem (Lv3)",     true,  "Lesser Jeweller's Orb (Azak Camp)" },
+            { "G3_3",    29, 0, "",                               "Orb of Alchemy",              false },
+            { "G3_4",    29, 0, "",                               "",                            false },
+            { "G3_2_1",  30, 0, "",                               "Exalted Orb",                 false },
+            { "G3_5",    32, 0, "",                               "Uncut Skill Gem (Lv9)",       true,  "Aim Lv 32 before Jiquani's (+5 XP cap)" },
+            { "G3_6_1",  32, 0, "",                               "Artificer's Orb",             true  },
+            { "G3_2_2",  33, 0, "",                               "Uncut Spirit Gem (Lv10)",     true  },
+            { "G3_7",    34, 1, "CP-reset farm pyre area if behind", "Rune",                     false },
+            { "G3_8",    35, 0, "",                               "",                            false },
+            { "G3_9",    36, 0, "",                               "Unique Item",                 true  },
+            { "G3_11",   37, 0, "",                               "Vaal Orb",                    false },
+            { "G3_12",   38, 0, "",                               "Uncut Spirit Gem (Lv11)",     true  },
+            { "G3_16",   39, 0, "",                               "Uncut Skill Gem (Lv11)",      true  },
+            { "G3_17",   40, 0, "",                               "Vaal Orb",                    false },
+            // Act 4 (Mobalytics exact)
+            { "G4_2_1",  40, 0, "",                               "Exalted Orb",                 false },
+            { "G4_2_2",  40, 0, "",                               "Orb of Alchemy",              false },
+            { "G4_1_1",  41, 1, "Clear packs",                    "Gemcutter's Prism (GCP)",     true,  "Jeweller's Orb (Delve Site CP)" },
+            { "G4_1_2",  41, 0, "",                               "Uncut Support Gem (Lv4)",     true  },
+            { "G4_3_1",  42, 0, "",                               "Artificer's Orb",             true  },
+            { "G4_3_2",  42, 0, "",                               "Magic Charm",                 false },
+            { "G4_5_1",  42, 0, "",                               "Exalted Orb",                 false },
+            { "G4_5_2",  42, 0, "",                               "Rune",                        false },
+            { "G4_7",    43, 0, "",                               "Uncut Support Gem (Lv4)",     true  },
+            { "G4_4_1",  44, 0, "",                               "Chaos Orb",                   true  },
+            { "G4_4_2",  44, 0, "",                               "",                            false },
+            { "G4_8b",   46, 0, "",                               "Uncut Skill Gem (Lv12)",      true  },
+            { "G4_10",   46, 1, "Clear packs",                    "Rare Amulet",                 false },
+            { "G4_11_1b",47, 0, "",                               "Greater Jeweller's Orb (5L)", true  },
+            { "G4_11_2", 47, 0, "",                               "Uncut Spirit Gem (Lv12)",     true  },
+        };
+        for (const auto& h : kHints) {
+            if (areaId == h.AreaId) return &h;
+        }
+        return nullptr;
+    }
+
+    static std::string FormatDuration(double totalSec, bool includeHours) {
+        const int secs = (totalSec > 0.0) ? static_cast<int>(totalSec) : 0;
+        const int h = secs / 3600;
+        const int m = (secs % 3600) / 60;
+        const int s = secs % 60;
+        char buf[32]{};
+        if (includeHours || h > 0) {
+            std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", h, m, s);
+        } else {
+            std::snprintf(buf, sizeof(buf), "%02d:%02d", m, s);
+        }
+        return buf;
+    }
+
+    void ResetTimerState() {
+        m_timerRunning     = true;
+        m_timerFocusPaused = false;
+        m_timerTotalSec    = 0.0;
+        m_timerActSec      = 0.0;
+        m_timerZoneSec     = 0.0;
+        m_timerAct         = 0;
+        m_lastVendorCheckedLevel = 0;
+        m_lastFlaskTier    = 0;
+        m_lastFlaskAct     = 0;
+        for (double& s : m_actSplits) s = 0.0;
+        m_timerLastTick = std::chrono::steady_clock::now();
+    }
+
+    std::filesystem::path TimerPath() const {
+        if (!m_charKey.empty()) {
+            return DirectoryPath() / "config" / "chars" / m_charKey / "timer.txt";
+        }
+        return DirectoryPath() / "config" / "speedrun_timer.txt";
+    }
+
+    void LoadTimerState() {
+        ResetTimerState();
+        const std::filesystem::path p = TimerPath();
+        std::ifstream in(p);
+        if (!in.is_open()) return;
+        std::string key;
+        while (in >> key) {
+            if (key == "RUNNING") { int v = 0; in >> v; m_timerRunning = (v != 0); }
+            else if (key == "TOTAL") { in >> m_timerTotalSec; }
+            else if (key == "ACT_SEC") { in >> m_timerActSec; }
+            else if (key == "ZONE_SEC") { in >> m_timerZoneSec; }
+            else if (key == "ACT") { in >> m_timerAct; }
+            else if (key == "SPLIT1") { in >> m_actSplits[0]; }
+            else if (key == "SPLIT2") { in >> m_actSplits[1]; }
+            else if (key == "SPLIT3") { in >> m_actSplits[2]; }
+            else if (key == "SPLIT4") { in >> m_actSplits[3]; }
+            else if (key == "VENDOR_LV") { in >> m_lastVendorCheckedLevel; }
+            else if (key == "FLASK_TIER") { in >> m_lastFlaskTier; }
+            else if (key == "FLASK_ACT") { in >> m_lastFlaskAct; }
+        }
+        m_timerLastTick = std::chrono::steady_clock::now();
+        m_timerLastSave = m_timerLastTick;
+    }
+
+    void SaveTimerState() const {
+        const std::filesystem::path p = TimerPath();
+        std::error_code ec;
+        std::filesystem::create_directories(p.parent_path(), ec);
+        std::ofstream out(p);
+        if (!out.is_open()) return;
+        out << "RUNNING "  << (m_timerRunning ? 1 : 0) << "\n"
+            << "TOTAL "    << m_timerTotalSec << "\n"
+            << "ACT_SEC "  << m_timerActSec   << "\n"
+            << "ZONE_SEC " << m_timerZoneSec  << "\n"
+            << "ACT "      << m_timerAct      << "\n"
+            << "SPLIT1 "   << m_actSplits[0]  << "\n"
+            << "SPLIT2 "   << m_actSplits[1]  << "\n"
+            << "SPLIT3 "   << m_actSplits[2]  << "\n"
+            << "SPLIT4 "    << m_actSplits[3]  << "\n"
+            << "VENDOR_LV "  << m_lastVendorCheckedLevel << "\n"
+            << "FLASK_TIER " << m_lastFlaskTier << "\n"
+            << "FLASK_ACT "  << m_lastFlaskAct << "\n";
+    }
+
+    void OnTimerAreaChanged() {
+        m_timerZoneSec = 0.0;
+        if (m_areaName == "G1_1" && m_timerTotalSec == 0.0) {
+            m_timerRunning = true;
+            m_timerLastTick = std::chrono::steady_clock::now();
+        }
+        if (m_guideZoneIdx >= 0 && m_guideZoneIdx < static_cast<int>(m_guide.Zones().size())) {
+            const int newAct = m_guide.Zones()[static_cast<size_t>(m_guideZoneIdx)].Act;
+            if (newAct >= 1 && newAct <= 4) {
+                if (m_timerAct >= 1 && m_timerAct <= 4 && newAct > m_timerAct) {
+                    m_actSplits[m_timerAct - 1] = m_timerTotalSec;
+                    m_timerActSec = 0.0;
+                }
+                m_timerAct = newAct;
+            }
+        }
+        SaveTimerState();
+    }
+
+    void TickSpeedrunTimer() {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_timerLastTick.time_since_epoch().count() == 0) {
+            m_timerLastTick = now;
+            m_timerLastSave = now;
+            return;
+        }
+        const double dt = std::chrono::duration<double>(now - m_timerLastTick).count();
+        m_timerLastTick = now;
+
+        const HWND gameHwnd = ctx()->Game.GetGameWindow();
+        const HWND fg = GetForegroundWindow();
+        const bool focused = (!gameHwnd) || (fg == gameHwnd) || (GetAncestor(fg, GA_ROOT) == gameHwnd);
+        m_timerFocusPaused = m_s.PauseTimerOutOfFocus && !focused;
+
+        if (m_timerRunning && !m_timerFocusPaused && dt > 0.0 && dt < 2.0) {
+            m_timerTotalSec += dt;
+            m_timerActSec   += dt;
+            m_timerZoneSec  += dt;
+            if ((now - m_timerLastSave) >= std::chrono::seconds(10)) {
+                m_timerLastSave = now;
+                SaveTimerState();
+            }
+        }
+    }
+
     ZonePathSettings                      m_s;
     LevelingGuide                         m_guide;
     PluginSDK::WalkableGridHandle         m_walkable;
@@ -667,19 +1994,48 @@ private:
     PluginSDK::AreaRooms                  m_rooms;
     std::string                           m_areaId;
     std::string                           m_areaName;
+    std::string                           m_charName;
+    std::string                           m_charKey;
+    int                                   m_playerLevel     = 0;
+    int                                   m_areaLevel       = 0;
+    int                                   m_lastVendorCheckedLevel = 0;
+    int                                   m_lastFlaskTier          = 0;
+    int                                   m_lastFlaskAct           = 0;
+    bool                                  m_questDropCollected     = false;
+    std::chrono::steady_clock::time_point m_lastQuestDropCheck{};
     std::string                           m_statusMsg;
     int                                   m_guideZoneIdx    = -1;
     int                                   m_manualZoneIdx   = -1;
     std::chrono::steady_clock::time_point m_lastAreaCheck{};
     std::vector<TargetEntry>              m_targets;
     std::vector<PluginSDK::Entity>        m_transitions;
+    std::vector<PluginSDK::Entity>        m_waypoints;
+    std::vector<PluginSDK::Entity>        m_checkpoints;
+    std::vector<PluginSDK::Entity>        m_rituals;
+    std::vector<PluginSDK::Entity>        m_abysses;
+    std::vector<PluginSDK::Entity>        m_breaches;
+    std::vector<PluginSDK::Entity>        m_expeditions;
+    bool                                  m_isEndgame = false;
     std::vector<WalkPoint>                m_levels[kLevels];
     std::vector<ImVec2>                   m_dots;
     float                                 m_heightFactor    = 0.f;
     int                                   m_lastPathPlayerX = -99999;
     int                                   m_lastPathPlayerY = -99999;
     std::chrono::steady_clock::time_point m_lastPathTime{};
+    std::chrono::steady_clock::time_point m_lastVendorCheck{};
     bool                                  m_forceRescan     = false;
+    bool                                  m_isTownOrHideout = false;
+    bool                                  m_vendorWasOpen   = false;
+    std::atomic<bool>                     m_vendorPasting{ false };
+    bool                                  m_timerRunning     = false;
+    bool                                  m_timerFocusPaused = false;
+    double                                m_timerTotalSec    = 0.0;
+    double                                m_timerActSec      = 0.0;
+    double                                m_timerZoneSec     = 0.0;
+    int                                   m_timerAct         = 0;
+    double                                m_actSplits[4]     = { 0.0, 0.0, 0.0, 0.0 };
+    std::chrono::steady_clock::time_point m_timerLastTick{};
+    std::chrono::steady_clock::time_point m_timerLastSave{};
 };
 
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() {
