@@ -381,6 +381,14 @@ public:
         {
             const bool inAbyssDepths = ZonePath::WildcardMatch(m_areaId, "*Abyss*");
             std::vector<PluginSDK::Entity> rawAbyss;
+            std::vector<PluginSDK::Entity> rawExpedition;
+            auto isExpeditionNpcPath = [](const std::wstring& p) {
+                return p.find(L"Expedition") != std::wstring::npos ||
+                       p.find(L"Dannig") != std::wstring::npos ||
+                       p.find(L"Tujen") != std::wstring::npos ||
+                       p.find(L"Gwennen") != std::wstring::npos ||
+                       p.find(L"Rog") != std::wstring::npos;
+            };
             auto addDedup = [](std::vector<PluginSDK::Entity>& dst, PluginSDK::Entity&& e) {
                 for (const auto& ex : dst) {
                     const float dx = ex.GridPositionX - e.GridPositionX;
@@ -414,8 +422,9 @@ public:
                         addDedup(m_breaches, std::move(e));
                     } else if ((m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) &&
                                (et == PluginSDK::EntityType::ExpeditionMarker ||
+                                (et == PluginSDK::EntityType::NPC && isExpeditionNpcPath(p)) ||
                                 p.find(L"Expedition") != std::wstring::npos)) {
-                        addDedup(m_expeditions, std::move(e));
+                        rawExpedition.push_back(std::move(e));
                     }
                 }
             };
@@ -432,6 +441,7 @@ public:
                 scanType(PluginSDK::EntityType::DeliriumSpawner);
             }
             if (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) {
+                scanType(PluginSDK::EntityType::NPC);
                 scanType(PluginSDK::EntityType::ExpeditionMarker);
             }
             // Cluster connected Abyss fissure nodes (<=160 grid cells apart) into 1 marker per Abyss.
@@ -465,6 +475,47 @@ public:
                         }
                     }
                     m_abysses.push_back(std::move(rawAbyss[bestIdx]));
+                }
+            }
+            // Cluster Expedition nodes (<=250 grid cells) into 1 dot per encounter, preferring NPC -> Detonator -> nearest.
+            if (!rawExpedition.empty()) {
+                auto expPriority = [](const PluginSDK::Entity& e) -> int {
+                    if (e.EntityType == PluginSDK::EntityType::NPC) return 2;
+                    if (e.Path.find(L"Detonator") != std::wstring::npos) return 1;
+                    return 0;
+                };
+                std::vector<bool> visited(rawExpedition.size(), false);
+                constexpr float kExpClusterDistSq = 250.f * 250.f;
+                for (size_t i = 0; i < rawExpedition.size(); ++i) {
+                    if (visited[i]) continue;
+                    std::vector<size_t> q = { i };
+                    visited[i] = true;
+                    size_t bestIdx = i;
+                    int bestPrio = expPriority(rawExpedition[i]);
+                    float bestD2 = (rawExpedition[i].GridPositionX - player.GridPositionX) * (rawExpedition[i].GridPositionX - player.GridPositionX) +
+                                   (rawExpedition[i].GridPositionY - player.GridPositionY) * (rawExpedition[i].GridPositionY - player.GridPositionY);
+                    for (size_t head = 0; head < q.size(); ++head) {
+                        const auto& cur = rawExpedition[q[head]];
+                        for (size_t j = 0; j < rawExpedition.size(); ++j) {
+                            if (visited[j]) continue;
+                            const float dx = cur.GridPositionX - rawExpedition[j].GridPositionX;
+                            const float dy = cur.GridPositionY - rawExpedition[j].GridPositionY;
+                            if (dx * dx + dy * dy <= kExpClusterDistSq) {
+                                visited[j] = true;
+                                q.push_back(j);
+                                const int prio = expPriority(rawExpedition[j]);
+                                const float pdx = rawExpedition[j].GridPositionX - player.GridPositionX;
+                                const float pdy = rawExpedition[j].GridPositionY - player.GridPositionY;
+                                const float d2 = pdx * pdx + pdy * pdy;
+                                if (prio > bestPrio || (prio == bestPrio && d2 < bestD2)) {
+                                    bestPrio = prio;
+                                    bestD2 = d2;
+                                    bestIdx = j;
+                                }
+                            }
+                        }
+                    }
+                    m_expeditions.push_back(std::move(rawExpedition[bestIdx]));
                 }
             }
         }
@@ -740,7 +791,9 @@ private:
                             ? "League Chest"
                             : (ZonePath::WildcardMatch(room.Name, "*StoneCircle*")
                                 ? "Stone Circle"
-                                : PrettyRoomLabel(room.Name));
+                                : (ZonePath::WildcardMatch(room.Name, "*Expedition*")
+                                    ? "Expedition"
+                                    : PrettyRoomLabel(room.Name)));
                         AddTargetDeduped(lbl, room.Name, static_cast<int>(room.GridX), static_cast<int>(room.GridY));
                     }
                 }
