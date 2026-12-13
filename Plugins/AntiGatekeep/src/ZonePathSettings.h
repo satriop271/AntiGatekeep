@@ -57,6 +57,13 @@ struct ZonePathSettings {
     float RuneshapeHudPosX       = 1340.f;
     float RuneshapeHudPosY       = 60.f;
 
+    bool  ShowExpeditionPlanner  = true;
+    bool  ShowExpWorldRing       = true;
+    int   ExpCharges             = 5;
+    float ExpPlaceDist           = 115.f;
+    float ExpBlastRadius         = 85.f;
+    float ExpMinDivPriority      = 0.5f;
+
     bool  ShowLevelingHud      = true;
     bool  LockLevelingHud      = true;
     bool  ShowOptionalSteps    = true;
@@ -143,6 +150,12 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"RuneshapeHudAlpha\": "      << RuneshapeHudAlpha << ",\n";
     out << "  \"RuneshapeHudPosX\": "       << RuneshapeHudPosX << ",\n";
     out << "  \"RuneshapeHudPosY\": "       << RuneshapeHudPosY << ",\n";
+    out << "  \"ShowExpeditionPlanner\": "  << (ShowExpeditionPlanner ? "true" : "false") << ",\n";
+    out << "  \"ShowExpWorldRing\": "       << (ShowExpWorldRing      ? "true" : "false") << ",\n";
+    out << "  \"ExpCharges\": "             << ExpCharges << ",\n";
+    out << "  \"ExpPlaceDist\": "           << ExpPlaceDist << ",\n";
+    out << "  \"ExpBlastRadius\": "         << ExpBlastRadius << ",\n";
+    out << "  \"ExpMinDivPriority\": "      << ExpMinDivPriority << ",\n";
     out << "  \"ShowMechanic\": "       << (ShowMechanic     ? "true" : "false") << ",\n";
     out << "  \"DrawMechanicLine\": "   << (DrawMechanicLine ? "true" : "false") << ",\n";
     out << "  \"MechanicR\": " << MechanicColor.x << ",\n";
@@ -242,6 +255,8 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowRuneshapeHud       = readBool("ShowRuneshapeHud", ShowRuneshapeHud);
             ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);
             RuneshapeHideCompleted = readBool("RuneshapeHideCompleted", RuneshapeHideCompleted);
+            ShowExpeditionPlanner  = readBool("ShowExpeditionPlanner", ShowExpeditionPlanner);
+            ShowExpWorldRing       = readBool("ShowExpWorldRing", ShowExpWorldRing);
             ShowLevelingHud    = readBool("ShowLevelingHud", ShowLevelingHud);
             ShowMechanic       = readBool("ShowMechanic", ShowMechanic);
             DrawMechanicLine   = readBool("DrawMechanicLine", DrawMechanicLine);
@@ -311,6 +326,14 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("RuneshapeHudAlpha", 0.05f, 1.0f, RuneshapeHudAlpha);
             readFloat("RuneshapeHudPosX", 0.0f, 7680.0f, RuneshapeHudPosX);
             readFloat("RuneshapeHudPosY", 0.0f, 4320.0f, RuneshapeHudPosY);
+            {
+                float chF = static_cast<float>(ExpCharges);
+                readFloat("ExpCharges", 1.0f, 20.0f, chF);
+                ExpCharges = static_cast<int>(chF);
+            }
+            readFloat("ExpPlaceDist", 40.0f, 350.0f, ExpPlaceDist);
+            readFloat("ExpBlastRadius", 25.0f, 250.0f, ExpBlastRadius);
+            readFloat("ExpMinDivPriority", 0.0f, 50.0f, ExpMinDivPriority);
 
             auto readColor = [&](const char* key, ImVec4& dst) {
                 const size_t pos = content.find(std::string("\"") + key + "\"");

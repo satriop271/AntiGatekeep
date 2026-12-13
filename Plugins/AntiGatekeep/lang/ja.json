@@ -73,5 +73,12 @@
   "settings_runeshape_currency": "Price currency",
   "settings_runeshape_min_exalt": "Min reward price (Ex)",
   "settings_runeshape_scale": "Runeshape HUD scale",
-  "settings_runeshape_alpha": "Runeshape HUD opacity"
+  "settings_runeshape_alpha": "Runeshape HUD opacity",
+  "sec_exp_planner": "Expedition Bomb Planner",
+  "settings_exp_planner_enable": "Enable Expedition bomb chain planner",
+  "settings_exp_world_ring": "Show numbered bomb rings in world",
+  "settings_exp_charges": "Explosive charges",
+  "settings_exp_place_dist": "Placement distance (grid)",
+  "settings_exp_blast_radius": "Blast radius (grid)",
+  "settings_exp_min_div": "Guarantee priority from"
 }

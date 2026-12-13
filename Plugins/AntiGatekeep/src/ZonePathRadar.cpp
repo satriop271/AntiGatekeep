@@ -11,6 +11,7 @@
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "lang_en.generated.h"   // once per DLL, after PluginSDK.h
 
+#include "ExpeditionPlanner.h"
 #include "LevelingGuide.h"
 #include "Pathfinder.h"
 #include "ZonePathSettings.h"
@@ -48,6 +49,7 @@ public:
             return;
         }
         m_s.Load(DirectoryPath());
+        m_radarRuneWeights = ExpPlan::LoadRadarRuneWeights(DirectoryPath());
         m_guide.Load(DirectoryPath(), m_s.GuideFile);
         if (m_guide.Loaded()) m_s.GuideFile = m_guide.ActiveGuideFile();
         LoadTimerState();
@@ -89,6 +91,7 @@ public:
         m_runeshapes.clear();
         m_runeshapeEntityPos.clear();
         m_expandedRuneshapes.clear();
+        m_expPlan = ExpPlan::Result{};
         ctx()->Log.Info("ZonePathRadar disabled");
     }
 
@@ -145,6 +148,21 @@ public:
                 static_cast<int>(m_runeshapes.size()),
                 ps.loaded ? "loaded" : "loading",
                 ps.totalItems, ps.divineInChaos, divEx);
+        }
+
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_exp_planner"))) {
+            bool expChanged = false;
+            expChanged |= ImGui::Checkbox(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
+            ImGui::Checkbox(I18n::TrId("settings_exp_world_ring"), &m_s.ShowExpWorldRing);
+            expChanged |= ImGui::SliderInt(I18n::TrId("settings_exp_charges"), &m_s.ExpCharges, 1, 15);
+            expChanged |= ImGui::SliderFloat(I18n::TrId("settings_exp_place_dist"), &m_s.ExpPlaceDist, 50.f, 260.f, "%.0f");
+            expChanged |= ImGui::SliderFloat(I18n::TrId("settings_exp_blast_radius"), &m_s.ExpBlastRadius, 35.f, 180.f, "%.0f");
+            expChanged |= ImGui::SliderFloat(I18n::TrId("settings_exp_min_div"), &m_s.ExpMinDivPriority, 0.0f, 10.0f, "%.1f Div");
+            if (expChanged) m_lastExpPlanTime = {};
+            ImGui::TextDisabled("Detonator: %s | Planned bombs: %d | Radar weights: %d runes",
+                m_expPlan.HasDetonator ? "found" : "none",
+                static_cast<int>(m_expPlan.Bombs.size()),
+                static_cast<int>(m_radarRuneWeights.size()));
         }
 
         if (ImGui::CollapsingHeader(I18n::TrId("sec_colors"))) {
@@ -378,6 +396,15 @@ public:
         // Hide pathing lines in town/hideout.
         if (m_isTownOrHideout) return;
 
+        if (m_s.ShowExpeditionPlanner) {
+            UpdateExpeditionPlanIfNeeded();
+            if (m_s.ShowExpWorldRing && !m_expPlan.Bombs.empty()) {
+                if (ImDrawList* bgDl = ImGui::GetBackgroundDrawList()) {
+                    DrawExpeditionWorldRings(bgDl);
+                }
+            }
+        }
+
         const PluginSDK::MapTransform t = ctx()->Render.GetLargeMapTransform();
         if (!t.IsVisible) return;
 
@@ -578,6 +605,7 @@ public:
         DrawEndgameLeagueMarkers(dl, t, static_cast<int>(player.GridPositionX),
                                  static_cast<int>(player.GridPositionY), playerZ, k);
         DrawRuneshapeMapTags(dl, playerZ);
+        DrawExpeditionPlanOnMap(dl, playerZ);
     }
 
     void SaveSettings() override {
@@ -2360,6 +2388,194 @@ private:
         }
     }
 
+    void UpdateExpeditionPlanIfNeeded() {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_lastExpPlanTime.time_since_epoch().count() != 0 &&
+            (now - m_lastExpPlanTime) < std::chrono::milliseconds(500)) {
+            return;
+        }
+        m_lastExpPlanTime = now;
+        m_expPlan = ExpPlan::Result{};
+
+        // Locate Detonator (preferred) or Expedition NPC as chain origin.
+        bool hasDet = false;
+        PluginSDK::Entity detEnt;
+        std::vector<ExpPlan::Node> nodes;
+        std::unordered_set<uint64_t> seenIds;
+
+        // Index active Runeshapes by entityId so they get full reward + rune-weight scoring.
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        std::unordered_map<uint64_t, const RuneshapeEntry*> rsById;
+        for (const auto& rs : m_runeshapes) {
+            if (!rs.Device.completed) rsById[rs.Device.entityId] = &rs;
+        }
+
+        auto addEntity = [&](const PluginSDK::Entity& e) {
+            if (!e.IsValid) return;
+            const uint64_t eid = static_cast<uint64_t>(e.Id);
+            const auto& p = e.Path;
+
+            if (p.find(L"Detonator") != std::wstring::npos) {
+                detEnt = e;
+                hasDet = true;
+                return;
+            }
+            if (!hasDet && e.EntityType == PluginSDK::EntityType::NPC &&
+                (p.find(L"Expedition") != std::wstring::npos ||
+                 p.find(L"Dannig") != std::wstring::npos ||
+                 p.find(L"Tujen") != std::wstring::npos ||
+                 p.find(L"Gwennen") != std::wstring::npos ||
+                 p.find(L"Rog") != std::wstring::npos)) {
+                detEnt = e;
+                hasDet = true;
+                return;
+            }
+
+            if (seenIds.count(eid)) return;
+
+            const auto rsIt = rsById.find(eid);
+            if (rsIt != rsById.end()) {
+                seenIds.insert(eid);
+                const auto& rs = *rsIt->second;
+                const float bestDiv = (rates.divineInChaos > 0.f) ? (rs.BestChaos / rates.divineInChaos) : 0.f;
+                float runeW = static_cast<float>(rs.Device.comboWeight);
+                if (runeW <= 0.f && !rs.Device.anchorName.empty()) {
+                    const auto wIt = m_radarRuneWeights.find(rs.Device.anchorName);
+                    if (wIt != m_radarRuneWeights.end()) runeW = wIt->second;
+                }
+                float score = 40.f + runeW + bestDiv * 250.f + static_cast<float>(rs.Device.holeCount) * 8.f;
+                if (m_s.ExpMinDivPriority > 0.f && bestDiv >= m_s.ExpMinDivPriority) {
+                    score += 500.f;
+                }
+                ExpPlan::Node n;
+                n.GridX       = e.GridPositionX;
+                n.GridY       = e.GridPositionY;
+                n.TerrainZ    = e.TerrainHeight;
+                n.Score       = score;
+                n.IsRuneshape = true;
+                n.EntityId    = eid;
+                n.Label       = rs.Rewards.empty() ? rs.Device.anchorName : rs.Rewards.front().name;
+                nodes.push_back(std::move(n));
+                return;
+            }
+
+            if (e.EntityType == PluginSDK::EntityType::Chest &&
+                !e.IsChestOpened &&
+                (e.EntitySubtype == PluginSDK::EntitySubtype::ExpeditionChest ||
+                 p.find(L"Expedition") != std::wstring::npos)) {
+                seenIds.insert(eid);
+                ExpPlan::Node n;
+                n.GridX    = e.GridPositionX;
+                n.GridY    = e.GridPositionY;
+                n.TerrainZ = e.TerrainHeight;
+                n.Score    = 25.f;
+                n.IsChest  = true;
+                n.EntityId = eid;
+                n.Label    = "Chest";
+                nodes.push_back(std::move(n));
+                return;
+            }
+
+            if (e.EntityType == PluginSDK::EntityType::ExpeditionRemnant ||
+                e.EntityType == PluginSDK::EntityType::ExpeditionMarker) {
+                seenIds.insert(eid);
+                ExpPlan::Node n;
+                n.GridX    = e.GridPositionX;
+                n.GridY    = e.GridPositionY;
+                n.TerrainZ = e.TerrainHeight;
+                n.Score    = (e.EntityType == PluginSDK::EntityType::ExpeditionRemnant) ? 18.f : 8.f;
+                n.EntityId = eid;
+                n.Label    = (e.EntityType == PluginSDK::EntityType::ExpeditionRemnant) ? "Remnant" : "Marker";
+                nodes.push_back(std::move(n));
+            }
+        };
+
+        auto scanForExp = [&](PluginSDK::EntityType et) {
+            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            for (const auto& e : s.Entities) addEntity(e);
+        };
+        scanForExp(PluginSDK::EntityType::OtherImportant);
+        scanForExp(PluginSDK::EntityType::NPC);
+        scanForExp(PluginSDK::EntityType::ExpeditionRemnant);
+        scanForExp(PluginSDK::EntityType::ExpeditionMarker);
+        scanForExp(PluginSDK::EntityType::Chest);
+
+        if (!hasDet || nodes.empty()) return;
+
+        ExpPlan::Config cfg;
+        cfg.Charges     = m_s.ExpCharges;
+        cfg.PlaceDist   = m_s.ExpPlaceDist;
+        cfg.BlastRadius = m_s.ExpBlastRadius;
+        m_expPlan = ExpPlan::SolveChain(detEnt.GridPositionX, detEnt.GridPositionY, detEnt.TerrainHeight,
+                                        detEnt.WorldX, detEnt.WorldY, detEnt.WorldZ, nodes, cfg);
+    }
+
+    void DrawExpeditionPlanOnMap(ImDrawList* dl, float playerZ) const {
+        if (!m_s.ShowExpeditionPlanner || !m_expPlan.HasDetonator || m_expPlan.Bombs.empty()) return;
+
+        float prevSx = 0.f, prevSy = 0.f;
+        bool hasPrev = ctx()->Render.GridToLargeMap(m_expPlan.DetGridX, m_expPlan.DetGridY,
+                                                    m_expPlan.DetTerrainZ - playerZ, prevSx, prevSy);
+        const ImU32 chainCol = IM_COL32(55, 225, 255, 220);
+        const ImU32 bgCol    = IM_COL32(10, 14, 24, 230);
+
+        for (size_t i = 0; i < m_expPlan.Bombs.size(); ++i) {
+            const auto& b = m_expPlan.Bombs[i];
+            float sx = 0.f, sy = 0.f;
+            if (!ctx()->Render.GridToLargeMap(b.GridX, b.GridY, b.TerrainZ - playerZ, sx, sy)) {
+                hasPrev = false;
+                continue;
+            }
+            if (hasPrev) {
+                dl->AddLine(ImVec2(prevSx, prevSy), ImVec2(sx, sy), chainCol, 2.2f);
+            }
+            // Compute screen-space blast radius at current map zoom.
+            float rx = 0.f, ry = 0.f;
+            float screenRad = 18.f;
+            if (ctx()->Render.GridToLargeMap(b.GridX + m_s.ExpBlastRadius, b.GridY, b.TerrainZ - playerZ, rx, ry)) {
+                const float d = std::hypot(rx - sx, ry - sy);
+                if (d > 4.f && d < 400.f) screenRad = d;
+            }
+
+            const ImU32 fillCol = b.HitsRuneshape ? IM_COL32(255, 210, 45, 42) : IM_COL32(55, 210, 255, 32);
+            const ImU32 ringCol = b.HitsRuneshape ? IM_COL32(255, 215, 50, 220) : IM_COL32(55, 220, 255, 185);
+            dl->AddCircleFilled(ImVec2(sx, sy), screenRad, fillCol, 32);
+            dl->AddCircle(ImVec2(sx, sy), screenRad, ringCol, 32, b.HitsRuneshape ? 2.0f : 1.3f);
+
+            const std::string num = std::to_string(i + 1);
+            const ImVec2 ts = ImGui::CalcTextSize(num.c_str());
+            dl->AddCircleFilled(ImVec2(sx, sy), 9.5f, bgCol, 16);
+            dl->AddCircle(ImVec2(sx, sy), 9.5f, ringCol, 16, 1.5f);
+            dl->AddText(ImVec2(sx - ts.x * 0.5f, sy - ts.y * 0.5f), ringCol, num.c_str());
+
+            prevSx = sx;
+            prevSy = sy;
+            hasPrev = true;
+        }
+    }
+
+    void DrawExpeditionWorldRings(ImDrawList* dl) const {
+        if (!m_expPlan.HasDetonator || m_expPlan.Bombs.empty()) return;
+        const ImU32 bgCol = IM_COL32(10, 14, 24, 210);
+        for (size_t i = 0; i < m_expPlan.Bombs.size(); ++i) {
+            const auto& b = m_expPlan.Bombs[i];
+            const float wx = m_expPlan.DetWorldX + (b.GridX - m_expPlan.DetGridX) * m_expPlan.GridToWorld;
+            const float wy = m_expPlan.DetWorldY + (b.GridY - m_expPlan.DetGridY) * m_expPlan.GridToWorld;
+            const float wz = b.TerrainZ;
+            float sx = 0.f, sy = 0.f;
+            if (!ctx()->Render.WorldToScreen(wx, wy, wz, sx, sy)) continue;
+            if (sx < -40.f || sy < -40.f || sx > 4000.f || sy > 2500.f) continue;
+
+            const ImU32 col = b.HitsRuneshape ? IM_COL32(255, 215, 50, 235) : IM_COL32(55, 225, 255, 225);
+            dl->AddCircle(ImVec2(sx, sy), 18.f, col, 24, 2.2f);
+            const std::string lbl = "#" + std::to_string(i + 1);
+            const ImVec2 ts = ImGui::CalcTextSize(lbl.c_str());
+            dl->AddRectFilled(ImVec2(sx - ts.x * 0.5f - 4.f, sy - ts.y * 0.5f - 2.f),
+                              ImVec2(sx + ts.x * 0.5f + 4.f, sy + ts.y * 0.5f + 2.f), bgCol, 3.f);
+            dl->AddText(ImVec2(sx - ts.x * 0.5f, sy - ts.y * 0.5f), col, lbl.c_str());
+        }
+    }
+
     ZonePathSettings                      m_s;
     LevelingGuide                         m_guide;
     PluginSDK::WalkableGridHandle         m_walkable;
@@ -2391,6 +2607,9 @@ private:
     std::vector<RuneshapeEntry>           m_runeshapes;
     std::unordered_map<uint64_t, RuneshapePos> m_runeshapeEntityPos;
     std::unordered_set<uint64_t>          m_expandedRuneshapes;
+    std::unordered_map<std::string, float> m_radarRuneWeights;
+    ExpPlan::Result                       m_expPlan;
+    std::chrono::steady_clock::time_point m_lastExpPlanTime{};
     bool                                  m_isEndgame = false;
     std::vector<WalkPoint>                m_levels[kLevels];
     std::vector<ImVec2>                   m_dots;
