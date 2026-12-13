@@ -47,6 +47,16 @@ struct ZonePathSettings {
     bool  ShowExpeditionLine = false;
     bool  ShowMapBossLine    = true;
 
+    bool  ShowRuneshapeHud       = true;
+    bool  ShowRuneshapeMapTags   = true;
+    bool  RuneshapeHideCompleted = false;
+    int   RuneshapeCurrency      = 0;      // 0=Auto (Div/Ex), 1=Div, 2=Ex, 3=Chaos
+    float RuneshapeMinExalt      = 0.0f;
+    float RuneshapeHudScale      = 1.0f;
+    float RuneshapeHudAlpha      = 0.82f;
+    float RuneshapeHudPosX       = 1340.f;
+    float RuneshapeHudPosY       = 60.f;
+
     bool  ShowLevelingHud      = true;
     bool  LockLevelingHud      = true;
     bool  ShowOptionalSteps    = true;
@@ -124,6 +134,15 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowExpeditionDot\": " << (ShowExpeditionDot ? "true" : "false") << ",\n";
     out << "  \"ShowExpeditionLine\": " << (ShowExpeditionLine ? "true" : "false") << ",\n";
     out << "  \"ShowMapBossLine\": "  << (ShowMapBossLine  ? "true" : "false") << ",\n";
+    out << "  \"ShowRuneshapeHud\": "       << (ShowRuneshapeHud       ? "true" : "false") << ",\n";
+    out << "  \"ShowRuneshapeMapTags\": "   << (ShowRuneshapeMapTags   ? "true" : "false") << ",\n";
+    out << "  \"RuneshapeHideCompleted\": " << (RuneshapeHideCompleted ? "true" : "false") << ",\n";
+    out << "  \"RuneshapeCurrency\": "      << RuneshapeCurrency << ",\n";
+    out << "  \"RuneshapeMinExalt\": "      << RuneshapeMinExalt << ",\n";
+    out << "  \"RuneshapeHudScale\": "      << RuneshapeHudScale << ",\n";
+    out << "  \"RuneshapeHudAlpha\": "      << RuneshapeHudAlpha << ",\n";
+    out << "  \"RuneshapeHudPosX\": "       << RuneshapeHudPosX << ",\n";
+    out << "  \"RuneshapeHudPosY\": "       << RuneshapeHudPosY << ",\n";
     out << "  \"ShowMechanic\": "       << (ShowMechanic     ? "true" : "false") << ",\n";
     out << "  \"DrawMechanicLine\": "   << (DrawMechanicLine ? "true" : "false") << ",\n";
     out << "  \"MechanicR\": " << MechanicColor.x << ",\n";
@@ -220,6 +239,9 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowExpeditionDot  = readBool("ShowExpeditionDot", ShowExpeditionDot);
             ShowExpeditionLine = readBool("ShowExpeditionLine", ShowExpeditionLine);
             ShowMapBossLine    = readBool("ShowMapBossLine", ShowMapBossLine);
+            ShowRuneshapeHud       = readBool("ShowRuneshapeHud", ShowRuneshapeHud);
+            ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);
+            RuneshapeHideCompleted = readBool("RuneshapeHideCompleted", RuneshapeHideCompleted);
             ShowLevelingHud    = readBool("ShowLevelingHud", ShowLevelingHud);
             ShowMechanic       = readBool("ShowMechanic", ShowMechanic);
             DrawMechanicLine   = readBool("DrawMechanicLine", DrawMechanicLine);
@@ -279,6 +301,16 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("LeagueHudPosY", 0.0f, 4320.0f, LeagueHudPosY);
             readFloat("LeagueHudW", 120.0f, 1600.0f, LeagueHudW);
             readFloat("LeagueHudH", 40.0f, 800.0f, LeagueHudH);
+            {
+                float curF = static_cast<float>(RuneshapeCurrency);
+                readFloat("RuneshapeCurrency", 0.0f, 3.0f, curF);
+                RuneshapeCurrency = static_cast<int>(curF);
+            }
+            readFloat("RuneshapeMinExalt", 0.0f, 10000.0f, RuneshapeMinExalt);
+            readFloat("RuneshapeHudScale", 0.6f, 2.5f, RuneshapeHudScale);
+            readFloat("RuneshapeHudAlpha", 0.05f, 1.0f, RuneshapeHudAlpha);
+            readFloat("RuneshapeHudPosX", 0.0f, 7680.0f, RuneshapeHudPosX);
+            readFloat("RuneshapeHudPosY", 0.0f, 4320.0f, RuneshapeHudPosY);
 
             auto readColor = [&](const char* key, ImVec4& dst) {
                 const size_t pos = content.find(std::string("\"") + key + "\"");

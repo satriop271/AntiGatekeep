@@ -28,6 +28,8 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace I18n = PluginSDK::I18n;
@@ -84,6 +86,9 @@ public:
         m_abysses.clear();
         m_breaches.clear();
         m_expeditions.clear();
+        m_runeshapes.clear();
+        m_runeshapeEntityPos.clear();
+        m_expandedRuneshapes.clear();
         ctx()->Log.Info("ZonePathRadar disabled");
     }
 
@@ -123,6 +128,23 @@ public:
             ImGui::Checkbox(I18n::TrId("settings_show_expedition_dot"),       &m_s.ShowExpeditionDot);
             ImGui::SameLine();
             ImGui::Checkbox(I18n::TrId("settings_show_expedition_line"),      &m_s.ShowExpeditionLine);
+        }
+
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_runeshape"), ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox(I18n::TrId("settings_show_runeshape_hud"),  &m_s.ShowRuneshapeHud);
+            ImGui::Checkbox(I18n::TrId("settings_show_runeshape_map"),  &m_s.ShowRuneshapeMapTags);
+            ImGui::Checkbox(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
+            const char* currItems[] = { "Auto (Div/Ex)", "Divine (d)", "Exalted (e)", "Chaos (c)" };
+            ImGui::Combo(I18n::TrId("settings_runeshape_currency"), &m_s.RuneshapeCurrency, currItems, 4);
+            ImGui::SliderFloat(I18n::TrId("settings_runeshape_min_exalt"), &m_s.RuneshapeMinExalt, 0.0f, 100.0f, "%.0f Ex");
+            ImGui::SliderFloat(I18n::TrId("settings_runeshape_scale"),     &m_s.RuneshapeHudScale, 0.6f, 2.0f, "%.2f");
+            ImGui::SliderFloat(I18n::TrId("settings_runeshape_alpha"),     &m_s.RuneshapeHudAlpha, 0.10f, 1.0f, "%.2f");
+            const auto ps = ctx()->Prices.GetStatus();
+            const float divEx = (ps.exaltedInChaos > 0.f) ? (ps.divineInChaos / ps.exaltedInChaos) : 0.f;
+            ImGui::TextDisabled("Detected: %d | Prices: %s (%d items, 1d = %.1fc / %.0fe)",
+                static_cast<int>(m_runeshapes.size()),
+                ps.loaded ? "loaded" : "loading",
+                ps.totalItems, ps.divineInChaos, divEx);
         }
 
         if (ImGui::CollapsingHeader(I18n::TrId("sec_colors"))) {
@@ -344,11 +366,13 @@ public:
             ScanAreaTargets();
         }
 
-        // Keep Leveling HUD, Status Mini-HUD, and League HUD updated even when the large map is closed.
+        // Keep Leveling HUD, Status Mini-HUD, League HUD, and Runeshape HUD updated even when large map is closed.
         RefreshAreaNameIfNeeded(gridChanged);
+        RefreshRuneshapes();
         DrawLevelingHud();
         DrawStatusMiniHud();
         DrawLeagueRewardHud();
+        DrawRuneshapeHud();
         CheckVendorWindowAndApplyRegex();
 
         // Hide pathing lines in town/hideout.
@@ -378,10 +402,15 @@ public:
         m_abysses.clear();
         m_breaches.clear();
         m_expeditions.clear();
+        m_runeshapeEntityPos.clear();
         {
             const bool inAbyssDepths = ZonePath::WildcardMatch(m_areaId, "*Abyss*");
             std::vector<PluginSDK::Entity> rawAbyss;
             std::vector<PluginSDK::Entity> rawExpedition;
+            std::unordered_set<uint64_t> rsIds;
+            if (m_s.ShowRuneshapeMapTags && !m_runeshapes.empty()) {
+                for (const auto& rs : m_runeshapes) rsIds.insert(rs.Device.entityId);
+            }
             auto isExpeditionNpcPath = [](const std::wstring& p) {
                 return p.find(L"Expedition") != std::wstring::npos ||
                        p.find(L"Dannig") != std::wstring::npos ||
@@ -401,6 +430,12 @@ public:
                 PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
                 for (auto& e : s.Entities) {
                     if (!e.IsValid) continue;
+                    if (!rsIds.empty()) {
+                        const uint64_t eid = static_cast<uint64_t>(e.Id);
+                        if (rsIds.count(eid)) {
+                            m_runeshapeEntityPos[eid] = RuneshapePos{ e.GridPositionX, e.GridPositionY, e.TerrainHeight };
+                        }
+                    }
                     const auto& p = e.Path;
                     if (et == PluginSDK::EntityType::OtherImportant &&
                         (p.find(L"Waypoint") != std::wstring::npos || p.find(L"waypoint") != std::wstring::npos)) {
@@ -443,6 +478,9 @@ public:
             if (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) {
                 scanType(PluginSDK::EntityType::NPC);
                 scanType(PluginSDK::EntityType::ExpeditionMarker);
+            }
+            if (!rsIds.empty()) {
+                scanType(PluginSDK::EntityType::ExpeditionRemnant);
             }
             // Cluster connected Abyss fissure nodes (<=160 grid cells apart) into 1 marker per Abyss.
             if (!rawAbyss.empty()) {
@@ -539,6 +577,7 @@ public:
         DrawWaypoints(dl, playerZ);
         DrawEndgameLeagueMarkers(dl, t, static_cast<int>(player.GridPositionX),
                                  static_cast<int>(player.GridPositionY), playerZ, k);
+        DrawRuneshapeMapTags(dl, playerZ);
     }
 
     void SaveSettings() override {
@@ -2079,6 +2118,248 @@ private:
         }
     }
 
+    struct RuneshapePos {
+        float GridX = 0.f;
+        float GridY = 0.f;
+        float TerrainZ = 0.f;
+    };
+
+    struct RuneshapeEntry {
+        PluginSDK::Runeshape Device;
+        std::vector<PluginSDK::RuneshapeReward> Rewards;
+        float BestChaos = 0.f;
+    };
+
+    std::string FormatRuneshapePrice(float chaos, const PluginSDK::PriceRates& rates) const {
+        if (chaos <= 0.f) return "-";
+        const float div = (rates.divineInChaos > 0.f) ? (chaos / rates.divineInChaos) : 0.f;
+        const float ex  = (rates.exaltedInChaos > 0.f) ? (chaos / rates.exaltedInChaos) : 0.f;
+        char buf[32]{};
+        if (m_s.RuneshapeCurrency == 1 && div > 0.f) {
+            std::snprintf(buf, sizeof(buf), "%.2fd", div);
+        } else if (m_s.RuneshapeCurrency == 2 && ex > 0.f) {
+            std::snprintf(buf, sizeof(buf), ex >= 10.f ? "%.0fe" : "%.1fe", ex);
+        } else if (m_s.RuneshapeCurrency == 3) {
+            std::snprintf(buf, sizeof(buf), "%.1fc", chaos);
+        } else {
+            if (div >= 0.5f) std::snprintf(buf, sizeof(buf), "%.1fd", div);
+            else if (ex > 0.f) std::snprintf(buf, sizeof(buf), ex >= 10.f ? "%.0fe" : "%.1fe", ex);
+            else std::snprintf(buf, sizeof(buf), "%.1fc", chaos);
+        }
+        return buf;
+    }
+
+    void RefreshRuneshapes() {
+        m_runeshapes.clear();
+        if ((!m_s.ShowRuneshapeHud && !m_s.ShowRuneshapeMapTags) || m_isTownOrHideout) return;
+        auto devs = ctx()->Runeshape.Runeshapes();
+        if (devs.empty()) return;
+        m_runeshapes.reserve(devs.size());
+        for (auto& d : devs) {
+            RuneshapeEntry entry;
+            entry.Device = std::move(d);
+            entry.Rewards = ctx()->Runeshape.Rewards(entry.Device.entityId);
+            std::sort(entry.Rewards.begin(), entry.Rewards.end(),
+                      [](const PluginSDK::RuneshapeReward& a, const PluginSDK::RuneshapeReward& b) {
+                          return a.totalChaos > b.totalChaos;
+                      });
+            if (!entry.Rewards.empty()) {
+                entry.BestChaos = entry.Rewards.front().totalChaos;
+            }
+            m_runeshapes.push_back(std::move(entry));
+        }
+        std::sort(m_runeshapes.begin(), m_runeshapes.end(),
+                  [](const RuneshapeEntry& a, const RuneshapeEntry& b) {
+                      if (a.Device.completed != b.Device.completed) return !a.Device.completed;
+                      return a.BestChaos > b.BestChaos;
+                  });
+    }
+
+    void DrawRuneshapeHud() {
+        if (!m_s.ShowRuneshapeHud) return;
+        const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
+        if (m_runeshapes.empty() && !interactive) return;
+        if (!m_s.LockLevelingHud) {
+            ctx()->Overlay.SetWantsOverlayInput(true);
+        }
+
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        const float minChaos = (m_s.RuneshapeMinExalt > 0.f && rates.exaltedInChaos > 0.f)
+            ? (m_s.RuneshapeMinExalt * rates.exaltedInChaos)
+            : 0.f;
+
+        int activeCount = 0;
+        float topChaos = 0.f;
+        for (const auto& rs : m_runeshapes) {
+            if (!rs.Device.completed) {
+                ++activeCount;
+                if (rs.BestChaos > topChaos) topChaos = rs.BestChaos;
+            }
+        }
+
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoTitleBar |
+                                 ImGuiWindowFlags_NoSavedSettings;
+        if (!interactive) {
+            flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        }
+
+        ImGui::SetNextWindowPos(ImVec2(m_s.RuneshapeHudPosX, m_s.RuneshapeHudPosY), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(m_s.RuneshapeHudAlpha);
+
+        const bool hasDivHit = (rates.divineInChaos > 0.f && topChaos >= rates.divineInChaos);
+        ImGui::PushStyleColor(ImGuiCol_Border,
+                              hasDivHit ? ImVec4(1.00f, 0.82f, 0.18f, 0.95f)
+                                        : ImVec4(0.35f, 0.78f, 1.00f, 0.80f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, hasDivHit ? 2.0f : 1.2f);
+
+        if (ImGui::Begin("##AntiGatekeepRuneshapeHud", nullptr, flags)) {
+            if (interactive) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                if (std::abs(pos.x - m_s.RuneshapeHudPosX) > 1.f || std::abs(pos.y - m_s.RuneshapeHudPosY) > 1.f) {
+                    m_s.RuneshapeHudPosX = pos.x;
+                    m_s.RuneshapeHudPosY = pos.y;
+                }
+            }
+            ImGui::SetWindowFontScale(m_s.RuneshapeHudScale);
+
+            if (m_runeshapes.empty()) {
+                ImGui::TextDisabled("Runeshape HUD (0 in area)");
+            } else {
+                ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.00f, 1.00f), "Runeshapes (%d/%d)",
+                                   activeCount, static_cast<int>(m_runeshapes.size()));
+                if (topChaos > 0.f) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.20f, 1.00f), "Best: %s",
+                                       FormatRuneshapePrice(topChaos, rates).c_str());
+                }
+                ImGui::Separator();
+
+                for (size_t i = 0; i < m_runeshapes.size(); ++i) {
+                    const auto& rs = m_runeshapes[i];
+                    if (m_s.RuneshapeHideCompleted && rs.Device.completed) continue;
+                    if (minChaos > 0.f && rs.BestChaos < minChaos && !rs.Device.isUnique) continue;
+
+                    const ImVec4 dotCol = (rs.Device.color != 0)
+                        ? ImGui::ColorConvertU32ToFloat4(rs.Device.color)
+                        : ImVec4(0.35f, 0.85f, 1.00f, 1.00f);
+                    const float alpha = rs.Device.completed ? 0.40f : 1.00f;
+
+                    ImGui::PushID(static_cast<int>(i));
+                    ImGui::TextColored(ImVec4(dotCol.x, dotCol.y, dotCol.z, alpha), "*");
+                    ImGui::SameLine(0.f, 4.f);
+
+                    std::string rowText = rs.Device.anchorName.empty() ? "Unique" : rs.Device.anchorName;
+                    rowText += " (" + std::to_string(rs.Device.holeCount) + ")";
+                    if (rs.Device.isUnique) rowText += " [U]";
+
+                    std::string bestLabel;
+                    std::string propLabel;
+                    bool propRare = false;
+                    if (!rs.Rewards.empty()) {
+                        const auto& top = rs.Rewards.front();
+                        bestLabel = (top.count > 1 ? (std::to_string(top.count) + "x ") : "") + top.name;
+                        propLabel = top.propagatingRunes;
+                        propRare  = top.propagatingHasRare;
+                    } else {
+                        bestLabel = "No priced reward";
+                    }
+
+                    const std::string priceStr = FormatRuneshapePrice(rs.BestChaos, rates);
+                    const float bestDiv = (rates.divineInChaos > 0.f) ? (rs.BestChaos / rates.divineInChaos) : 0.f;
+                    const float bestEx  = (rates.exaltedInChaos > 0.f) ? (rs.BestChaos / rates.exaltedInChaos) : 0.f;
+                    ImVec4 priceCol = (bestDiv >= 1.0f)
+                        ? ImVec4(1.00f, 0.84f, 0.15f, alpha)
+                        : ((bestEx >= 20.0f) ? ImVec4(0.35f, 0.95f, 0.45f, alpha)
+                                             : ImVec4(0.90f, 0.90f, 0.90f, alpha));
+
+                    const bool expanded = m_expandedRuneshapes.count(rs.Device.entityId) > 0;
+                    const std::string line = rowText + " -> " + bestLabel;
+                    if (interactive) {
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.92f, 0.92f, 0.96f, alpha));
+                        if (ImGui::Selectable(line.c_str(), expanded, ImGuiSelectableFlags_None, ImVec2(0.f, 0.f))) {
+                            if (expanded) m_expandedRuneshapes.erase(rs.Device.entityId);
+                            else m_expandedRuneshapes.insert(rs.Device.entityId);
+                        }
+                        ImGui::PopStyleColor();
+                    } else {
+                        ImGui::TextColored(ImVec4(0.92f, 0.92f, 0.96f, alpha), "%s", line.c_str());
+                    }
+                    ImGui::SameLine();
+                    ImGui::TextColored(priceCol, "[%s]", priceStr.c_str());
+
+                    if (!propLabel.empty()) {
+                        ImGui::SameLine();
+                        ImGui::TextColored(propRare ? ImVec4(0.82f, 0.45f, 1.00f, alpha)
+                                                    : ImVec4(1.00f, 0.92f, 0.35f, alpha),
+                                           "{%s}", propLabel.c_str());
+                    }
+
+                    if (expanded && rs.Rewards.size() > 1) {
+                        ImGui::Indent(14.f);
+                        const size_t maxShow = (std::min)(rs.Rewards.size(), static_cast<size_t>(8));
+                        for (size_t rIdx = 0; rIdx < maxShow; ++rIdx) {
+                            const auto& rw = rs.Rewards[rIdx];
+                            const std::string rName = (rw.count > 1 ? (std::to_string(rw.count) + "x ") : "") + rw.name;
+                            ImGui::TextColored(ImVec4(0.80f, 0.82f, 0.88f, alpha), "  %s", rName.c_str());
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, alpha), "%s",
+                                               FormatRuneshapePrice(rw.totalChaos, rates).c_str());
+                            if (!rw.propagatingRunes.empty()) {
+                                ImGui::SameLine();
+                                ImGui::TextColored(rw.propagatingHasRare ? ImVec4(0.82f, 0.45f, 1.00f, alpha)
+                                                                         : ImVec4(1.00f, 0.92f, 0.35f, alpha),
+                                                   "{%s}", rw.propagatingRunes.c_str());
+                            }
+                        }
+                        ImGui::Unindent(14.f);
+                    }
+                    ImGui::PopID();
+                }
+            }
+        }
+        ImGui::End();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
+
+    void DrawRuneshapeMapTags(ImDrawList* dl, float playerZ) const {
+        if (!m_s.ShowRuneshapeMapTags || m_runeshapes.empty() || m_runeshapeEntityPos.empty()) return;
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        const float minChaos = (m_s.RuneshapeMinExalt > 0.f && rates.exaltedInChaos > 0.f)
+            ? (m_s.RuneshapeMinExalt * rates.exaltedInChaos)
+            : 0.f;
+        const ImU32 bgCol = IM_COL32(10, 10, 18, 225);
+
+        for (const auto& rs : m_runeshapes) {
+            if (rs.Device.completed) continue;
+            if (minChaos > 0.f && rs.BestChaos < minChaos && !rs.Device.isUnique) continue;
+            const auto it = m_runeshapeEntityPos.find(rs.Device.entityId);
+            if (it == m_runeshapeEntityPos.end()) continue;
+
+            float sx = 0.f, sy = 0.f;
+            if (!ctx()->Render.GridToLargeMap(it->second.GridX, it->second.GridY,
+                                              it->second.TerrainZ - playerZ, sx, sy)) continue;
+
+            std::string tag = rs.Device.anchorName.empty() ? "RS" : rs.Device.anchorName;
+            if (!rs.Rewards.empty()) {
+                const auto& top = rs.Rewards.front();
+                tag = (top.count > 1 ? (std::to_string(top.count) + "x ") : "") + top.name +
+                      " (" + FormatRuneshapePrice(rs.BestChaos, rates) + ")";
+            }
+            const float bestDiv = (rates.divineInChaos > 0.f) ? (rs.BestChaos / rates.divineInChaos) : 0.f;
+            const ImU32 txtCol = (bestDiv >= 1.0f) ? IM_COL32(255, 215, 40, 255)
+                                                   : IM_COL32(115, 230, 255, 255);
+            const ImVec2 ts = ImGui::CalcTextSize(tag.c_str());
+            const ImVec2 tp(sx - ts.x * 0.5f, sy - ts.y - m_s.DotRadius - 6.f);
+            dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 2.f),
+                              ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 2.f), bgCol, 3.f);
+            dl->AddRect(ImVec2(tp.x - 4.f, tp.y - 2.f),
+                        ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 2.f), txtCol, 3.f, 0, 1.0f);
+            dl->AddText(tp, txtCol, tag.c_str());
+        }
+    }
+
     ZonePathSettings                      m_s;
     LevelingGuide                         m_guide;
     PluginSDK::WalkableGridHandle         m_walkable;
@@ -2107,6 +2388,9 @@ private:
     std::vector<PluginSDK::Entity>        m_abysses;
     std::vector<PluginSDK::Entity>        m_breaches;
     std::vector<PluginSDK::Entity>        m_expeditions;
+    std::vector<RuneshapeEntry>           m_runeshapes;
+    std::unordered_map<uint64_t, RuneshapePos> m_runeshapeEntityPos;
+    std::unordered_set<uint64_t>          m_expandedRuneshapes;
     bool                                  m_isEndgame = false;
     std::vector<WalkPoint>                m_levels[kLevels];
     std::vector<ImVec2>                   m_dots;

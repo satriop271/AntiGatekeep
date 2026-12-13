@@ -65,5 +65,13 @@
   "settings_show_expedition_line": "Line##expedition",
   "color_league_chest": "League Chest / Stone Circle",
   "color_breach": "Breach / Delirium",
-  "color_expedition": "Expedition"
+  "color_expedition": "Expedition",
+  "sec_runeshape": "Runeshape Display",
+  "settings_show_runeshape_hud": "Show Runeshape HUD",
+  "settings_show_runeshape_map": "Show Runeshape tags on large map",
+  "settings_runeshape_hide_done": "Hide completed Runeshapes",
+  "settings_runeshape_currency": "Price currency",
+  "settings_runeshape_min_exalt": "Min reward price (Ex)",
+  "settings_runeshape_scale": "Runeshape HUD scale",
+  "settings_runeshape_alpha": "Runeshape HUD opacity"
 }
