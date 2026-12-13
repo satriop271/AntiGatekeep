@@ -59,6 +59,7 @@ struct ZonePathSettings {
 
     bool  ShowExpeditionPlanner  = true;
     bool  ShowExpWorldRing       = true;
+    bool  ExpAutoScaleMods       = true;
     int   ExpCharges             = 5;
     float ExpPlaceDist           = 115.f;
     float ExpBlastRadius         = 85.f;
@@ -152,6 +153,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"RuneshapeHudPosY\": "       << RuneshapeHudPosY << ",\n";
     out << "  \"ShowExpeditionPlanner\": "  << (ShowExpeditionPlanner ? "true" : "false") << ",\n";
     out << "  \"ShowExpWorldRing\": "       << (ShowExpWorldRing      ? "true" : "false") << ",\n";
+    out << "  \"ExpAutoScaleMods\": "       << (ExpAutoScaleMods      ? "true" : "false") << ",\n";
     out << "  \"ExpCharges\": "             << ExpCharges << ",\n";
     out << "  \"ExpPlaceDist\": "           << ExpPlaceDist << ",\n";
     out << "  \"ExpBlastRadius\": "         << ExpBlastRadius << ",\n";
@@ -257,6 +259,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             RuneshapeHideCompleted = readBool("RuneshapeHideCompleted", RuneshapeHideCompleted);
             ShowExpeditionPlanner  = readBool("ShowExpeditionPlanner", ShowExpeditionPlanner);
             ShowExpWorldRing       = readBool("ShowExpWorldRing", ShowExpWorldRing);
+            ExpAutoScaleMods       = readBool("ExpAutoScaleMods", ExpAutoScaleMods);
             ShowLevelingHud    = readBool("ShowLevelingHud", ShowLevelingHud);
             ShowMechanic       = readBool("ShowMechanic", ShowMechanic);
             DrawMechanicLine   = readBool("DrawMechanicLine", DrawMechanicLine);

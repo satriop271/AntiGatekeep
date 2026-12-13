@@ -44,6 +44,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "settings_draw_transitions", "Draw nearby area transitions" },
     { "settings_draw_walkable", "Draw walkable grid" },
     { "settings_draw_waypoints", "Draw Waypoint (WP) dots" },
+    { "settings_exp_auto_mods", "Auto-scale from map mods (radius/range/charges)" },
     { "settings_exp_blast_radius", "Blast radius (grid)" },
     { "settings_exp_charges", "Explosive charges" },
     { "settings_exp_min_div", "Guarantee priority from" },

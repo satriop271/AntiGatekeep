@@ -154,15 +154,16 @@ public:
             bool expChanged = false;
             expChanged |= ImGui::Checkbox(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
             ImGui::Checkbox(I18n::TrId("settings_exp_world_ring"), &m_s.ShowExpWorldRing);
+            expChanged |= ImGui::Checkbox(I18n::TrId("settings_exp_auto_mods"), &m_s.ExpAutoScaleMods);
             expChanged |= ImGui::SliderInt(I18n::TrId("settings_exp_charges"), &m_s.ExpCharges, 1, 15);
             expChanged |= ImGui::SliderFloat(I18n::TrId("settings_exp_place_dist"), &m_s.ExpPlaceDist, 50.f, 260.f, "%.0f");
             expChanged |= ImGui::SliderFloat(I18n::TrId("settings_exp_blast_radius"), &m_s.ExpBlastRadius, 35.f, 180.f, "%.0f");
             expChanged |= ImGui::SliderFloat(I18n::TrId("settings_exp_min_div"), &m_s.ExpMinDivPriority, 0.0f, 10.0f, "%.1f Div");
             if (expChanged) m_lastExpPlanTime = {};
-            ImGui::TextDisabled("Detonator: %s | Planned bombs: %d | Radar weights: %d runes",
+            ImGui::TextDisabled("Detonator: %s | Bombs: %d | Effective: %d ch, dist %.0f (%+d%%), rad %.0f (%+d%%)",
                 m_expDetSource.c_str(),
                 static_cast<int>(m_expPlan.Bombs.size()),
-                static_cast<int>(m_radarRuneWeights.size()));
+                m_expEffCharges, m_expEffPlaceDist, m_expModPlacePct, m_expEffBlastRadius, m_expModRadiusPct);
         }
 
         if (ImGui::CollapsingHeader(I18n::TrId("sec_colors"))) {
@@ -1287,6 +1288,12 @@ private:
         for (const auto& r : expEnts) {
             out << std::fixed << std::setprecision(1)
                 << "dist=" << r.dist << " type=" << r.type << " grid=(" << r.x << "," << r.y << ") " << r.path << "\n";
+        }
+
+        const auto areaMods = ctx()->Game.GetAreaMods();
+        out << "\n=== AREA MODS (" << areaMods.size() << ") ===\n";
+        for (const auto& m : areaMods) {
+            out << "val=" << m.value << " id=" << m.statId << " text=" << m.text << "\n";
         }
 
         std::vector<DumpRow> tgtRows;
@@ -2587,10 +2594,70 @@ private:
             m_expDetSource = "fallback";
         }
 
+        // Auto-scale base sliders using live map modifiers from ctx()->Game.GetAreaMods().
+        m_expModRadiusPct   = 0;
+        m_expModPlacePct    = 0;
+        int flatCharges     = 0;
+        int pctCharges      = 0;
+        bool singleHugeBomb = false;
+        if (m_s.ExpAutoScaleMods) {
+            auto toLower = [](std::string s) {
+                for (char& c : s) {
+                    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                }
+                return s;
+            };
+            const auto mods = ctx()->Game.GetAreaMods();
+            for (const auto& m : mods) {
+                const std::string id  = toLower(m.statId);
+                const std::string txt = toLower(m.text);
+                const bool isExpMod = (id.find("expedition") != std::string::npos ||
+                                       id.find("explosive") != std::string::npos ||
+                                       txt.find("explosive") != std::string::npos);
+                if (!isExpMod) continue;
+
+                if (id.find("one_explosive") != std::string::npos ||
+                    id.find("single_explosive") != std::string::npos ||
+                    txt.find("one huge explosive") != std::string::npos ||
+                    txt.find("single huge explosive") != std::string::npos) {
+                    singleHugeBomb = true;
+                }
+                if (id.find("radius") != std::string::npos ||
+                    txt.find("explosive radius") != std::string::npos ||
+                    txt.find("blast radius") != std::string::npos) {
+                    m_expModRadiusPct += m.value;
+                } else if (id.find("placement") != std::string::npos ||
+                           (id.find("explosive") != std::string::npos && id.find("range") != std::string::npos) ||
+                           txt.find("placement range") != std::string::npos ||
+                           txt.find("placement distance") != std::string::npos) {
+                    m_expModPlacePct += m.value;
+                } else if (id.find("number_of_explosive") != std::string::npos ||
+                           id.find("explosive_count") != std::string::npos ||
+                           id.find("additional_explosive") != std::string::npos ||
+                           txt.find("number of explosive") != std::string::npos ||
+                           txt.find("additional explosive") != std::string::npos) {
+                    if (id.find("+%") != std::string::npos || txt.find('%') != std::string::npos) {
+                        pctCharges += m.value;
+                    } else {
+                        flatCharges += m.value;
+                    }
+                }
+            }
+        }
+
+        m_expEffBlastRadius = (std::max)(25.f, m_s.ExpBlastRadius * (1.f + static_cast<float>(m_expModRadiusPct) / 100.f));
+        m_expEffPlaceDist   = (std::max)(35.f, m_s.ExpPlaceDist   * (1.f + static_cast<float>(m_expModPlacePct)  / 100.f));
+        if (singleHugeBomb) {
+            m_expEffCharges = 1;
+        } else {
+            const float scaled = static_cast<float>(m_s.ExpCharges + flatCharges) * (1.f + static_cast<float>(pctCharges) / 100.f);
+            m_expEffCharges = std::clamp(static_cast<int>(std::lround(scaled)), 1, 20);
+        }
+
         ExpPlan::Config cfg;
-        cfg.Charges     = m_s.ExpCharges;
-        cfg.PlaceDist   = m_s.ExpPlaceDist;
-        cfg.BlastRadius = m_s.ExpBlastRadius;
+        cfg.Charges     = m_expEffCharges;
+        cfg.PlaceDist   = m_expEffPlaceDist;
+        cfg.BlastRadius = m_expEffBlastRadius;
         m_expPlan = ExpPlan::SolveChain(detGX, detGY, detTZ, detWX, detWY, detWZ, nodes, cfg);
     }
 
@@ -2613,10 +2680,10 @@ private:
             if (hasPrev) {
                 dl->AddLine(ImVec2(prevSx, prevSy), ImVec2(sx, sy), chainCol, 2.2f);
             }
-            // Compute screen-space blast radius at current map zoom.
+            // Compute screen-space blast radius at current map zoom using effective radius.
             float rx = 0.f, ry = 0.f;
             float screenRad = 18.f;
-            if (ctx()->Render.GridToLargeMap(b.GridX + m_s.ExpBlastRadius, b.GridY, b.TerrainZ - playerZ, rx, ry)) {
+            if (ctx()->Render.GridToLargeMap(b.GridX + m_expEffBlastRadius, b.GridY, b.TerrainZ - playerZ, rx, ry)) {
                 const float d = std::hypot(rx - sx, ry - sy);
                 if (d > 4.f && d < 400.f) screenRad = d;
             }
@@ -2693,7 +2760,12 @@ private:
     std::unordered_set<uint64_t>          m_expandedRuneshapes;
     std::unordered_map<std::string, float> m_radarRuneWeights;
     ExpPlan::Result                       m_expPlan;
-    std::string                           m_expDetSource = "none";
+    std::string                           m_expDetSource      = "none";
+    int                                   m_expEffCharges     = 5;
+    float                                 m_expEffPlaceDist   = 115.f;
+    float                                 m_expEffBlastRadius = 85.f;
+    int                                   m_expModRadiusPct   = 0;
+    int                                   m_expModPlacePct    = 0;
     std::chrono::steady_clock::time_point m_lastExpPlanTime{};
     bool                                  m_isEndgame = false;
     std::vector<WalkPoint>                m_levels[kLevels];
