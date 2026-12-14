@@ -397,6 +397,10 @@ public:
         // Hide pathing lines in town/hideout.
         if (m_isTownOrHideout) return;
 
+        // Exclude The Fortress (ChayulaLeague_Tower) from map dots/lines.
+        if (ZonePath::WildcardMatch(m_areaId, "*ChayulaLeague*") ||
+            ZonePath::WildcardMatch(m_areaId, "*Fortress*")) return;
+
         if (m_s.ShowExpeditionPlanner) {
             UpdateExpeditionPlanIfNeeded();
             if (m_s.ShowExpWorldRing && !m_expPlan.Bombs.empty()) {
