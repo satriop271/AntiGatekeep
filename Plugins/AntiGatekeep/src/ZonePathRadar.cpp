@@ -729,7 +729,7 @@ private:
     }
 
     void AddTargetDeduped(const std::string& label, const std::string& rawName, int gx, int gy,
-                          const std::string& explicitCat = {}) {
+                          const std::string& explicitCat = {}, bool isLeagueRoom = false) {
         for (const auto& existing : m_targets) {
             const float dx = static_cast<float>(existing.GridX - gx);
             const float dy = static_cast<float>(existing.GridY - gy);
@@ -749,7 +749,7 @@ private:
         e.GridY = gy;
         e.IsWaypoint = ZonePath::WildcardMatch(rawName, "*waypoint*") ||
                        ZonePath::WildcardMatch(label, "*waypoint*");
-        e.IsLeagueRoom = ZonePath::WildcardMatch(rawName, "*/Leagues/*");
+        e.IsLeagueRoom = isLeagueRoom;
         m_targets.push_back(std::move(e));
     }
 
@@ -848,21 +848,28 @@ private:
         }
 
         if (m_rooms.Ready) {
-            // Always detect full-map static League rooms (e.g. */Leagues/Conquerors/* chest,
-            // */Leagues/StoneCircle/*) so they appear immediately across the whole map!
-            // Skip inside Abyssal Depths (whose entire tileset lives under */Leagues/Abyss/*).
-            if (!ZonePath::WildcardMatch(m_areaId, "*Abyss*")) {
+            // Detect full-map injected League encounter rooms (Conquerors chest, Stone Circle,
+            // Expedition) only in normal maps — never in league-tileset zones (e.g. Abyssal Depths,
+            // Breach Tower) where >=50% of the zone's own rooms live under */Leagues/*.
+            size_t leagueTilesetRooms = 0;
+            for (const auto& room : m_rooms.Rooms) {
+                if (ZonePath::WildcardMatch(room.Name, "*/Leagues/*")) ++leagueTilesetRooms;
+            }
+            const bool isLeagueTilesetZone = !m_rooms.Rooms.empty() &&
+                                             (leagueTilesetRooms * 2 >= m_rooms.Rooms.size());
+            if (!isLeagueTilesetZone) {
                 for (const auto& room : m_rooms.Rooms) {
-                    if (ZonePath::WildcardMatch(room.Name, "*/Leagues/*") &&
-                        !ZonePath::WildcardMatch(room.Name, "*/Leagues/Abyss/*")) {
-                        const std::string lbl = ZonePath::WildcardMatch(room.Name, "*Conquerors*")
-                            ? "League Chest"
-                            : (ZonePath::WildcardMatch(room.Name, "*StoneCircle*")
-                                ? "Stone Circle"
-                                : (ZonePath::WildcardMatch(room.Name, "*Expedition*")
-                                    ? "Expedition"
-                                    : PrettyRoomLabel(room.Name)));
-                        AddTargetDeduped(lbl, room.Name, static_cast<int>(room.GridX), static_cast<int>(room.GridY));
+                    if (IsFillerRoom(room.Name)) continue;
+                    const char* lbl = nullptr;
+                    if (ZonePath::WildcardMatch(room.Name, "*/Leagues/Conquerors/*")) {
+                        lbl = "League Chest";
+                    } else if (ZonePath::WildcardMatch(room.Name, "*/Leagues/StoneCircle/*")) {
+                        lbl = "Stone Circle";
+                    } else if (ZonePath::WildcardMatch(room.Name, "*/Leagues/Expedition/*")) {
+                        lbl = "Expedition";
+                    }
+                    if (lbl) {
+                        AddTargetDeduped(lbl, room.Name, static_cast<int>(room.GridX), static_cast<int>(room.GridY), {}, true);
                     }
                 }
             }
