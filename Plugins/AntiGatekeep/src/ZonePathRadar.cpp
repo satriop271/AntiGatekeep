@@ -87,6 +87,7 @@ public:
         m_rituals.clear();
         m_abysses.clear();
         m_breaches.clear();
+        m_seenDeliShards.clear();
         m_expeditions.clear();
         m_runeshapes.clear();
         m_runeshapeEntityPos.clear();
@@ -131,6 +132,19 @@ public:
             ImGui::Checkbox(I18n::TrId("settings_show_expedition_dot"),       &m_s.ShowExpeditionDot);
             ImGui::SameLine();
             ImGui::Checkbox(I18n::TrId("settings_show_expedition_line"),      &m_s.ShowExpeditionLine);
+            ImGui::Checkbox(I18n::TrId("settings_show_vaal_temple_dot"),      &m_s.ShowVaalTempleDot);
+            ImGui::SameLine();
+            ImGui::Checkbox(I18n::TrId("settings_show_vaal_temple_line"),     &m_s.ShowVaalTempleLine);
+            ImGui::Checkbox(I18n::TrId("settings_show_stone_circle_dot"),     &m_s.ShowStoneCircleDot);
+            ImGui::SameLine();
+            ImGui::Checkbox(I18n::TrId("settings_show_stone_circle_line"),    &m_s.ShowStoneCircleLine);
+        }
+
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_monster_radar"))) {
+            ImGui::Checkbox(I18n::TrId("settings_show_rare_monsters"),   &m_s.ShowRareMonsters);
+            ImGui::Checkbox(I18n::TrId("settings_show_unique_monsters"), &m_s.ShowUniqueMonsters);
+            ImGui::Checkbox(I18n::TrId("settings_show_magic_monsters"),  &m_s.ShowMagicMonsters);
+            ImGui::SliderFloat(I18n::TrId("settings_monster_dot_radius"), &m_s.MonsterDotRadius, 2.0f, 12.0f, "%.1f px");
         }
 
         if (ImGui::CollapsingHeader(I18n::TrId("sec_runeshape"), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -176,6 +190,11 @@ public:
             ImGui::ColorEdit4(I18n::TrId("color_abyss"),        &m_s.AbyssColor.x);
             ImGui::ColorEdit4(I18n::TrId("color_breach"),       &m_s.BreachColor.x);
             ImGui::ColorEdit4(I18n::TrId("color_expedition"),   &m_s.ExpeditionColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_vaal_temple"),  &m_s.VaalTempleColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_stone_circle"), &m_s.StoneCircleColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_rare_monster"),   &m_s.RareMonsterColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_unique_monster"), &m_s.UniqueMonsterColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_magic_monster"),  &m_s.MagicMonsterColor.x);
             ImGui::ColorEdit4(I18n::TrId("color_waypoint"),     &m_s.WaypointColor.x);
             ImGui::ColorEdit4(I18n::TrId("color_checkpoint"),   &m_s.CheckpointColor.x);
             ImGui::ColorEdit4(I18n::TrId("color_transition"),   &m_s.TransitionColor.x);
@@ -483,9 +502,11 @@ public:
                                (p.find(L"Abyss") != std::wstring::npos || p.find(L"abyss") != std::wstring::npos)) {
                         rawAbyss.push_back(std::move(e));
                     } else if ((m_s.ShowBreachDot || m_s.ShowBreachLine) &&
-                               (et == PluginSDK::EntityType::DeliriumSpawner ||
-                                p.find(L"Breach") != std::wstring::npos || p.find(L"breach") != std::wstring::npos ||
-                                p.find(L"Delirium") != std::wstring::npos || p.find(L"Affliction") != std::wstring::npos)) {
+                               (p.find(L"Breach") != std::wstring::npos || p.find(L"breach") != std::wstring::npos ||
+                                p.find(L"DeliriumMirrored") != std::wstring::npos ||
+                                p.find(L"DeliriumShard") != std::wstring::npos ||
+                                ((p.find(L"Delirium") != std::wstring::npos || p.find(L"Affliction") != std::wstring::npos) &&
+                                 p.find(L"Initiator") != std::wstring::npos))) {
                         addDedup(m_breaches, std::move(e));
                     } else if ((m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) &&
                                (et == PluginSDK::EntityType::ExpeditionMarker ||
@@ -504,15 +525,54 @@ public:
                 scanType(PluginSDK::EntityType::Shrine);
                 scanType(PluginSDK::EntityType::Renderable);
             }
-            if (m_s.ShowBreachDot || m_s.ShowBreachLine) {
-                scanType(PluginSDK::EntityType::DeliriumSpawner);
-            }
             if (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) {
                 scanType(PluginSDK::EntityType::NPC);
                 scanType(PluginSDK::EntityType::ExpeditionMarker);
             }
             if (!rsIds.empty()) {
                 scanType(PluginSDK::EntityType::ExpeditionRemnant);
+            }
+            // Persist discovered colored Delirium shards for the whole map so they don't vanish
+            // when you walk out of PoE 2's ~150-cell entity network bubble.
+            if (m_s.ShowBreachDot || m_s.ShowBreachLine) {
+                auto isSpecialShard = [](const std::wstring& p) {
+                    return p.find(L"DeliriumMirrored") != std::wstring::npos ||
+                           p.find(L"DeliriumShard") != std::wstring::npos;
+                };
+                for (const auto& e : m_breaches) {
+                    if (!isSpecialShard(e.Path)) continue;
+                    bool found = false;
+                    for (auto& cached : m_seenDeliShards) {
+                        const float dx = cached.GridPositionX - e.GridPositionX;
+                        const float dy = cached.GridPositionY - e.GridPositionY;
+                        if (dx * dx + dy * dy < 30.f * 30.f) {
+                            cached = e;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) m_seenDeliShards.push_back(e);
+                }
+                // Drop a cached shard only if player is right next to it (<70 cells) and it despawned.
+                m_seenDeliShards.erase(
+                    std::remove_if(m_seenDeliShards.begin(), m_seenDeliShards.end(), [&](const PluginSDK::Entity& c) {
+                        const float pdx = c.GridPositionX - player.GridPositionX;
+                        const float pdy = c.GridPositionY - player.GridPositionY;
+                        if (pdx * pdx + pdy * pdy > 70.f * 70.f) return false;
+                        for (const auto& live : m_breaches) {
+                            if (!isSpecialShard(live.Path)) continue;
+                            const float dx = live.GridPositionX - c.GridPositionX;
+                            const float dy = live.GridPositionY - c.GridPositionY;
+                            if (dx * dx + dy * dy < 30.f * 30.f) return false;
+                        }
+                        return true;
+                    }),
+                    m_seenDeliShards.end());
+                // Re-inject out-of-bubble cached shards into m_breaches for drawing.
+                for (const auto& cached : m_seenDeliShards) {
+                    PluginSDK::Entity copy = cached;
+                    addDedup(m_breaches, std::move(copy));
+                }
             }
             // Cluster connected Abyss fissure nodes (<=160 grid cells apart) into 1 marker per Abyss.
             if (!rawAbyss.empty()) {
@@ -609,6 +669,7 @@ public:
         DrawWaypoints(dl, playerZ);
         DrawEndgameLeagueMarkers(dl, t, static_cast<int>(player.GridPositionX),
                                  static_cast<int>(player.GridPositionY), playerZ, k);
+        DrawMonsterRadar(dl, playerZ);
         DrawRuneshapeMapTags(dl, playerZ);
         DrawExpeditionPlanOnMap(dl, playerZ);
     }
@@ -620,6 +681,14 @@ public:
     }
 
 private:
+    enum class StaticLeagueKind : uint8_t {
+        None = 0,
+        LeagueChest,
+        StoneCircle,
+        Expedition,
+        VaalTemple
+    };
+
     struct TargetEntry {
         std::string Label;
         std::string RawName;
@@ -630,7 +699,7 @@ private:
         int         GridY = 0;
         bool        SnappedToTransition = false;
         bool        IsWaypoint = false;
-        bool        IsLeagueRoom = false;
+        StaticLeagueKind LeagueKind = StaticLeagueKind::None;
         std::vector<ZonePath::GridPt> Path;
     };
 
@@ -662,6 +731,7 @@ private:
         m_walkable = std::move(current);
         m_heights  = std::move(heights);
         m_areaId   = ctx()->Game.GetAreaId();
+        m_seenDeliShards.clear();
         BuildWalkPoints();
         return true;
     }
@@ -733,7 +803,7 @@ private:
     }
 
     void AddTargetDeduped(const std::string& label, const std::string& rawName, int gx, int gy,
-                          const std::string& explicitCat = {}, bool isLeagueRoom = false) {
+                          const std::string& explicitCat = {}, StaticLeagueKind leagueKind = StaticLeagueKind::None) {
         for (const auto& existing : m_targets) {
             const float dx = static_cast<float>(existing.GridX - gx);
             const float dy = static_cast<float>(existing.GridY - gy);
@@ -753,7 +823,7 @@ private:
         e.GridY = gy;
         e.IsWaypoint = ZonePath::WildcardMatch(rawName, "*waypoint*") ||
                        ZonePath::WildcardMatch(label, "*waypoint*");
-        e.IsLeagueRoom = isLeagueRoom;
+        e.LeagueKind = leagueKind;
         m_targets.push_back(std::move(e));
     }
 
@@ -865,15 +935,22 @@ private:
                 for (const auto& room : m_rooms.Rooms) {
                     if (IsFillerRoom(room.Name)) continue;
                     const char* lbl = nullptr;
+                    StaticLeagueKind kind = StaticLeagueKind::None;
                     if (ZonePath::WildcardMatch(room.Name, "*/Leagues/Conquerors/*")) {
                         lbl = "League Chest";
+                        kind = StaticLeagueKind::LeagueChest;
                     } else if (ZonePath::WildcardMatch(room.Name, "*/Leagues/StoneCircle/*")) {
                         lbl = "Stone Circle";
+                        kind = StaticLeagueKind::StoneCircle;
                     } else if (ZonePath::WildcardMatch(room.Name, "*/Leagues/Expedition/*")) {
                         lbl = "Expedition";
+                        kind = StaticLeagueKind::Expedition;
+                    } else if (ZonePath::WildcardMatch(room.Name, "*/Leagues/Incursion/*")) {
+                        lbl = "Vaal Temple";
+                        kind = StaticLeagueKind::VaalTemple;
                     }
                     if (lbl) {
-                        AddTargetDeduped(lbl, room.Name, static_cast<int>(room.GridX), static_cast<int>(room.GridY), {}, true);
+                        AddTargetDeduped(lbl, room.Name, static_cast<int>(room.GridX), static_cast<int>(room.GridY), {}, kind);
                     }
                 }
             }
@@ -998,8 +1075,18 @@ private:
         const int h = m_walkable.Height();
         const size_t sz = m_walkable.SizeBytes();
 
+        auto staticLeagueNeedsLine = [&](StaticLeagueKind kind) {
+            switch (kind) {
+                case StaticLeagueKind::LeagueChest: return m_s.DrawMechanicLine;
+                case StaticLeagueKind::StoneCircle: return m_s.ShowStoneCircleLine;
+                case StaticLeagueKind::Expedition:  return m_s.ShowExpeditionLine;
+                case StaticLeagueKind::VaalTemple:  return m_s.ShowVaalTempleLine;
+                default: return false;
+            }
+        };
         for (auto& target : m_targets) {
-            if (target.IsWaypoint || (target.IsLeagueRoom && !m_s.DrawMechanicLine)) {
+            if (target.IsWaypoint ||
+                (target.LeagueKind != StaticLeagueKind::None && !staticLeagueNeedsLine(target.LeagueKind))) {
                 target.Path.clear();
                 continue;
             }
@@ -1041,14 +1128,26 @@ private:
                 }
                 continue;
             }
-            if (target.IsLeagueRoom) {
-                if (!m_s.ShowMechanic && !m_s.DrawMechanicLine) continue;
-                const ImVec4 baseCol = m_s.MechanicColor;
+            if (target.LeagueKind != StaticLeagueKind::None) {
+                bool showDot = false, showLine = false;
+                ImVec4 baseCol = m_s.MechanicColor;
+                switch (target.LeagueKind) {
+                    case StaticLeagueKind::LeagueChest:
+                        showDot = m_s.ShowMechanic; showLine = m_s.DrawMechanicLine; baseCol = m_s.MechanicColor; break;
+                    case StaticLeagueKind::StoneCircle:
+                        showDot = m_s.ShowStoneCircleDot; showLine = m_s.ShowStoneCircleLine; baseCol = m_s.StoneCircleColor; break;
+                    case StaticLeagueKind::Expedition:
+                        showDot = m_s.ShowExpeditionDot; showLine = m_s.ShowExpeditionLine; baseCol = m_s.ExpeditionColor; break;
+                    case StaticLeagueKind::VaalTemple:
+                        showDot = m_s.ShowVaalTempleDot; showLine = m_s.ShowVaalTempleLine; baseCol = m_s.VaalTempleColor; break;
+                    default: break;
+                }
+                if (!showDot && !showLine) continue;
                 const ImU32 col = ImGui::ColorConvertFloat4ToU32(baseCol);
                 ImVec4 lv = baseCol;
                 lv.w = std::clamp(lv.w * m_s.LineAlpha, 0.05f, 1.0f);
                 const ImU32 lineCol = ImGui::ColorConvertFloat4ToU32(lv);
-                if (m_s.DrawPathLines && m_s.DrawMechanicLine && target.Path.size() >= 2) {
+                if (m_s.DrawPathLines && showLine && target.Path.size() >= 2) {
                     screenPts.clear();
                     screenPts.reserve(target.Path.size());
                     for (const auto& pt : target.Path) {
@@ -1059,7 +1158,7 @@ private:
                     dl->AddPolyline(screenPts.data(), static_cast<int>(screenPts.size()),
                                     lineCol, ImDrawFlags_None, m_s.LineThickness);
                 }
-                if (m_s.ShowMechanic) {
+                if (showDot) {
                     const float tz = SampleHeight(target.GridX, target.GridY);
                     const ImVec2 pos = ProjectGrid(t, static_cast<float>(target.GridX),
                                                    static_cast<float>(target.GridY), tz, playerZ, k);
@@ -1173,7 +1272,8 @@ private:
         const ImU32 bgCol = IM_COL32(0, 0, 0, 220);
         auto drawGroup = [&](const std::vector<PluginSDK::Entity>& list,
                              bool showDot, bool showLine,
-                             const ImVec4& color, const char* label) {
+                             const ImVec4& color, const char* defaultLabel,
+                             bool useBreachDeliSubLabels = false) {
             if ((!showDot && !showLine) || list.empty()) return;
             const ImU32 dotCol = ImGui::ColorConvertFloat4ToU32(color);
             ImVec4 lv = color;
@@ -1181,6 +1281,15 @@ private:
             const ImU32 lineCol = ImGui::ColorConvertFloat4ToU32(lv);
             std::vector<ImVec2> screenPts;
             for (const auto& e : list) {
+                const char* label = defaultLabel;
+                if (useBreachDeliSubLabels) {
+                    if (e.Path.find(L"DeliriumMirroredBoss") != std::wstring::npos ||
+                        e.Path.find(L"DeliriumShardBoss") != std::wstring::npos) label = "Deli Boss";
+                    else if (e.Path.find(L"DeliriumShardElite") != std::wstring::npos) label = "Deli Elite";
+                    else if (e.Path.find(L"DeliriumMirrored") != std::wstring::npos ||
+                             e.Path.find(L"DeliriumShard") != std::wstring::npos) label = "Deli Shard";
+                    else if (e.Path.find(L"Initiator") != std::wstring::npos) label = "Deli Mirror";
+                }
                 if (showLine && m_s.DrawPathLines && m_walkable.Valid()) {
                     const auto path = ZonePath::FindPath(
                         m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
@@ -1215,8 +1324,47 @@ private:
         };
         drawGroup(m_rituals,     m_s.ShowRitualDot,     m_s.ShowRitualLine,     m_s.RitualColor,     "Ritual");
         drawGroup(m_abysses,     m_s.ShowAbyssDot,      m_s.ShowAbyssLine,      m_s.AbyssColor,      "Abyss");
-        drawGroup(m_breaches,    m_s.ShowBreachDot,     m_s.ShowBreachLine,     m_s.BreachColor,     "Breach/Deli");
+        drawGroup(m_breaches,    m_s.ShowBreachDot,     m_s.ShowBreachLine,     m_s.BreachColor,     "Breach", true);
         drawGroup(m_expeditions, m_s.ShowExpeditionDot, m_s.ShowExpeditionLine, m_s.ExpeditionColor, "Expedition");
+    }
+
+    void DrawMonsterRadar(ImDrawList* dl, float playerZ) {
+        if (!m_s.ShowRareMonsters && !m_s.ShowUniqueMonsters && !m_s.ShowMagicMonsters) return;
+        const PluginSDK::Snapshot snap = ctx()->Game.GetSnapshot(PluginSDK::EntityType::Monster);
+        if (snap.Entities.empty()) return;
+
+        struct MobDot { float x, y, z; int rarity; };
+        std::vector<MobDot> magicDots, rareDots, uniqueDots;
+        for (const auto& e : snap.Entities) {
+            if (!e.IsValid) continue;
+            if (e.CurrentHP <= 0) continue;
+            if (e.EntityState == PluginSDK::EntityState::Useless ||
+                e.EntityState == PluginSDK::EntityState::MonsterFriendly ||
+                e.EntityState == PluginSDK::EntityState::PinnacleBossHidden) continue;
+            if (e.Rarity == 3 && m_s.ShowUniqueMonsters) {
+                uniqueDots.push_back({ e.GridPositionX, e.GridPositionY, e.TerrainHeight, 3 });
+            } else if (e.Rarity == 2 && m_s.ShowRareMonsters) {
+                rareDots.push_back({ e.GridPositionX, e.GridPositionY, e.TerrainHeight, 2 });
+            } else if (e.Rarity == 1 && m_s.ShowMagicMonsters) {
+                magicDots.push_back({ e.GridPositionX, e.GridPositionY, e.TerrainHeight, 1 });
+            }
+        }
+
+        const ImU32 bgCol = IM_COL32(0, 0, 0, 220);
+        auto drawList = [&](const std::vector<MobDot>& list, const ImVec4& color, float radius) {
+            if (list.empty()) return;
+            const ImU32 col = ImGui::ColorConvertFloat4ToU32(color);
+            for (const auto& m : list) {
+                float sx = 0.f, sy = 0.f;
+                if (!ctx()->Render.GridToLargeMap(m.x, m.y, m.z - playerZ, sx, sy)) continue;
+                const ImVec2 pt(sx, sy);
+                dl->AddCircleFilled(pt, radius + 1.8f, bgCol, 12);
+                dl->AddCircleFilled(pt, radius, col, 12);
+            }
+        };
+        drawList(magicDots,  m_s.MagicMonsterColor,  (std::max)(2.5f, m_s.MonsterDotRadius - 1.0f));
+        drawList(rareDots,   m_s.RareMonsterColor,   m_s.MonsterDotRadius);
+        drawList(uniqueDots, m_s.UniqueMonsterColor, m_s.MonsterDotRadius + 1.5f);
     }
 
     void DumpCurrentZone() {
@@ -1299,6 +1447,60 @@ private:
         for (const auto& r : expEnts) {
             out << std::fixed << std::setprecision(1)
                 << "dist=" << r.dist << " type=" << r.type << " grid=(" << r.x << "," << r.y << ") " << r.path << "\n";
+        }
+
+        // Dump Delirium / Affliction / Mirror / Breach entities for shard differentiation.
+        struct DeliRow { float dist; float x; float y; int type; int subtype; int state; int rarity; int smCount; std::string path; };
+        std::vector<DeliRow> deliEnts;
+        const PluginSDK::EntityType deliTypes[] = {
+            PluginSDK::EntityType::DeliriumSpawner,
+            PluginSDK::EntityType::DeliriumBomb,
+            PluginSDK::EntityType::OtherImportant,
+            PluginSDK::EntityType::Renderable,
+            PluginSDK::EntityType::Shrine,
+            PluginSDK::EntityType::Unidentified
+        };
+        for (auto et : deliTypes) {
+            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            for (const auto& e : s.Entities) {
+                if (!e.IsValid) continue;
+                const auto& wp = e.Path;
+                const bool match = (et == PluginSDK::EntityType::DeliriumSpawner ||
+                                    et == PluginSDK::EntityType::DeliriumBomb ||
+                                    wp.find(L"Delirium") != std::wstring::npos ||
+                                    wp.find(L"delirium") != std::wstring::npos ||
+                                    wp.find(L"Affliction") != std::wstring::npos ||
+                                    wp.find(L"affliction") != std::wstring::npos ||
+                                    wp.find(L"Mirror") != std::wstring::npos ||
+                                    wp.find(L"mirror") != std::wstring::npos ||
+                                    wp.find(L"Shard") != std::wstring::npos ||
+                                    wp.find(L"shard") != std::wstring::npos ||
+                                    wp.find(L"Breach") != std::wstring::npos ||
+                                    wp.find(L"breach") != std::wstring::npos);
+                if (!match) continue;
+                int smCount = 0;
+                if (e.Components.HasStateMachine()) {
+                    const auto sm = ctx()->Components.ReadStateMachine(e.Components.StateMachine);
+                    if (sm.Valid) smCount = sm.StatesCount;
+                }
+                std::string ap;
+                ap.reserve(wp.size());
+                for (wchar_t wc : wp) ap.push_back(wc < 128 ? static_cast<char>(wc) : '?');
+                deliEnts.push_back({
+                    std::hypot(e.GridPositionX - px, e.GridPositionY - py),
+                    e.GridPositionX, e.GridPositionY,
+                    static_cast<int>(e.EntityType), static_cast<int>(e.EntitySubtype),
+                    static_cast<int>(e.EntityState), e.Rarity, smCount, std::move(ap)
+                });
+            }
+        }
+        std::sort(deliEnts.begin(), deliEnts.end(), [](const DeliRow& a, const DeliRow& b) { return a.dist < b.dist; });
+        out << "\n=== DELIRIUM / BREACH ENTITIES (" << deliEnts.size() << ", nearest first) ===\n";
+        for (const auto& r : deliEnts) {
+            out << std::fixed << std::setprecision(1)
+                << "dist=" << r.dist << " type=" << r.type << " sub=" << r.subtype
+                << " st=" << r.state << " rar=" << r.rarity << " sm=" << r.smCount
+                << " grid=(" << r.x << "," << r.y << ") " << r.path << "\n";
         }
 
         const auto areaMods = ctx()->Game.GetAreaMods();
@@ -2765,6 +2967,7 @@ private:
     std::vector<PluginSDK::Entity>        m_rituals;
     std::vector<PluginSDK::Entity>        m_abysses;
     std::vector<PluginSDK::Entity>        m_breaches;
+    std::vector<PluginSDK::Entity>        m_seenDeliShards;
     std::vector<PluginSDK::Entity>        m_expeditions;
     std::vector<RuneshapeEntry>           m_runeshapes;
     std::unordered_map<uint64_t, RuneshapePos> m_runeshapeEntityPos;

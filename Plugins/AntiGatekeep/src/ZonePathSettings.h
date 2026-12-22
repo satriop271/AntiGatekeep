@@ -45,6 +45,14 @@ struct ZonePathSettings {
     bool  ShowBreachLine     = false;
     bool  ShowExpeditionDot  = true;
     bool  ShowExpeditionLine = false;
+    bool  ShowVaalTempleDot  = true;
+    bool  ShowVaalTempleLine = false;
+    bool  ShowStoneCircleDot  = true;
+    bool  ShowStoneCircleLine = false;
+    bool  ShowRareMonsters   = false;
+    bool  ShowUniqueMonsters = false;
+    bool  ShowMagicMonsters  = false;
+    float MonsterDotRadius   = 4.5f;
     bool  ShowMapBossLine    = true;
 
     bool  ShowRuneshapeHud       = true;
@@ -101,6 +109,11 @@ struct ZonePathSettings {
     ImVec4 AbyssColor        { 0.20f, 1.00f, 0.40f, 0.95f };  // Neon Green: Abyss
     ImVec4 BreachColor       { 0.72f, 0.25f, 1.00f, 0.95f };  // Violet: Breach / Delirium
     ImVec4 ExpeditionColor   { 0.20f, 0.80f, 1.00f, 0.95f };  // Sky Blue: Expedition
+    ImVec4 VaalTempleColor   { 1.00f, 0.35f, 0.15f, 0.95f };  // Vaal Crimson-Orange: Vaal Temple / Beacon
+    ImVec4 StoneCircleColor  { 0.85f, 0.45f, 1.00f, 0.95f };  // Lavender: Stone Circle
+    ImVec4 RareMonsterColor  { 1.00f, 0.85f, 0.10f, 1.00f };  // Bright Yellow: Rare Monster
+    ImVec4 UniqueMonsterColor{ 1.00f, 0.30f, 0.08f, 1.00f };  // Orange-Red: Unique / Boss Monster
+    ImVec4 MagicMonsterColor { 0.35f, 0.65f, 1.00f, 0.95f };  // Blue: Magic Monster
     ImVec4 WaypointColor     { 0.16f, 1.00f, 0.43f, 1.00f };  // Lime Green: Waypoint
     ImVec4 CheckpointColor   { 1.00f, 0.55f, 0.10f, 1.00f };  // Bright Orange: Checkpoint
     ImVec4 TransitionColor   { 0.80f, 0.40f, 1.00f, 1.00f };
@@ -141,6 +154,14 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowBreachLine\": "   << (ShowBreachLine   ? "true" : "false") << ",\n";
     out << "  \"ShowExpeditionDot\": " << (ShowExpeditionDot ? "true" : "false") << ",\n";
     out << "  \"ShowExpeditionLine\": " << (ShowExpeditionLine ? "true" : "false") << ",\n";
+    out << "  \"ShowVaalTempleDot\": " << (ShowVaalTempleDot ? "true" : "false") << ",\n";
+    out << "  \"ShowVaalTempleLine\": " << (ShowVaalTempleLine ? "true" : "false") << ",\n";
+    out << "  \"ShowStoneCircleDot\": " << (ShowStoneCircleDot ? "true" : "false") << ",\n";
+    out << "  \"ShowStoneCircleLine\": " << (ShowStoneCircleLine ? "true" : "false") << ",\n";
+    out << "  \"ShowRareMonsters\": "   << (ShowRareMonsters   ? "true" : "false") << ",\n";
+    out << "  \"ShowUniqueMonsters\": " << (ShowUniqueMonsters ? "true" : "false") << ",\n";
+    out << "  \"ShowMagicMonsters\": "  << (ShowMagicMonsters  ? "true" : "false") << ",\n";
+    out << "  \"MonsterDotRadius\": "   << MonsterDotRadius << ",\n";
     out << "  \"ShowMapBossLine\": "  << (ShowMapBossLine  ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeHud\": "       << (ShowRuneshapeHud       ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeMapTags\": "   << (ShowRuneshapeMapTags   ? "true" : "false") << ",\n";
@@ -211,6 +232,11 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     writeColor("AbyssColor",        AbyssColor,        true);
     writeColor("BreachColor",       BreachColor,       true);
     writeColor("ExpeditionColor",   ExpeditionColor,   true);
+    writeColor("VaalTempleColor",   VaalTempleColor,   true);
+    writeColor("StoneCircleColor",  StoneCircleColor,  true);
+    writeColor("RareMonsterColor",  RareMonsterColor,  true);
+    writeColor("UniqueMonsterColor",UniqueMonsterColor,true);
+    writeColor("MagicMonsterColor", MagicMonsterColor, true);
     writeColor("WaypointColor",     WaypointColor,     true);
     writeColor("CheckpointColor",   CheckpointColor,   true);
     writeColor("TransitionColor",   TransitionColor,   true);
@@ -253,6 +279,13 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowBreachLine     = readBool("ShowBreachLine", ShowBreachLine);
             ShowExpeditionDot  = readBool("ShowExpeditionDot", ShowExpeditionDot);
             ShowExpeditionLine = readBool("ShowExpeditionLine", ShowExpeditionLine);
+            ShowVaalTempleDot  = readBool("ShowVaalTempleDot", ShowVaalTempleDot);
+            ShowVaalTempleLine = readBool("ShowVaalTempleLine", ShowVaalTempleLine);
+            ShowStoneCircleDot  = readBool("ShowStoneCircleDot", ShowStoneCircleDot);
+            ShowStoneCircleLine = readBool("ShowStoneCircleLine", ShowStoneCircleLine);
+            ShowRareMonsters   = readBool("ShowRareMonsters", ShowRareMonsters);
+            ShowUniqueMonsters = readBool("ShowUniqueMonsters", ShowUniqueMonsters);
+            ShowMagicMonsters  = readBool("ShowMagicMonsters", ShowMagicMonsters);
             ShowMapBossLine    = readBool("ShowMapBossLine", ShowMapBossLine);
             ShowRuneshapeHud       = readBool("ShowRuneshapeHud", ShowRuneshapeHud);
             ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);
@@ -337,6 +370,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("ExpPlaceDist", 40.0f, 350.0f, ExpPlaceDist);
             readFloat("ExpBlastRadius", 25.0f, 250.0f, ExpBlastRadius);
             readFloat("ExpMinDivPriority", 0.0f, 50.0f, ExpMinDivPriority);
+            readFloat("MonsterDotRadius", 2.0f, 14.0f, MonsterDotRadius);
 
             auto readColor = [&](const char* key, ImVec4& dst) {
                 const size_t pos = content.find(std::string("\"") + key + "\"");
@@ -363,6 +397,11 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readColor("AbyssColor",        AbyssColor);
             readColor("BreachColor",       BreachColor);
             readColor("ExpeditionColor",   ExpeditionColor);
+            readColor("VaalTempleColor",   VaalTempleColor);
+            readColor("StoneCircleColor",  StoneCircleColor);
+            readColor("RareMonsterColor",  RareMonsterColor);
+            readColor("UniqueMonsterColor",UniqueMonsterColor);
+            readColor("MagicMonsterColor", MagicMonsterColor);
             readColor("WaypointColor",     WaypointColor);
             readColor("CheckpointColor",   CheckpointColor);
             readColor("TransitionColor",   TransitionColor);
