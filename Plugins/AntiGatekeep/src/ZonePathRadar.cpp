@@ -91,6 +91,8 @@ public:
         m_abysses.clear();
         m_breaches.clear();
         RequestWispScan(false);
+        if (m_sleepingDumpPending) ctx()->Overlay.SetEntityScanFlags(0);
+        m_sleepingDumpPending = false;
         m_wispAreas.clear();
         m_boxAreas.clear();
         m_seenDeliShards.clear();
@@ -386,6 +388,7 @@ public:
         ImGui::SameLine();
         if (ImGui::Button(I18n::TrId("btn_dump_zone"))) {
             DumpCurrentZone();
+            RequestSleepingDump();
         }
 
         const std::string summary = I18n::TrF("status_summary", {
@@ -424,6 +427,8 @@ public:
         if (ctx()->ImGuiContext) {
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
         }
+
+        AppendSleepingDumpWhenReady();
 
         const bool gridChanged = RefreshTerrainCaches();
         const bool roomsChanged = RefreshAreaRooms();
@@ -1835,6 +1840,57 @@ private:
             if (std::abs(sx - t.CenterX) > m_miniMapHalf.x || std::abs(sy - t.CenterY) > m_miniMapHalf.y) continue;
             DrawWispIcon(dl, ImVec2(sx, sy), (std::max)(3.0f, m_s.WispIconSize * 0.7f), w);
         }
+    }
+
+    // The host reads the sleeping entities only while a plugin asks for them, and that costs it a
+    // fuller entity walk. So the dump asks for them briefly and appends them once they have arrived.
+    void RequestSleepingDump() {
+        if (!ctx()->Overlay.HasEntityScanFlags()) {
+            std::ofstream out(DirectoryPath() / "config" / "zone_dump.txt", std::ios::app);
+            out << "\n=== SLEEPING ENTITIES: not supported by this PoeFixer version ===\n";
+            return;
+        }
+        ctx()->Overlay.SetEntityScanFlags(PluginSDK::EntityScan::IncludeSleeping);
+        m_sleepingDumpPending = true;
+        m_sleepingDumpAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    }
+
+    void AppendSleepingDumpWhenReady() {
+        if (!m_sleepingDumpPending || std::chrono::steady_clock::now() < m_sleepingDumpAt) return;
+        m_sleepingDumpPending = false;
+        const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot();
+        ctx()->Overlay.SetEntityScanFlags(0);
+        std::ofstream out(DirectoryPath() / "config" / "zone_dump.txt", std::ios::app);
+        if (!out.is_open()) return;
+
+        const float px = s.Player.GridPositionX, py = s.Player.GridPositionY;
+        struct KindRow { float nearest; float farthest; int count; std::string text; };
+        std::unordered_map<std::string, KindRow> kinds;
+        size_t sleeping = 0;
+        for (const auto& e : s.Entities) {
+            if (e.IsSleeping) ++sleeping;
+            const float d = std::hypot(e.GridPositionX - px, e.GridPositionY - py);
+            std::ostringstream row;
+            row << "sleep=" << e.IsSleeping << " type=" << static_cast<int>(e.EntityType)
+                << " st=" << static_cast<int>(e.EntityState) << " valid=" << e.IsValid
+                << " icon=" << e.Components.HasMinimapIcon() << " ";
+            for (wchar_t wc : e.Path) row << (wc < 128 ? static_cast<char>(wc) : '?');
+            auto [it, added] = kinds.try_emplace(row.str(), KindRow{ d, d, 0, row.str() });
+            ++it->second.count;
+            it->second.nearest = (std::min)(it->second.nearest, d);
+            it->second.farthest = (std::max)(it->second.farthest, d);
+        }
+        std::vector<KindRow> rows;
+        for (auto& [key, row] : kinds) rows.push_back(std::move(row));
+        std::sort(rows.begin(), rows.end(), [](const KindRow& a, const KindRow& b) { return a.farthest > b.farthest; });
+        out << "\n=== EVERY ENTITY, WITH SLEEPING ONES (" << s.Entities.size() << " entities, " << sleeping
+            << " sleeping, " << rows.size() << " kinds, farthest first) area=" << s.CurrentAreaHash
+            << " player=(" << px << "," << py << ") ===\n";
+        for (const auto& r : rows) {
+            out << std::fixed << std::setprecision(1) << "near=" << r.nearest << " far=" << r.farthest
+                << " count=" << r.count << " " << r.text << "\n";
+        }
+        out << "=== END OF SLEEPING ENTITIES ===\n";
     }
 
     void DumpCurrentZone() {
@@ -3542,6 +3598,8 @@ private:
     ImVec2                                m_miniMapHalf{ 0.f, 0.f };
     int                                   m_wispProbeNext = 0;
     bool                                  m_wispScanOn = false;
+    bool                                  m_sleepingDumpPending = false;
+    std::chrono::steady_clock::time_point m_sleepingDumpAt{};
     bool                                  m_wispProbeHit[kWispProbeTypes] = {};
     std::chrono::steady_clock::time_point m_lastWispScan{};
     std::chrono::steady_clock::time_point m_lastWispProbe{};
