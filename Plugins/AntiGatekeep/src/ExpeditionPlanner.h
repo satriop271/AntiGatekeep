@@ -509,21 +509,24 @@ struct Change {
     bool   JustPlaced = false;   // an explosive on the marked point
     bool   Settings = false;     // weights or limits
     bool   Targets = false;      // targets found, gone or worth something else
-    size_t Placed = 0;
+    bool   Rerolled = false;     // a Remnant got other runes
+    bool   Settled = false;      // the player has reached the site or placed an explosive
     float  SinceLast = 0.f;      // seconds since the last search began
 };
 
 enum class Replan { No, IfBetter, Yes };
 
-// The route holds still while the player walks. New targets count when the next explosive is placed;
-// before the first one they are looked at now and then, and change the route only for a better one.
+// The route holds still while the player walks. New targets count when the next explosive is placed.
+// On the way to the site they are looked at now and then, and change the route only for a better one;
+// so does a reroll at any time.
 inline Replan Decide(const Change& c) {
     if (c.OffRoute || c.Settings) return Replan::Yes;
+    if (c.Rerolled && !c.Searching) return c.HasRoute ? Replan::IfBetter : Replan::Yes;
     if (!c.Targets) return Replan::No;
     if (c.JustPlaced) return Replan::Yes;
     if (c.Searching) return Replan::No;
     if (!c.HasRoute) return c.SinceLast >= 1.f ? Replan::Yes : Replan::No;
-    return c.Placed == 0 && c.SinceLast >= 4.f ? Replan::IfBetter : Replan::No;
+    return !c.Settled && c.SinceLast >= 4.f ? Replan::IfBetter : Replan::No;
 }
 
 // Whether the route shown stays although a search over newer targets has finished: it must still

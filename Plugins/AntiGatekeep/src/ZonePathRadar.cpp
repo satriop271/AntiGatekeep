@@ -29,6 +29,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -2861,15 +2863,23 @@ private:
         int  Holes = 0;
         int  Anchor = -1;
         int  AnchorPos = 0;
+        int  Version = 0;        // counts the times it changed
         bool Changing = false;   // it read differently the last time
         std::vector<PluginSDK::RuneshapeReward> Rewards;
     };
 
-    // Liquid Verisium gives a device other runes, and so other rewards. A list that only got shorter
-    // is a reward being chosen.
-    static bool IsReroll(const RuneshapeOffer& was, const PluginSDK::Runeshape& device,
+    // Other slots or another own rune. One that was not known before is no change.
+    static bool HasOtherRunes(const RuneshapeOffer& was, const PluginSDK::Runeshape& device) {
+        return (was.Holes > 0 && device.holeCount > 0 && device.holeCount != was.Holes) ||
+               (was.Anchor >= 0 && device.anchorRuneIdx >= 0 &&
+                (device.anchorRuneIdx != was.Anchor || device.anchorPos != was.AnchorPos));
+    }
+
+    // Whether the device offers something it did not offer before. A list that only got shorter is a
+    // reward being chosen.
+    static bool OffersOther(const RuneshapeOffer& was, const PluginSDK::Runeshape& device,
                          const std::vector<PluginSDK::RuneshapeReward>& rewards) {
-        if (device.holeCount != was.Holes || device.anchorRuneIdx != was.Anchor || device.anchorPos != was.AnchorPos) return true;
+        if (HasOtherRunes(was, device)) return true;
         return !was.Rewards.empty() && std::any_of(rewards.begin(), rewards.end(), [&](const PluginSDK::RuneshapeReward& a) {
             return std::none_of(was.Rewards.begin(), was.Rewards.end(), [&](const PluginSDK::RuneshapeReward& b) {
                 return a.name == b.name && a.count == b.count;
@@ -2878,18 +2888,29 @@ private:
     }
 
     // What a device offers. A finished one may no longer list its rewards: it keeps what it offered,
-    // and so its number. A reroll starts the planned route over.
+    // and so its number. Liquid Verisium gives a device other runes: the route is looked at again then.
+    // Other rewards alone are no reroll, as the list can be filled in when the player comes near.
     const std::vector<PluginSDK::RuneshapeReward>& RememberOffer(const PluginSDK::Runeshape& device,
                                                                  std::vector<PluginSDK::RuneshapeReward> rewards) {
         const auto [it, isNew] = m_runeshapeOffers.try_emplace(device.entityId);
         RuneshapeOffer& known = it->second;
         if (device.completed && !isNew) return known.Rewards;
-        if (!isNew && IsReroll(known, device, rewards)) {
+        if (!isNew && OffersOther(known, device, rewards)) {
             // Seen twice in a row, so that one bad read changes nothing.
             known.Changing = !known.Changing;
             if (known.Changing) return known.Rewards;
+            const bool reroll = HasOtherRunes(known, device);
+            std::string change = reroll ? "reroll" : "other rewards";
+            change += " id=" + std::to_string(device.entityId) + " slots " + std::to_string(known.Holes) + ">" + std::to_string(device.holeCount) +
+                      " rune " + std::to_string(known.Anchor) + ">" + std::to_string(device.anchorRuneIdx) +
+                      " place " + std::to_string(known.AnchorPos) + ">" + std::to_string(device.anchorPos) + " was:";
+            for (const auto& reward : known.Rewards) change += " " + RuneshapeLabel(reward) + ",";
+            change += " now:";
+            for (const auto& reward : rewards) change += " " + RuneshapeLabel(reward) + ",";
+            LogExpedition(change);
+            if (reroll) m_expRerolled = true;
             known.Rewards.clear();
-            m_expReplanNow = true;
+            ++known.Version;
         }
         known.Changing = false;
         known.Holes = device.holeCount;
@@ -3438,7 +3459,6 @@ private:
         m_expPlaced.clear();
         m_expPlacedKnown.clear();
         m_expPlacedSeen.clear();
-        m_expSight = 0.f;
         ForgetExplosivesLeft();
         m_expPlacedBefore.clear();
         m_expRemnants.clear();
@@ -3447,6 +3467,13 @@ private:
         m_expDetonated.clear();
         m_expRecipes.clear();
         m_expAdvice.clear();
+        m_expHeldDevice = 0;
+        m_expFrameDevice = 0;
+        m_expFrameRow = 0;
+        m_expRerolled = false;
+        m_expSettled = false;
+        m_expNewTargets = false;
+        m_expReplans.clear();
         m_expStart = {};
         m_expSolver.Cancel();
         m_expBombs.clear();
@@ -3488,6 +3515,7 @@ private:
         std::unordered_set<uint32_t> placedSeen;
         PluginSDK::Entity player;
         int modelReads = 40;
+        bool goneNear = false;   // an explosive near the player is not there any more
         for (const auto type : types) {
             // The last three hold thousands of objects: only where there is an Expedition.
             if (type == PluginSDK::EntityType::OtherImportant && m_expMarks.empty() && m_runeshapes.empty()) return;
@@ -3558,16 +3586,23 @@ private:
                 return !seen.count(entry.first) &&
                        std::hypot(entry.second.X - player.GridPositionX, entry.second.Y - player.GridPositionY) < 100.f;
             });
-            // An explosive left behind is still there; one gone from beside the player is not.
             const auto away = [&](const ExpPoint& p) {
                 return std::hypot(p.X - player.GridPositionX, p.Y - player.GridPositionY);
             };
-            for (const uint32_t id : placedSeen) m_expSight = (std::max)(m_expSight, away(m_expPlacedKnown[id]));
+            // The game takes back the explosive placed last, so only that one can be an undo. An
+            // earlier one that is not listed is out of sight, however near it seems.
             const bool still = std::hypot(m_expPlayerX - player.GridPositionX, m_expPlayerY - player.GridPositionY) < 1.f;
-            std::erase_if(m_expPlacedKnown, [&](const auto& entry) {
-                if (placedSeen.count(entry.first)) return false;
-                return away(entry.second) < (std::max)(80.f, m_expSight - 15.f) || (still && m_expPlacedSeen.count(entry.first));
-            });
+            const auto gone = [&](const auto& entry) {
+                return !placedSeen.count(entry.first) &&
+                       (away(entry.second) < 80.f || (still && m_expPlacedSeen.count(entry.first)));
+            };
+            goneNear = std::any_of(m_expPlacedKnown.begin(), m_expPlacedKnown.end(), gone);
+            while (!m_expPlacedKnown.empty()) {
+                const auto last = std::max_element(m_expPlacedKnown.begin(), m_expPlacedKnown.end(),
+                                                   [](const auto& x, const auto& y) { return x.first < y.first; });
+                if (!gone(*last)) break;
+                m_expPlacedKnown.erase(last);
+            }
             m_expPlacedSeen = placedSeen;
             m_expPlayerX = player.GridPositionX;
             m_expPlayerY = player.GridPositionY;
@@ -3588,9 +3623,8 @@ private:
                 }
             }
         }
-        // Fewer explosives than before: they went off if a target they had caught is gone too, else
-        // it was an undo.
-        if (placed.size() < m_expPlacedBefore.size()) {
+        // They went off if a target they had caught is gone too, else it was an undo.
+        if (goneNear || placed.size() < m_expPlacedBefore.size()) {
             const bool wentOff = std::any_of(m_expMarksBefore.begin(), m_expMarksBefore.end(), [&](const auto& mark) {
                 return !m_expMarks.count(mark.first) &&
                        std::any_of(m_expPlacedBefore.begin(), m_expPlacedBefore.end(), [&](const ExpPoint& p) {
@@ -3603,6 +3637,11 @@ private:
                 ForgetExplosivesLeft();
                 placed.clear();
             }
+        }
+        if (placed.size() != m_expPlacedBefore.size()) {
+            LogExpedition("explosives " + std::to_string(m_expPlacedBefore.size()) + ">" + std::to_string(placed.size()) + " listed=" +
+                          std::to_string(placedSeen.size()) + " total=" + std::to_string(m_expEffCharges) +
+                          (m_expCounter.Trusted() ? " (game)" : " (estimate)") + " taken back=" + std::to_string(m_expUndone.size()));
         }
         m_expPlacedBefore = placed;
         m_expMarksBefore = m_expMarks;
@@ -3855,6 +3894,34 @@ private:
         m_expStatus = status;
     }
 
+    // The player is still at the explosives placed, however far these have led from the detonator.
+    bool AtChain() const {
+        return std::any_of(m_expPlaced.begin(), m_expPlaced.end(), [&](const ExpPoint& p) {
+            return std::hypot(p.X - m_expPlayerX, p.Y - m_expPlayerY) < m_expEffPlaceDist * 3.f;
+        });
+    }
+
+    // One line in config/expedition_log.txt: what the planner saw and did, to find out why a route changed.
+    std::string LogExpedition(const std::string& text) const {
+        const std::time_t t = std::time(nullptr);
+        char clock[16]{};
+        if (const std::tm* tm = std::localtime(&t)) std::strftime(clock, sizeof(clock), "%H:%M:%S", tm);
+        const std::string line = std::string(clock) + "  " + text;
+        const std::filesystem::path file = DirectoryPath() / "config" / "expedition_log.txt";
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(file, ec);
+        const bool full = !ec && size > 512 * 1024;
+        std::ofstream out(file, full ? std::ios::trunc : std::ios::app);
+        if (out) out << line << "\n";
+        return line;
+    }
+
+    // Kept for the route window and the dump: what restarted the route, and when.
+    void NoteReplan(const std::string& why) {
+        m_expReplans.push_back(LogExpedition("route: " + why));
+        if (m_expReplans.size() > 30) m_expReplans.erase(m_expReplans.begin());
+    }
+
     void PrepareExpeditionPlan() {
         // The nearest detonator that has not gone off.
         const uint32_t before = m_expStart.Id;
@@ -3868,14 +3935,18 @@ private:
         // Keeps to the one planned for until another is clearly nearer.
         if (const auto kept = m_expDetonators.find(before);
             m_expStart.Id != before && kept != m_expDetonators.end() && !m_expDetonated.count(before) &&
-            std::hypot(kept->second.X - m_expPlayerX, kept->second.Y - m_expPlayerY) < nearest + 100.f) {
+            (std::hypot(kept->second.X - m_expPlayerX, kept->second.Y - m_expPlayerY) < nearest + 100.f || AtChain())) {
             m_expStart = kept->second;
         }
         if (m_expStart.Id == 0) {
             DropExpeditionRoute(m_expDetonated.empty() ? "no detonator seen yet" : "detonated");
             return;
         }
-        if (m_expStart.Id != before) ForgetExplosivesLeft();
+        if (m_expStart.Id != before) {
+            ForgetExplosivesLeft();
+            m_expSettled = false;
+        }
+        m_expSettled = m_expSettled || !m_expPlaced.empty() || nearest < 100.f || m_expFrameDevice != 0;
         const bool grand = m_areaId.find("Expedition") != std::string::npos;
         ComputeExpeditionLimits(grand);
 
@@ -4006,8 +4077,14 @@ private:
         for (const float w : { m_s.ExpWeightRemnant, m_s.ExpWeightChest, m_s.ExpWeightChestCurrency, m_s.ExpWeightChestRare,
                                m_s.ExpWeightLogbook, m_s.ExpWeightStrongbox, m_s.ExpWeightElite, m_s.ExpWeightMonster,
                                m_s.ExpWeightRelic, m_s.ExpWeightOther, m_s.ExpTargetRadius, m_s.ExpMinDivPriority * 10.f,
-                               in.PlaceDist * 8.f, in.BlastRadius * 8.f, static_cast<float>(m_expEffCharges) }) {
+                               m_s.ExpPlaceRange * 8.f, m_s.ExpBlastSize * 8.f, static_cast<float>(m_s.ExpCharges),
+                               static_cast<float>(m_s.ExpGrandCharges) }) {
             mix(settings, number(w));
+        }
+        mix(settings, m_s.ExpAutoScaleMods);
+        // What the game itself says of these wavers while it is being read: that counts as a target.
+        for (const float w : { in.PlaceDist * 8.f, in.BlastRadius * 8.f, static_cast<float>(m_expEffCharges) }) {
+            mix(targets, number(w));
         }
         // A sum, as a modifier seen for the first time adds an entry of weight 0.
         float relics = 0.f;
@@ -4026,11 +4103,20 @@ private:
         change.Targets  = targets != m_expTargetSig || (change.JustPlaced && m_expKept);
         change.HasRoute = !m_expBombs.empty();
         change.Searching = m_expSolver.Running();
-        change.Placed   = placed;
+        change.Rerolled = m_expRerolled;
+        change.Settled  = m_expSettled;
         change.SinceLast = std::chrono::duration<float>(now - m_lastExpSolve).count();
         const ExpPlan::Replan decision = m_expReplanNow ? ExpPlan::Replan::Yes : ExpPlan::Decide(change);
+        m_expNewTargets = change.HasRoute && change.Targets && decision == ExpPlan::Replan::No;
         if (decision == ExpPlan::Replan::No) return;
+        const auto count = [&](const char* what) {
+            return std::string(what) + " (" + std::to_string(expected) + " to " + std::to_string(placed) + " explosives)";
+        };
+        NoteReplan(m_expReplanNow ? "asked for" : elsewhere ? "another detonator" : change.OffRoute && placed < expected ? count("taken back")
+                   : change.OffRoute ? count("placed off the route") : change.Settings ? "settings" : change.Rerolled ? "reroll, only if better"
+                   : change.JustPlaced ? "new targets, after an explosive" : change.HasRoute ? "new targets, only if better" : "no route yet");
         m_expReplanNow = false;
+        m_expRerolled = false;
         m_lastExpSolve = now;
         m_expTargetSig = targets;
         m_expSettingSig = settings;
@@ -4292,6 +4378,8 @@ private:
             EndTitle(m_routeTitle, onTitle);
             ImGui::TextDisabled("%s", m_expCounter.Trusted() ? "count read from the game" : "count estimated");
             if (!m_expStatus.empty()) ImGui::TextDisabled("%s", m_expStatus.c_str());
+            if (m_expNewTargets) ImGui::TextDisabled("new targets seen, used after the next explosive");
+            if (!m_expReplans.empty()) ImGui::TextDisabled("%s", m_expReplans.back().c_str());
 
             int remnants = 0, targets = 0;
             for (size_t i = m_expDone; i < m_expBombs.size(); ++i) {
@@ -4352,6 +4440,34 @@ private:
         return label;
     }
 
+    // The advice for the list that is open. It stays while the list does, whatever the route does
+    // meanwhile; only another offer changes it.
+    const ExpAdvice* HeldAdvice(uint64_t device) {
+        const auto rs = std::find_if(m_runeshapes.begin(), m_runeshapes.end(),
+                                     [&](const RuneshapeEntry& e) { return e.Device.entityId == device; });
+        const auto fresh = m_expAdvice.find(device);
+        if (rs == m_runeshapes.end()) return nullptr;
+        const auto offer = m_runeshapeOffers.find(device);
+        const int version = offer == m_runeshapeOffers.end() ? 0 : offer->second.Version;
+        const auto listed = [&](const ExpAdvice& a) { return a.Reward >= 0 && a.Reward < static_cast<int>(rs->Rewards.size()); };
+        if (m_expHeldDevice == device && m_expHeldVersion == version) {
+            // Prices move, and the rows with them.
+            for (size_t i = 0; i < rs->Rewards.size(); ++i) {
+                if (RuneshapeLabel(rs->Rewards[i]) == m_expHeldLabel && rs->Rewards[i].propagatingRunes == m_expHeldRunes) {
+                    m_expHeld.Reward = static_cast<int>(i);
+                    return &m_expHeld;
+                }
+            }
+        }
+        if (fresh == m_expAdvice.end() || !listed(fresh->second)) return nullptr;
+        m_expHeldDevice = device;
+        m_expHeldVersion = version;
+        m_expHeld = fresh->second;
+        m_expHeldLabel = RuneshapeLabel(rs->Rewards[m_expHeld.Reward]);
+        m_expHeldRunes = rs->Rewards[m_expHeld.Reward].propagatingRunes;
+        return &m_expHeld;
+    }
+
     // Finds the suggested reward's line in the game's own "Runeshape Combinations" list. The list does
     // not say whose it is: it is the Remnant near the player whose rewards it shows.
     void FindSuggestedLine() {
@@ -4362,7 +4478,7 @@ private:
         std::vector<std::pair<float, const RuneshapeEntry*>> close;
         for (const auto& rs : m_runeshapes) {
             const auto pos = m_runeshapePos.find(rs.Device.entityId);
-            if (rs.Device.completed || rs.Rewards.empty() || pos == m_runeshapePos.end()) continue;
+            if (rs.Rewards.empty() || pos == m_runeshapePos.end()) continue;
             const float d = std::hypot(pos->second.GridX - player.GridPositionX, pos->second.GridY - player.GridPositionY);
             if (d < 90.f) close.push_back({ d, &rs });
         }
@@ -4373,7 +4489,10 @@ private:
         std::string title = ctx()->Lang.GameString("AreaRewardRunicInscriptions");
         if (title.empty()) title = "Runeshape Combinations";
         const auto titles = ctx()->Ui.FindElements(0, title, PluginSDK::UiMatchKind::StringId, 20, true, 1);
-        if (titles.empty()) return;
+        if (titles.empty()) {
+            m_expHeldDevice = 0;   // the list is closed
+            return;
+        }
         auto find = [&](uintptr_t root, const PluginSDK::RuneshapeReward& reward) {
             return ctx()->Ui.FindElements(root, RuneshapeLabel(reward), PluginSDK::UiMatchKind::StringId, 12, true, 8);
         };
@@ -4388,16 +4507,16 @@ private:
                 const float share = static_cast<float>(shown) / static_cast<float>(rs->Rewards.size());
                 if (share > most) { most = share; whose = rs; }
             }
-            if (!whose) continue;
-            const auto advice = m_expAdvice.find(whose->Device.entityId);
-            if (advice == m_expAdvice.end() || advice->second.Reward < 0 ||
-                advice->second.Reward >= static_cast<int>(whose->Rewards.size())) return;
-            const auto& reward = whose->Rewards[advice->second.Reward];
+            // Another Remnant can have a reward or two in common with it.
+            if (!whose || most < 0.5f) continue;
+            const auto advice = HeldAdvice(whose->Device.entityId);
+            if (!advice) return;
+            const auto& reward = whose->Rewards[advice->Reward];
             const auto labels = find(window, reward);
             if (labels.empty()) return;
             // The same reward can be listed twice with other runes, in the same order as here.
             size_t twin = 0;
-            for (int i = 0; i < advice->second.Reward; ++i) twin += RuneshapeLabel(whose->Rewards[i]) == RuneshapeLabel(reward);
+            for (int i = 0; i < advice->Reward; ++i) twin += RuneshapeLabel(whose->Rewards[i]) == RuneshapeLabel(reward);
             m_expFrameRow = LineOfLabel(labels[(std::min)(twin, labels.size() - 1)]);
             m_expFrameDevice = whose->Device.entityId;
             return;
@@ -4430,17 +4549,16 @@ private:
             !ctx()->Ui.ComputeScreenRect(m_expFrameRow, x, y, w, h) || w < 10.f || h < 5.f) return;
         const auto rs = std::find_if(m_runeshapes.begin(), m_runeshapes.end(),
                                      [&](const RuneshapeEntry& e) { return e.Device.entityId == m_expFrameDevice; });
-        const auto advice = m_expAdvice.find(m_expFrameDevice);
-        if (rs == m_runeshapes.end() || advice == m_expAdvice.end() || advice->second.Reward < 0 ||
-            advice->second.Reward >= static_cast<int>(rs->Rewards.size())) return;
+        const ExpAdvice* advice = m_expFrameDevice ? HeldAdvice(m_expFrameDevice) : nullptr;
+        if (rs == m_runeshapes.end() || !advice) return;
         const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
         const auto priced = [&](const PluginSDK::RuneshapeReward& reward) {
             return RewardText(reward) + "  " + FormatRuneshapePrice(reward.totalChaos, rates);
         };
-        const auto& reward = rs->Rewards[advice->second.Reward];
-        std::vector<std::string> lines{ "Suggested: " + priced(reward), AdviceReason(advice->second) };
+        const auto& reward = rs->Rewards[advice->Reward];
+        std::vector<std::string> lines{ "Suggested: " + priced(reward), AdviceReason(*advice) };
         if (rs->Rewards.front().totalChaos > reward.totalChaos) lines.push_back("Highest price: " + priced(rs->Rewards.front()));
-        DrawSuggestion(dl, ImVec2(x, y), ImVec2(x + w, y + h), ctx()->Game.GetScreenSize().Width, lines, advice->second.OnRoute);
+        DrawSuggestion(dl, ImVec2(x, y), ImVec2(x + w, y + h), ctx()->Game.GetScreenSize().Width, lines, advice->OnRoute);
     }
 
     static void DrawSuggestion(ImDrawList* dl, const ImVec2& min, const ImVec2& max, float screenWidth,
@@ -4993,7 +5111,8 @@ private:
         uintptr_t control = m_expCounterAt;
         if (control) out << " text='" << ctx()->Ui.GetStringId(control) << "' ";
         for (int k = 0; k < 8 && control; ++k, control = ctx()->Ui.Read(control).ParentAddress) out << "<" << ctx()->Ui.GetControlName(control);
-        out << " sight=" << m_expSight << "\n";
+        out << "\n";
+        for (const auto& line : m_expReplans) out << "computed " << line << "\n";
         for (const uint32_t id : m_expUndone) out << "taken back id=" << id << "\n";
         for (const auto& p : m_expPlaced) out << "placed id=" << p.Id << " grid=(" << p.X << "," << p.Y << ")\n";
         for (size_t i = 0; i < m_expBombs.size(); ++i) {
@@ -5125,7 +5244,6 @@ private:
     std::unordered_map<uint32_t, ExpPoint> m_expPlacedKnown;           // also those too far away to be listed
     std::unordered_set<uint32_t>          m_expPlacedSeen;             // listed in the scan before
     std::unordered_set<uint32_t>          m_expUndone;                 // taken back, though maybe still listed
-    float                                 m_expSight = 0.f;            // farthest an explosive was listed from
     ExpPlan::ChargeCounter                m_expCounter;
     uintptr_t                             m_expCounterAt = 0;          // the control that shows the number
     int                                   m_expCounterTries = 0;
@@ -5136,6 +5254,15 @@ private:
     std::unordered_map<uint32_t, ExpMark> m_expMarksBefore;
     std::unordered_map<uint64_t, ExpAdvice> m_expAdvice;               // by device, for the game's list
     uint64_t                              m_expFrameDevice = 0;        // whose list is open
+    ExpAdvice                             m_expHeld;                   // shown while it is open
+    uint64_t                              m_expHeldDevice = 0;
+    int                                   m_expHeldVersion = 0;
+    std::string                           m_expHeldLabel;
+    std::string                           m_expHeldRunes;
+    bool                                  m_expRerolled = false;
+    bool                                  m_expSettled = false;        // see ExpPlan::Change
+    bool                                  m_expNewTargets = false;     // not in the route shown
+    std::vector<std::string>              m_expReplans;                // when and why it was computed
     std::unordered_map<uint64_t, ExpRecipe> m_expRecipes;
     ExpPoint                              m_expStart;
     float                                 m_expPlayerX = 0.f;
