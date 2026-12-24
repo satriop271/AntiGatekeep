@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.0
+
+**New**
+- Expedition explosive planner: draws a numbered route on the map from the explosive count, placement distance and blast radius. It takes golden runes early, and has weights for targets, runes and relic modifiers. "Biggest pack last" ends the route on the largest Remnant. It only draws the route and never places explosives.
+- The planner can copy the weights of PoeFixer's own Expedition planner.
+- Expedition rune list: reward icons and prices, numbered markers on both maps, and a hotkey to minimize it (F8 by default). Hover a row to find its marker.
+- Azmeri wisp radar: icon, color and name for each wisp. The last seen position stays on the map.
+- Strongboxes: shown on both maps and in a list, with the spirit inside.
+- New settings page with tabs, switches and tables.
+
+**Good to know**
+- The planner, the rune list and the strongbox list have not been fully tested in game yet. All three are on by default and can be switched off in the settings.
+- The planner starts from fixed values for explosive count, distance and radius, then adds the map's own bonuses. If they don't match your game, adjust them under Expedition > Planner.
+
 ## 1.0.6
 
 - No longer switched off by the program as too slow, and no frame-rate drop with the large map open: the radar reads only the monsters, NPCs, chests and area transitions it draws instead of every object in the area (thousands on a map).
