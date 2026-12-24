@@ -17,6 +17,7 @@
 #include "Pathfinder.h"
 #include "Strongbox.h"
 #include "WispInfo.h"
+#include "ExpeditionRelics.h"
 #include "ZonePathSettings.h"
 
 #include <imgui.h>
@@ -4270,7 +4271,19 @@ private:
         if (ImGui::TreeNode(I18n::TrId("settings_exp_relic_weights"))) {
             ImGui::TextWrapped("%s", I18n::Tr("settings_exp_relic_hint"));
             ImGui::SliderFloat(I18n::TrId("settings_exp_w_relic"), &m_s.ExpWeightRelic, -100.f, 100.f, "%.0f");
+            const auto sliders = [&](const auto& mods, float lowest, float highest) {
+                for (const ExpRelics::Mod& mod : mods) {
+                    ImGui::PushID(mod.Id);
+                    ImGui::SliderFloat(mod.Name, &m_s.ExpRelicMods[mod.Id], lowest, highest, "%.0f");
+                    ImGui::PopID();
+                }
+            };
+            ImGui::SeparatorText(I18n::Tr("settings_exp_relic_up"));
+            sliders(ExpRelics::kUpsides, 0.f, 100.f);
+            ImGui::SeparatorText(I18n::Tr("settings_exp_relic_down"));
+            sliders(ExpRelics::kDownsides, -100.f, 0.f);
             for (auto& [mod, weight] : m_s.ExpRelicMods) {
+                if (ExpRelics::Known(mod)) continue;
                 std::string name = mod;
                 if (name.rfind("ExpeditionRelic", 0) == 0) name.erase(0, 15);
                 ImGui::SliderFloat((name + "##relic_" + mod).c_str(), &weight, -100.f, 100.f, "%.0f");

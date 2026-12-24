@@ -142,5 +142,7 @@
   "settings_exp_w_rare": "Rare currency chests",
   "settings_exp_w_logbook": "Logbooks",
   "settings_exp_relic_weights": "Relic weights",
-  "settings_exp_relic_hint": "Above 0 pulls the route to a relic, below 0 pushes it away, -100 never blasts it. Modifiers appear here once seen in the game."
+  "settings_exp_relic_hint": "Above 0 pulls the route to a relic, below 0 pushes it away, -100 never blasts it. The weights of all modifiers on a relic are added up.",
+  "settings_exp_relic_up": "Upside (+)",
+  "settings_exp_relic_down": "Downside (-)"
 }
