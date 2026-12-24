@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -3042,6 +3043,9 @@ private:
         int      Later = 0;       // Remnants they reach
         bool     Expensive = false;
         bool     OnRoute = false;
+        uint64_t Carried = 0;     // what it was worked out from: runes there already, and the worth of what follows
+        float    Receives = 0.f;
+        std::string Missing;      // the first choice, when the game's list does not have it
     };
 
     // Where a Remnant is on the route: the explosive that catches it, 0 for none.
@@ -3970,12 +3974,22 @@ private:
     // The reward to take at a Remnant, given the runes that are carried to it already and how much
     // comes after it. The same rune does not stack, so it carries only what is new; with nothing to
     // carry, the dearest reward.
-    ExpAdvice AdviseReward(const RuneshapeEntry& rs, uint64_t carried, float receives, float divineInChaos) const {
+    // `shown`: only these rows can be taken; empty = all.
+    ExpAdvice AdviseReward(const RuneshapeEntry& rs, uint64_t carried, float receives, float divineInChaos,
+                           const std::vector<bool>& shown = {}) const {
         ExpAdvice best;
-        best.Expensive = m_s.ExpPrioritizeExpensive && divineInChaos > 0.f && rs.BestChaos > 0.f &&
-                         rs.BestChaos >= m_s.ExpMinDivPriority * divineInChaos;
+        best.Carried = carried;
+        best.Receives = receives;
+        const auto can = [&](size_t i) { return shown.empty() || (i < shown.size() && shown[i]); };
+        float dearest = 0.f;
+        for (size_t i = 0; i < rs.Rewards.size(); ++i) {
+            if (can(i)) dearest = (std::max)(dearest, rs.Rewards[i].totalChaos);
+        }
+        best.Expensive = m_s.ExpPrioritizeExpensive && divineInChaos > 0.f && dearest > 0.f &&
+                         dearest >= m_s.ExpMinDivPriority * divineInChaos;
         float bestGain = -1.f;
         for (size_t i = 0; i < rs.Rewards.size(); ++i) {   // dearest first
+            if (!can(i)) continue;
             const uint64_t fresh = ExpPlan::RuneMask(rs.Rewards[i].propagatingRunes) & ~carried;
             float gain = 0.f;
             for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
@@ -4611,16 +4625,69 @@ private:
             }
         }
         if (fresh == m_expAdvice.end() || !listed(fresh->second)) return nullptr;
-        m_expHeldDevice = device;
         m_expHeldVersion = version;
-        m_expHeld = fresh->second;
-        m_expHeldLabel = RuneshapeLabel(rs->Rewards[m_expHeld.Reward]);
-        m_expHeldRunes = rs->Rewards[m_expHeld.Reward].propagatingRunes;
+        HoldAdvice(*rs, fresh->second);
         return &m_expHeld;
     }
 
-    // Finds the suggested reward's line in the game's own "Runeshape Combinations" list. The list does
-    // not say whose it is: it is the Remnant near the player whose rewards it shows.
+    void HoldAdvice(const RuneshapeEntry& rs, const ExpAdvice& advice) {
+        m_expHeldDevice = rs.Device.entityId;
+        m_expHeld = advice;
+        m_expHeldLabel = RuneshapeLabel(rs.Rewards[advice.Reward]);
+        m_expHeldRunes = rs.Rewards[advice.Reward].propagatingRunes;
+    }
+
+    // One text of the game's list, in small letters.
+    struct ListText {
+        uintptr_t   Node = 0;
+        std::string Text;
+    };
+
+    // Whether a text of the list names this reward: "3x Exalted Orb", maybe with more around it, or
+    // the bare name of a single one.
+    static bool NamesReward(const std::string& text, const PluginSDK::RuneshapeReward& reward) {
+        if (reward.name.empty()) return false;
+        const std::string label = AsciiLower(RuneshapeLabel(reward));
+        const size_t at = text.find(label);
+        const auto letter = [&](size_t i) { return i < text.size() && std::isalnum(static_cast<unsigned char>(text[i])); };
+        // Not "13x Exalted Orb" for "3x Exalted Orb", nor a longer name that starts the same.
+        if (at != std::string::npos && (at == 0 || !letter(at - 1)) &&
+            (at + label.size() == text.size() || (!letter(at + label.size()) && text[at + label.size()] != ' '))) return true;
+        return reward.count <= 1 && text == AsciiLower(reward.name);
+    }
+
+    // The visible texts below a control, top down.
+    std::vector<ListText> TextsBelow(uintptr_t root) const {
+        std::vector<ListText> out;
+        std::vector<uintptr_t> queue{ root };
+        for (size_t at = 0; at < queue.size() && at < 1500; ++at) {
+            if (!ctx()->Ui.IsVisible(queue[at])) continue;
+            std::string text = ctx()->Ui.GetStringId(queue[at]);
+            if (!text.empty() && text.size() < 200) out.push_back({ queue[at], AsciiLower(text) });
+            for (const uintptr_t child : ctx()->Ui.GetChildren(queue[at])) queue.push_back(child);
+        }
+        return out;
+    }
+
+    // Whether the game's "Runeshape Combinations" list is open. Its title is searched once and then
+    // remembered, as a search reads only a part of a crowded interface and can miss it.
+    bool FindListTitle() {
+        std::string title = ctx()->Lang.GameString("AreaRewardRunicInscriptions");
+        if (title.empty()) title = "Runeshape Combinations";
+        if (m_expListTitle && ctx()->Ui.GetStringId(m_expListTitle) == title) {
+            bool open = true;
+            uintptr_t node = m_expListTitle;
+            for (int k = 0; k < 24 && node && open; ++k, node = ctx()->Ui.Read(node).ParentAddress) open = ctx()->Ui.IsVisible(node);
+            if (open) return true;
+        }
+        const auto titles = ctx()->Ui.FindElements(0, title, PluginSDK::UiMatchKind::StringId, 20, true, 1);
+        if (titles.empty()) return false;
+        m_expListTitle = titles.front();
+        return true;
+    }
+
+    // Finds the suggested reward's line in the game's own list. The list does not say whose it is: it
+    // is the Remnant near the player whose rewards it shows.
     void FindSuggestedLine() {
         m_expFrameRow = 0;
         m_expFrameDevice = 0;
@@ -4631,47 +4698,75 @@ private:
             const auto pos = m_runeshapePos.find(rs.Device.entityId);
             if (rs.Rewards.empty() || pos == m_runeshapePos.end()) continue;
             const float d = std::hypot(pos->second.GridX - player.GridPositionX, pos->second.GridY - player.GridPositionY);
-            if (d < 90.f) close.push_back({ d, &rs });
+            if (d < 150.f) close.push_back({ d, &rs });
         }
         if (close.empty()) return;
         std::sort(close.begin(), close.end());
-        if (close.size() > 3) close.resize(3);
-
-        std::string title = ctx()->Lang.GameString("AreaRewardRunicInscriptions");
-        if (title.empty()) title = "Runeshape Combinations";
-        const auto titles = ctx()->Ui.FindElements(0, title, PluginSDK::UiMatchKind::StringId, 20, true, 1);
-        if (titles.empty()) {
+        if (close.size() > 4) close.resize(4);
+        if (!FindListTitle()) {
             m_expHeldDevice = 0;   // the list is closed
+            m_expListLogged = false;
             return;
         }
-        auto find = [&](uintptr_t root, const PluginSDK::RuneshapeReward& reward) {
-            return ctx()->Ui.FindElements(root, RuneshapeLabel(reward), PluginSDK::UiMatchKind::StringId, 12, true, 8);
-        };
-        // The window: the nearest parent of the title that holds a reward of one of them.
-        uintptr_t window = ctx()->Ui.Read(titles.front()).ParentAddress;
-        for (int k = 0; k < 5 && window; ++k, window = ctx()->Ui.Read(window).ParentAddress) {
-            const RuneshapeEntry* whose = nullptr;
-            float most = 0.f;
+
+        // The window: the nearest parent of the title that holds a reward of one of them. The game leaves
+        // out what the player has not discovered, so a Remnant's list can be much shorter than here.
+        const RuneshapeEntry* whose = nullptr;
+        std::vector<ListText> texts;
+        uintptr_t window = ctx()->Ui.Read(m_expListTitle).ParentAddress;
+        for (int k = 0; k < 5 && window && !whose; ++k, window = ctx()->Ui.Read(window).ParentAddress) {
+            texts = TextsBelow(window);
+            size_t most = 0;
             for (const auto& [d, rs] : close) {
-                int shown = 0;
-                for (const auto& reward : rs->Rewards) shown += !find(window, reward).empty();
-                const float share = static_cast<float>(shown) / static_cast<float>(rs->Rewards.size());
-                if (share > most) { most = share; whose = rs; }
+                // By the texts explained, so that rewards two Remnants have in common decide nothing.
+                const size_t named = std::count_if(texts.begin(), texts.end(), [&](const ListText& t) {
+                    return std::any_of(rs->Rewards.begin(), rs->Rewards.end(), [&](const auto& w) { return NamesReward(t.Text, w); });
+                });
+                if (named > most) { most = named; whose = rs; }
             }
-            // Another Remnant can have a reward or two in common with it.
-            if (!whose || most < 0.5f) continue;
-            const auto advice = HeldAdvice(whose->Device.entityId);
-            if (!advice) return;
-            const auto& reward = whose->Rewards[advice->Reward];
-            const auto labels = find(window, reward);
-            if (labels.empty()) return;
-            // The same reward can be listed twice with other runes, in the same order as here.
-            size_t twin = 0;
-            for (int i = 0; i < advice->Reward; ++i) twin += RuneshapeLabel(whose->Rewards[i]) == RuneshapeLabel(reward);
-            m_expFrameRow = LineOfLabel(labels[(std::min)(twin, labels.size() - 1)]);
-            m_expFrameDevice = whose->Device.entityId;
+        }
+        if (!whose) {
+            LogList("no Remnant near fits", close.front().second, texts);
             return;
         }
+        std::vector<bool> shown;
+        for (const auto& reward : whose->Rewards) {
+            shown.push_back(std::any_of(texts.begin(), texts.end(), [&](const ListText& t) { return NamesReward(t.Text, reward); }));
+        }
+        const ExpAdvice* advice = HeldAdvice(whose->Device.entityId);
+        if (!advice) {
+            LogList("no advice for it", whose, texts);
+            return;
+        }
+        if (!shown[advice->Reward]) {
+            ExpAdvice other = AdviseReward(*whose, advice->Carried, advice->Receives, ctx()->Prices.GetRates().divineInChaos, shown);
+            other.Later = advice->Later;
+            other.OnRoute = advice->OnRoute;
+            other.Missing = RuneshapeLabel(whose->Rewards[advice->Reward]);
+            HoldAdvice(*whose, other);
+            LogList("first choice not in it", whose, texts);
+        }
+        const auto& reward = whose->Rewards[m_expHeld.Reward];
+        // The same reward can be listed twice with other runes, in the same order as here.
+        size_t twin = 0;
+        for (int i = 0; i < m_expHeld.Reward; ++i) twin += RuneshapeLabel(whose->Rewards[i]) == RuneshapeLabel(reward);
+        for (const ListText& t : texts) {
+            if (!NamesReward(t.Text, reward)) continue;
+            m_expFrameRow = LineOfLabel(t.Node);
+            if (twin-- == 0) break;
+        }
+        m_expFrameDevice = whose->Device.entityId;
+    }
+
+    // Once per opened list: why nothing, or something else, is suggested in it.
+    void LogList(const char* what, const RuneshapeEntry* rs, const std::vector<ListText>& texts) {
+        if (m_expListLogged) return;
+        m_expListLogged = true;
+        std::string line = std::string("list open, ") + what + ": id=" + std::to_string(rs->Device.entityId) + " offers";
+        for (const auto& reward : rs->Rewards) line += " " + RuneshapeLabel(reward) + ",";
+        line += " game shows";
+        for (size_t i = 0; i < texts.size() && i < 40; ++i) line += " " + texts[i].Text + ",";
+        LogExpedition(line);
     }
 
     // Why the reward is suggested, in a line or two.
@@ -4708,7 +4803,9 @@ private:
         };
         const auto& reward = rs->Rewards[advice->Reward];
         std::vector<std::string> lines{ "Suggested: " + priced(reward), AdviceReason(*advice) };
-        if (rs->Rewards.front().totalChaos > reward.totalChaos) {
+        if (!advice->Missing.empty()) {
+            lines.push_back("Not in this list: " + advice->Missing);
+        } else if (rs->Rewards.front().totalChaos > reward.totalChaos) {
             lines.push_back("Highest price: " + priced(rs->Rewards.front()));
             if (m_s.ExpPrioritizeExpensive && !advice->Expensive) {
                 lines.push_back("goes first from " + FormatRuneshapePrice(m_s.ExpMinDivPriority * rates.divineInChaos, rates));
@@ -5423,6 +5520,8 @@ private:
     uint64_t                              m_expFrameDevice = 0;        // whose list is open
     ExpAdvice                             m_expHeld;                   // shown while it is open
     uint64_t                              m_expHeldDevice = 0;
+    uintptr_t                             m_expListTitle = 0;          // of the game's list
+    bool                                  m_expListLogged = false;
     int                                   m_expHeldVersion = 0;
     std::string                           m_expHeldLabel;
     std::string                           m_expHeldRunes;
