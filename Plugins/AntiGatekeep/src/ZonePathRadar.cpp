@@ -15,6 +15,7 @@
 #include "IconTexture.h"
 #include "LevelingGuide.h"
 #include "Pathfinder.h"
+#include "Strongbox.h"
 #include "WispInfo.h"
 #include "ZonePathSettings.h"
 
@@ -91,6 +92,7 @@ public:
         m_breaches.clear();
         RequestWispScan(false);
         m_wispAreas.clear();
+        m_boxAreas.clear();
         m_seenDeliShards.clear();
         m_expeditions.clear();
         m_runeshapes.clear();
@@ -163,6 +165,14 @@ public:
             ImGui::ColorEdit4(I18n::TrId("color_wisp_sacred"), &m_s.WispSacredColor.x);
             ImGui::ColorEdit4(I18n::TrId("color_wisp_blood"), &m_s.WispBloodColor.x);
             ImGui::ColorEdit4(I18n::TrId("color_wisp_other"), &m_s.WispOtherColor.x);
+        }
+
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_strongbox"))) {
+            ImGui::Checkbox(I18n::TrId("settings_show_strongboxes"),      &m_s.ShowStrongboxes);
+            ImGui::Checkbox(I18n::TrId("settings_show_strongbox_names"), &m_s.ShowStrongboxNames);
+            ImGui::Checkbox(I18n::TrId("settings_show_strongbox_hud"),   &m_s.ShowStrongboxHud);
+            ImGui::SliderFloat(I18n::TrId("settings_strongbox_scale"), &m_s.StrongboxHudScale, 0.6f, 2.0f, "%.2f");
+            ImGui::SliderFloat(I18n::TrId("settings_strongbox_alpha"), &m_s.StrongboxHudAlpha, 0.10f, 1.0f, "%.2f");
         }
 
         if (ImGui::CollapsingHeader(I18n::TrId("sec_runeshape"), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -431,7 +441,7 @@ public:
         DrawRuneshapeHud();
         CheckVendorWindowAndApplyRegex();
 
-        RequestWispScan(m_s.ShowWisps && !m_isTownOrHideout);
+        RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
 
         // Hide pathing lines in town/hideout.
         if (m_isTownOrHideout) return;
@@ -440,10 +450,13 @@ public:
         if (ZonePath::WildcardMatch(m_areaId, "*ChayulaLeague*") ||
             ZonePath::WildcardMatch(m_areaId, "*Fortress*")) return;
 
-        if (m_s.ShowWisps) {
+        if (m_s.ShowWisps || m_s.ShowStrongboxes) {
             LoadWispIconsOnce();
+            if (m_s.ShowStrongboxes) UpdateStrongboxes();
             UpdateWisps();
+            DrawStrongboxesOnMinimap();
             DrawWispsOnMinimap();
+            DrawStrongboxHud();
         }
 
         if (m_s.ShowExpeditionPlanner) {
@@ -696,6 +709,7 @@ public:
         DrawEndgameLeagueMarkers(dl, t, static_cast<int>(player.GridPositionX),
                                  static_cast<int>(player.GridPositionY), playerZ, k);
         DrawMonsterRadar(dl, playerZ);
+        DrawStrongboxesOnMap(dl, playerZ);
         DrawWisps(dl, playerZ);
         DrawRuneshapeMapTags(dl, playerZ);
         DrawExpeditionPlanOnMap(dl, playerZ);
@@ -1453,6 +1467,204 @@ private:
         return states;
     }
 
+    struct BoxDot {
+        float X = 0.f, Y = 0.f, Z = 0.f;
+        const char* Name = "Strongbox";
+        int  Rarity = 0;
+        bool Opened = false;
+        Wisp::Info Spirit;   // IsWisp: the Azmeri spirit that went into it
+    };
+
+    // The ids of an entity's mods and buffs, where a spirit inside a strongbox may be named.
+    std::vector<std::string> ReadModAndBuffIds(const PluginSDK::Entity& e) const {
+        std::vector<std::string> ids;
+        for (auto& m : ctx()->Components.EnumerateMonsterMods(e.Components.OMP)) ids.push_back(std::move(m.Id));
+        if (e.Components.HasBuffs()) {
+            for (auto& b : ctx()->Components.EnumerateBuffs(e.Components.Buffs)) ids.push_back(std::move(b.Name));
+        }
+        return ids;
+    }
+
+    // Strongboxes stand still, so four reads a second are enough. Like the wisps they are only
+    // reported near the player and are remembered per area instance.
+    void UpdateStrongboxes() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - m_lastBoxScan < std::chrono::milliseconds(250)) return;
+        m_lastBoxScan = now;
+        const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(PluginSDK::EntityType::Chest);
+        auto& boxes = m_boxAreas[s.CurrentAreaHash.empty() ? m_areaId : s.CurrentAreaHash];
+        for (const auto& e : s.Entities) {
+            if (!e.IsValid || e.IsSleeping || !Strongbox::IsStrongbox(e.Path)) continue;
+            BoxDot& box = boxes[e.Id];
+            box.X = e.GridPositionX;
+            box.Y = e.GridPositionY;
+            box.Z = e.TerrainHeight;
+            box.Name = Strongbox::NameOf(e.Path);
+            box.Rarity = e.Rarity;
+            box.Opened = e.IsChestOpened || e.EntityState == PluginSDK::EntityState::Useless;
+            if (box.Opened || box.Spirit.IsWisp) continue;
+            for (const auto& id : ReadModAndBuffIds(e)) {
+                Wisp::Info spirit = Strongbox::SpiritFromId(id);
+                if (!spirit.IsWisp) continue;
+                box.Spirit = std::move(spirit);
+                break;
+            }
+        }
+        if (m_boxAreas.size() > 16) {
+            std::erase_if(m_boxAreas, [&](const auto& area) { return area.first != m_wispAreaKey; });
+        }
+    }
+
+    // A wisp that ended right beside a closed strongbox went into it.
+    void AssignSpiritToStrongbox(const WispDot& w) {
+        const auto area = m_boxAreas.find(m_wispAreaKey);
+        if (area == m_boxAreas.end()) return;
+        BoxDot* nearest = nullptr;
+        float best = 30.f;
+        for (auto& [id, box] : area->second) {
+            const float d = std::hypot(box.X - w.X, box.Y - w.Y);
+            if (box.Opened || d >= best) continue;
+            best = d;
+            nearest = &box;
+        }
+        if (nearest) nearest->Spirit = w.Info;
+    }
+
+    static ImVec4 RarityColor(int rarity) {
+        switch (rarity) {
+            case 1:  return ImVec4(0.53f, 0.60f, 1.00f, 1.f);
+            case 2:  return ImVec4(1.00f, 0.92f, 0.35f, 1.f);
+            case 3:  return ImVec4(1.00f, 0.55f, 0.20f, 1.f);
+            default: return ImVec4(0.88f, 0.88f, 0.88f, 1.f);
+        }
+    }
+
+    // A small chest in the box's rarity color, under the picture of the spirit inside it.
+    void DrawStrongboxIcon(ImDrawList* dl, const ImVec2& pt, float r, const BoxDot& box) const {
+        const ImU32 col = ImGui::ColorConvertFloat4ToU32(RarityColor(box.Rarity));
+        const ImVec2 a(pt.x - r * 1.3f, pt.y - r * 0.9f), b(pt.x + r * 1.3f, pt.y + r * 0.9f);
+        dl->AddRectFilled(ImVec2(a.x - 2.f, a.y - 2.f), ImVec2(b.x + 2.f, b.y + 2.f), IM_COL32(0, 0, 0, 220), 2.f);
+        dl->AddRectFilled(a, b, IM_COL32(88, 54, 28, 255), 1.5f);
+        dl->AddRect(a, b, col, 1.5f, ImDrawFlags_None, 1.6f);
+        dl->AddLine(ImVec2(a.x, pt.y - r * 0.2f), ImVec2(b.x, pt.y - r * 0.2f), col, 1.4f);
+        dl->AddCircleFilled(ImVec2(pt.x, pt.y), (std::max)(1.2f, r * 0.24f), col, 8);
+        if (box.Spirit.IsWisp) {
+            WispDot w;
+            w.Info = box.Spirit;
+            w.LastSeen = std::chrono::steady_clock::now();
+            DrawWispIcon(dl, ImVec2(pt.x, pt.y - r * 2.7f), r, w);
+        }
+    }
+
+    const std::unordered_map<uint32_t, BoxDot>* CurrentStrongboxes() const {
+        if (!m_s.ShowStrongboxes) return nullptr;
+        const auto area = m_boxAreas.find(m_wispAreaKey);
+        return area == m_boxAreas.end() ? nullptr : &area->second;
+    }
+
+    void DrawStrongboxesOnMap(ImDrawList* dl, float playerZ) const {
+        const auto* boxes = CurrentStrongboxes();
+        if (!boxes) return;
+        for (const auto& [id, box] : *boxes) {
+            float sx = 0.f, sy = 0.f;
+            if (box.Opened || !ctx()->Render.GridToLargeMap(box.X, box.Y, box.Z - playerZ, sx, sy)) continue;
+            const float r = m_s.WispIconSize;
+            DrawStrongboxIcon(dl, ImVec2(sx, sy), r, box);
+            if (!m_s.ShowStrongboxNames) continue;
+            const std::string spirit = box.Spirit.IsWisp ? box.Spirit.Name : std::string();
+            float y = sy + r * 0.9f + 5.f;
+            auto line = [&](const char* text, ImU32 col) {
+                const ImVec2 ts = ImGui::CalcTextSize(text);
+                const ImVec2 tp(sx - ts.x * 0.5f, y);
+                dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 1.f), ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 1.f),
+                                  IM_COL32(0, 0, 0, 220), 3.f);
+                dl->AddText(tp, col, text);
+                y += ts.y + 2.f;
+            };
+            line(box.Name, ImGui::ColorConvertFloat4ToU32(RarityColor(box.Rarity)));
+            if (!spirit.empty()) line(spirit.c_str(), ImGui::ColorConvertFloat4ToU32(WispColor(box.Spirit.Kind)));
+        }
+    }
+
+    void DrawStrongboxesOnMinimap() const {
+        const auto* boxes = CurrentStrongboxes();
+        if (!boxes) return;
+        const PluginSDK::MapTransform t = ctx()->Render.GetMiniMapTransform();
+        if (!t.IsVisible || m_miniMapHalf.x <= 0.f || m_miniMapHalf.y <= 0.f) return;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        if (!dl) return;
+        for (const auto& [id, box] : *boxes) {
+            float sx = 0.f, sy = 0.f;
+            if (box.Opened || !ctx()->Render.GridToMiniMap(box.X, box.Y, box.Z - m_wispPlayerZ, sx, sy)) continue;
+            if (std::abs(sx - t.CenterX) > m_miniMapHalf.x || std::abs(sy - t.CenterY) > m_miniMapHalf.y) continue;
+            DrawStrongboxIcon(dl, ImVec2(sx, sy), (std::max)(3.0f, m_s.WispIconSize * 0.6f), box);
+        }
+    }
+
+    // The closed strongboxes found so far: an arrow pointing the way it is on the map, the distance
+    // in grid cells, the box and the spirit inside it. Boxes with a spirit come first.
+    void DrawStrongboxHud() {
+        if (!m_s.ShowStrongboxes || !m_s.ShowStrongboxHud) return;
+        const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
+        struct Row { float Dist; const BoxDot* Box; };
+        std::vector<Row> rows;
+        if (const auto* boxes = CurrentStrongboxes()) {
+            for (const auto& [id, box] : *boxes) {
+                if (box.Opened) continue;
+                rows.push_back({ std::hypot(box.X - m_wispPlayerGrid.x, box.Y - m_wispPlayerGrid.y), &box });
+            }
+        }
+        if (rows.empty() && !interactive) return;
+        std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+            if (a.Box->Spirit.IsWisp != b.Box->Spirit.IsWisp) return a.Box->Spirit.IsWisp;
+            return a.Dist < b.Dist;
+        });
+        if (!m_s.LockLevelingHud) ctx()->Overlay.SetWantsOverlayInput(true);
+
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
+                                 ImGuiWindowFlags_NoSavedSettings;
+        if (!interactive) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        ImGui::SetNextWindowPos(ImVec2(m_s.StrongboxHudPosX, m_s.StrongboxHudPosY), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(m_s.StrongboxHudAlpha);
+        if (ImGui::Begin("##AntiGatekeepStrongboxHud", nullptr, flags)) {
+            if (interactive) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                m_s.StrongboxHudPosX = pos.x;
+                m_s.StrongboxHudPosY = pos.y;
+            }
+            ImGui::SetWindowFontScale(m_s.StrongboxHudScale);
+            ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Strongboxes (%d)", static_cast<int>(rows.size()));
+            for (const Row& row : rows) {
+                const float h = ImGui::GetTextLineHeight();
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const float dx = row.Box->X - m_wispPlayerGrid.x;
+                const float dy = row.Box->Y - m_wispPlayerGrid.y;
+                ImVec2 dir(dx - dy, -(dx + dy) * 0.8f);   // as the map is drawn
+                const float len = std::hypot(dir.x, dir.y);
+                const ImVec2 c(at.x + h * 0.5f, at.y + h * 0.5f);
+                if (len > 0.01f) {
+                    dir = ImVec2(dir.x / len, dir.y / len);
+                    const float r = h * 0.45f;
+                    ImGui::GetWindowDrawList()->AddTriangleFilled(
+                        ImVec2(c.x + dir.x * r, c.y + dir.y * r),
+                        ImVec2(c.x - dir.x * r - dir.y * r * 0.7f, c.y - dir.y * r + dir.x * r * 0.7f),
+                        ImVec2(c.x - dir.x * r + dir.y * r * 0.7f, c.y - dir.y * r - dir.x * r * 0.7f),
+                        IM_COL32(255, 255, 255, 230));
+                }
+                ImGui::Dummy(ImVec2(h, h));
+                ImGui::SameLine();
+                ImGui::Text("%4.0f", row.Dist);
+                ImGui::SameLine();
+                ImGui::TextColored(RarityColor(row.Box->Rarity), "%s", row.Box->Name);
+                if (row.Box->Spirit.IsWisp) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(WispColor(row.Box->Spirit.Kind), "+ %s", row.Box->Spirit.Name.c_str());
+                }
+            }
+        }
+        ImGui::End();
+    }
+
     // Azmeri wisps move, so the entity types that hold them are read about 15 times a second. The
     // host files them under Unidentified today; other types are probed in turn, one every quarter
     // second, and join the fast scan only while they hold a wisp. Runs with the large map closed
@@ -1495,7 +1707,9 @@ private:
                 for (const auto& [name, value] : ReadNamedStates(e)) {
                     if (name != "active") continue;
                     if (value == 1) dot.WasActive = true;
-                    dot.Gone = dot.WasActive && value != 1;
+                    const bool gone = dot.WasActive && value != 1;
+                    if (gone && !dot.Gone) AssignSpiritToStrongbox(dot);
+                    dot.Gone = gone;
                 }
             }
             return any;
@@ -1516,8 +1730,10 @@ private:
         constexpr float kSurelyReported = 80.f;
         std::erase_if(m_wispAreas[m_wispAreaKey], [&](const auto& entry) {
             const WispDot& w = entry.second;
-            return now - w.LastSeen > std::chrono::seconds(2) &&
-                   std::hypot(w.X - m_wispPlayerGrid.x, w.Y - m_wispPlayerGrid.y) < kSurelyReported;
+            const bool ended = now - w.LastSeen > std::chrono::seconds(2) &&
+                               std::hypot(w.X - m_wispPlayerGrid.x, w.Y - m_wispPlayerGrid.y) < kSurelyReported;
+            if (ended && !w.Gone) AssignSpiritToStrongbox(w);
+            return ended;
         });
 
         // Old maps are not returned to: keep the current one when many have piled up.
@@ -1802,6 +2018,26 @@ private:
                     << std::chrono::duration<float>(std::chrono::steady_clock::now() - w.LastSeen).count()
                     << "s active=" << w.WasActive << " gone=" << w.Gone << "\n";
             }
+        }
+
+        out << "\n=== STRONGBOXES ===\n";
+        for (const auto& e : ctx()->Game.GetSnapshot(PluginSDK::EntityType::Chest).Entities) {
+            if (!Strongbox::IsStrongbox(e.Path)) continue;
+            out << std::fixed << std::setprecision(1)
+                << "dist=" << std::hypot(e.GridPositionX - px, e.GridPositionY - py) << " id=" << e.Id
+                << " st=" << static_cast<int>(e.EntityState) << " rar=" << e.Rarity << " opened=" << e.IsChestOpened
+                << " sleep=" << e.IsSleeping << " grid=(" << e.GridPositionX << "," << e.GridPositionY << ") ";
+            for (wchar_t wc : e.Path) out << (wc < 128 ? static_cast<char>(wc) : '?');
+            if (const auto area = m_boxAreas.find(m_wispAreaKey); area != m_boxAreas.end()) {
+                if (const auto box = area->second.find(e.Id); box != area->second.end() && box->second.Spirit.IsWisp) {
+                    out << " spirit=" << box->second.Spirit.Name;
+                }
+            }
+            out << " states:";
+            for (const auto& [name, value] : ReadNamedStates(e)) out << " " << name << "=" << value;
+            out << " mods+buffs:";
+            for (const auto& id : ReadModAndBuffIds(e)) out << " " << id;
+            out << "\n";
         }
 
         // Every kind of entity near the player, whatever its name, to find objects no filter above knows.
@@ -3297,6 +3533,8 @@ private:
     // Area instance -> entity id -> last known wisp.
     std::unordered_map<std::string, std::unordered_map<uint32_t, WispDot>> m_wispAreas;
     std::string                           m_wispAreaKey;
+    std::unordered_map<std::string, std::unordered_map<uint32_t, BoxDot>> m_boxAreas;
+    std::chrono::steady_clock::time_point m_lastBoxScan{};
     ID3D11ShaderResourceView*             m_wispIcons[static_cast<size_t>(Wisp::Type::Unknown) + 1] = {};
     bool                                  m_wispIconsTried = false;
     float                                 m_wispPlayerZ = 0.f;

@@ -57,6 +57,13 @@ struct ZonePathSettings {
     bool  ShowWispNames      = true;
     bool  ShowWispsMinimap   = true;
     float WispIconSize       = 7.0f;
+    bool  ShowStrongboxes      = true;
+    bool  ShowStrongboxNames   = true;
+    bool  ShowStrongboxHud     = true;
+    float StrongboxHudScale    = 1.0f;
+    float StrongboxHudAlpha    = 0.82f;
+    float StrongboxHudPosX     = 20.f;
+    float StrongboxHudPosY     = 420.f;
     bool  ShowMapBossLine    = true;
 
     bool  ShowRuneshapeHud       = true;
@@ -176,6 +183,13 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowWispNames\": "      << (ShowWispNames      ? "true" : "false") << ",\n";
     out << "  \"ShowWispsMinimap\": "   << (ShowWispsMinimap   ? "true" : "false") << ",\n";
     out << "  \"WispIconSize\": "       << WispIconSize << ",\n";
+    out << "  \"ShowStrongboxes\": "    << (ShowStrongboxes    ? "true" : "false") << ",\n";
+    out << "  \"ShowStrongboxNames\": " << (ShowStrongboxNames ? "true" : "false") << ",\n";
+    out << "  \"ShowStrongboxHud\": "   << (ShowStrongboxHud   ? "true" : "false") << ",\n";
+    out << "  \"StrongboxHudScale\": "  << StrongboxHudScale << ",\n";
+    out << "  \"StrongboxHudAlpha\": "  << StrongboxHudAlpha << ",\n";
+    out << "  \"StrongboxHudPosX\": "   << StrongboxHudPosX << ",\n";
+    out << "  \"StrongboxHudPosY\": "   << StrongboxHudPosY << ",\n";
     out << "  \"ShowMapBossLine\": "  << (ShowMapBossLine  ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeHud\": "       << (ShowRuneshapeHud       ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeMapTags\": "   << (ShowRuneshapeMapTags   ? "true" : "false") << ",\n";
@@ -309,6 +323,9 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowWisps          = readBool("ShowWisps", ShowWisps);
             ShowWispNames      = readBool("ShowWispNames", ShowWispNames);
             ShowWispsMinimap   = readBool("ShowWispsMinimap", ShowWispsMinimap);
+            ShowStrongboxes    = readBool("ShowStrongboxes", ShowStrongboxes);
+            ShowStrongboxNames = readBool("ShowStrongboxNames", ShowStrongboxNames);
+            ShowStrongboxHud   = readBool("ShowStrongboxHud", ShowStrongboxHud);
             ShowMapBossLine    = readBool("ShowMapBossLine", ShowMapBossLine);
             ShowRuneshapeHud       = readBool("ShowRuneshapeHud", ShowRuneshapeHud);
             ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);
@@ -395,6 +412,10 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("ExpMinDivPriority", 0.0f, 50.0f, ExpMinDivPriority);
             readFloat("MonsterDotRadius", 2.0f, 14.0f, MonsterDotRadius);
             readFloat("WispIconSize", 3.0f, 16.0f, WispIconSize);
+            readFloat("StrongboxHudScale", 0.6f, 2.5f, StrongboxHudScale);
+            readFloat("StrongboxHudAlpha", 0.05f, 1.0f, StrongboxHudAlpha);
+            readFloat("StrongboxHudPosX", 0.0f, 7680.0f, StrongboxHudPosX);
+            readFloat("StrongboxHudPosY", 0.0f, 4320.0f, StrongboxHudPosY);
 
             auto readColor = [&](const char* key, ImVec4& dst) {
                 const size_t pos = content.find(std::string("\"") + key + "\"");

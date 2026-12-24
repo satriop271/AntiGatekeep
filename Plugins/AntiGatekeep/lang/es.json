@@ -107,5 +107,11 @@
   "color_wisp_other": "Other wisp",
   "settings_show_wisps_minimap": "Show wisps on the corner minimap",
   "settings_wisps_forget": "Forget remembered wisps",
-  "color_wisp_blood": "Blood wisp"
+  "color_wisp_blood": "Blood wisp",
+  "sec_strongbox": "Strongboxes",
+  "settings_show_strongboxes": "Show strongboxes on the map",
+  "settings_show_strongbox_names": "Show strongbox and spirit names",
+  "settings_show_strongbox_hud": "Show strongbox list",
+  "settings_strongbox_scale": "Strongbox list scale",
+  "settings_strongbox_alpha": "Strongbox list opacity"
 }
