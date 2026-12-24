@@ -68,6 +68,7 @@ struct ZonePathSettings {
 
     bool  ShowRuneshapeHud       = true;
     bool  ShowRuneshapeMapTags   = true;
+    bool  ShowRuneshapeMinimap   = true;
     bool  RuneshapeHideCompleted = false;
     int   RuneshapeCurrency      = 0;      // 0=Auto (Div/Ex), 1=Div, 2=Ex, 3=Chaos
     float RuneshapeMinExalt      = 0.0f;
@@ -193,6 +194,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowMapBossLine\": "  << (ShowMapBossLine  ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeHud\": "       << (ShowRuneshapeHud       ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeMapTags\": "   << (ShowRuneshapeMapTags   ? "true" : "false") << ",\n";
+    out << "  \"ShowRuneshapeMinimap\": "   << (ShowRuneshapeMinimap   ? "true" : "false") << ",\n";
     out << "  \"RuneshapeHideCompleted\": " << (RuneshapeHideCompleted ? "true" : "false") << ",\n";
     out << "  \"RuneshapeCurrency\": "      << RuneshapeCurrency << ",\n";
     out << "  \"RuneshapeMinExalt\": "      << RuneshapeMinExalt << ",\n";
@@ -329,6 +331,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowMapBossLine    = readBool("ShowMapBossLine", ShowMapBossLine);
             ShowRuneshapeHud       = readBool("ShowRuneshapeHud", ShowRuneshapeHud);
             ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);
+            ShowRuneshapeMinimap   = readBool("ShowRuneshapeMinimap", ShowRuneshapeMinimap);
             RuneshapeHideCompleted = readBool("RuneshapeHideCompleted", RuneshapeHideCompleted);
             ShowExpeditionPlanner  = readBool("ShowExpeditionPlanner", ShowExpeditionPlanner);
             ShowExpWorldRing       = readBool("ShowExpWorldRing", ShowExpWorldRing);

@@ -98,7 +98,8 @@ public:
         m_seenDeliShards.clear();
         m_expeditions.clear();
         m_runeshapes.clear();
-        m_runeshapeEntityPos.clear();
+        m_runeshapePos.clear();
+        m_runeshapeRewards.clear();
         m_expandedRuneshapes.clear();
         m_expPlan = ExpPlan::Result{};
         ctx()->Log.Info("ZonePathRadar disabled");
@@ -180,6 +181,7 @@ public:
         if (ImGui::CollapsingHeader(I18n::TrId("sec_runeshape"), ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::Checkbox(I18n::TrId("settings_show_runeshape_hud"),  &m_s.ShowRuneshapeHud);
             ImGui::Checkbox(I18n::TrId("settings_show_runeshape_map"),  &m_s.ShowRuneshapeMapTags);
+            ImGui::Checkbox(I18n::TrId("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap);
             ImGui::Checkbox(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
             const char* currItems[] = { "Auto (Div/Ex)", "Divine (d)", "Exalted (e)", "Chaos (c)" };
             ImGui::Combo(I18n::TrId("settings_runeshape_currency"), &m_s.RuneshapeCurrency, currItems, 4);
@@ -439,7 +441,7 @@ public:
 
         // Keep Leveling HUD, Status Mini-HUD, League HUD, and Runeshape HUD updated even when large map is closed.
         RefreshAreaNameIfNeeded(gridChanged);
-        RefreshRuneshapes();
+        RefreshRuneshapes(gridChanged);
         DrawLevelingHud();
         DrawStatusMiniHud();
         DrawLeagueRewardHud();
@@ -463,6 +465,8 @@ public:
             DrawWispsOnMinimap();
             DrawStrongboxHud();
         }
+
+        DrawRuneshapesOnMinimap();
 
         if (m_s.ShowExpeditionPlanner) {
             UpdateExpeditionPlanIfNeeded();
@@ -497,15 +501,10 @@ public:
         m_abysses.clear();
         m_breaches.clear();
         m_expeditions.clear();
-        m_runeshapeEntityPos.clear();
         {
             const bool inAbyssDepths = ZonePath::WildcardMatch(m_areaId, "*Abyss*");
             std::vector<PluginSDK::Entity> rawAbyss;
             std::vector<PluginSDK::Entity> rawExpedition;
-            std::unordered_set<uint64_t> rsIds;
-            if (m_s.ShowRuneshapeMapTags && !m_runeshapes.empty()) {
-                for (const auto& rs : m_runeshapes) rsIds.insert(rs.Device.entityId);
-            }
             auto isExpeditionNpcPath = [](const std::wstring& p) {
                 return p.find(L"Expedition") != std::wstring::npos ||
                        p.find(L"Dannig") != std::wstring::npos ||
@@ -525,12 +524,6 @@ public:
                 PluginSDK::Snapshot s = ActiveSnapshot(et);
                 for (auto& e : s.Entities) {
                     if (!e.IsValid) continue;
-                    if (!rsIds.empty()) {
-                        const uint64_t eid = static_cast<uint64_t>(e.Id);
-                        if (rsIds.count(eid)) {
-                            m_runeshapeEntityPos[eid] = RuneshapePos{ e.GridPositionX, e.GridPositionY, e.TerrainHeight };
-                        }
-                    }
                     const auto& p = e.Path;
                     if (et == PluginSDK::EntityType::OtherImportant &&
                         (p.find(L"Waypoint") != std::wstring::npos || p.find(L"waypoint") != std::wstring::npos)) {
@@ -572,9 +565,6 @@ public:
             if (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) {
                 scanType(PluginSDK::EntityType::NPC);
                 scanType(PluginSDK::EntityType::ExpeditionMarker);
-            }
-            if (!rsIds.empty()) {
-                scanType(PluginSDK::EntityType::ExpeditionRemnant);
             }
             // Persist discovered colored Delirium shards for the whole map so they don't vanish
             // when you walk out of PoE 2's ~150-cell entity network bubble.
@@ -716,7 +706,7 @@ public:
         DrawMonsterRadar(dl, playerZ);
         DrawStrongboxesOnMap(dl, playerZ);
         DrawWisps(dl, playerZ);
-        DrawRuneshapeMapTags(dl, playerZ);
+        DrawRuneshapesOnMap(dl, playerZ);
         DrawExpeditionPlanOnMap(dl, playerZ);
     }
 
@@ -1976,6 +1966,8 @@ private:
                 << "dist=" << r.dist << " type=" << r.type << " grid=(" << r.x << "," << r.y << ") " << r.path << "\n";
         }
 
+        DumpRuneshapes(out);
+
         // Dump Delirium / Affliction / Mirror / Breach entities for shard differentiation.
         struct DeliRow { float dist; float x; float y; int type; int subtype; int state; int rarity; int smCount; std::string path; };
         std::vector<DeliRow> deliEnts;
@@ -3035,8 +3027,21 @@ private:
 
     struct RuneshapeEntry {
         PluginSDK::Runeshape Device;
-        std::vector<PluginSDK::RuneshapeReward> Rewards;
+        std::vector<PluginSDK::RuneshapeReward> Rewards;   // dearest first
         float BestChaos = 0.f;
+        int   Number = 0;   // the same in the list and on the maps
+    };
+
+    struct IconPath {
+        std::string Path;
+        std::chrono::steady_clock::time_point AskAt{};
+    };
+
+    // A picture read from disk; one that could not be read is tried again later, as the program
+    // may still be downloading it.
+    struct IconSlot {
+        ID3D11ShaderResourceView* View = nullptr;
+        std::chrono::steady_clock::time_point RetryAt{};
     };
 
     std::string FormatRuneshapePrice(float chaos, const PluginSDK::PriceRates& rates) const {
@@ -3058,61 +3063,172 @@ private:
         return buf;
     }
 
-    void RefreshRuneshapes() {
+    // The Expedition rune devices with their rewards and places, dearest first. Four reads a second
+    // are enough: a device stands still and its rewards seldom change.
+    void RefreshRuneshapes(bool areaChanged) {
+        if (areaChanged) {
+            m_runeshapes.clear();
+            m_runeshapePos.clear();
+            m_runeshapeRewards.clear();
+            m_expandedRuneshapes.clear();
+        }
+        const bool wanted = m_s.ShowRuneshapeHud || m_s.ShowRuneshapeMapTags || m_s.ShowRuneshapeMinimap;
+        if (!wanted || m_isTownOrHideout) {
+            m_runeshapes.clear();
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (!areaChanged && now - m_lastRuneshapeScan < std::chrono::milliseconds(250)) return;
+        m_lastRuneshapeScan = now;
+
         m_runeshapes.clear();
-        if ((!m_s.ShowRuneshapeHud && !m_s.ShowRuneshapeMapTags) || m_isTownOrHideout) return;
         auto devs = ctx()->Runeshape.Runeshapes();
         if (devs.empty()) return;
         m_runeshapes.reserve(devs.size());
         for (auto& d : devs) {
             RuneshapeEntry entry;
             entry.Device = std::move(d);
-            entry.Rewards = ctx()->Runeshape.Rewards(entry.Device.entityId);
-            std::sort(entry.Rewards.begin(), entry.Rewards.end(),
-                      [](const PluginSDK::RuneshapeReward& a, const PluginSDK::RuneshapeReward& b) {
-                          return a.totalChaos > b.totalChaos;
-                      });
-            if (!entry.Rewards.empty()) {
-                entry.BestChaos = entry.Rewards.front().totalChaos;
-            }
+            // A finished device may no longer list its rewards: keep what it offered, and so its number.
+            auto& known = m_runeshapeRewards[entry.Device.entityId];
+            auto rewards = ctx()->Runeshape.Rewards(entry.Device.entityId);
+            if (!rewards.empty()) known = std::move(rewards);
+            entry.Rewards = known;
+            std::stable_sort(entry.Rewards.begin(), entry.Rewards.end(),
+                             [](const PluginSDK::RuneshapeReward& a, const PluginSDK::RuneshapeReward& b) {
+                                 return a.totalChaos > b.totalChaos;
+                             });
+            if (!entry.Rewards.empty()) entry.BestChaos = entry.Rewards.front().totalChaos;
             m_runeshapes.push_back(std::move(entry));
         }
         std::sort(m_runeshapes.begin(), m_runeshapes.end(),
                   [](const RuneshapeEntry& a, const RuneshapeEntry& b) {
-                      if (a.Device.completed != b.Device.completed) return !a.Device.completed;
-                      return a.BestChaos > b.BestChaos;
+                      if (a.BestChaos != b.BestChaos) return a.BestChaos > b.BestChaos;
+                      return a.Device.entityId < b.Device.entityId;
                   });
+        for (size_t i = 0; i < m_runeshapes.size(); ++i) m_runeshapes[i].Number = static_cast<int>(i) + 1;
+        LocateRuneshapes();
     }
 
+    // The host files the devices under ExpeditionMarker; the other types are read only while a
+    // device has no known place.
+    void LocateRuneshapes() {
+        const PluginSDK::EntityType types[] = {
+            PluginSDK::EntityType::ExpeditionMarker,
+            PluginSDK::EntityType::ExpeditionRemnant,
+            PluginSDK::EntityType::OtherImportant
+        };
+        for (const auto type : types) {
+            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(type);
+            m_miniMapHalf = ImVec2(s.MiniMap.SizeX * 0.5f, s.MiniMap.SizeY * 0.5f);
+            std::unordered_map<uint64_t, const PluginSDK::Entity*> byId;
+            for (const auto& e : s.Entities) {
+                if (e.IsValid) byId[static_cast<uint64_t>(e.Id)] = &e;
+            }
+            bool allKnown = true;
+            for (const auto& rs : m_runeshapes) {
+                const auto it = byId.find(rs.Device.entityId);
+                if (it != byId.end()) {
+                    m_runeshapePos[rs.Device.entityId] =
+                        RuneshapePos{ it->second->GridPositionX, it->second->GridPositionY, it->second->TerrainHeight };
+                } else if (!m_runeshapePos.count(rs.Device.entityId)) {
+                    allKnown = false;
+                }
+            }
+            if (allKnown) break;
+        }
+    }
+
+    // A picture by its path, which may be relative to the program's folder. At most one is read
+    // from disk per frame.
+    ID3D11ShaderResourceView* Icon(const std::string& utf8Path) {
+        if (utf8Path.empty() || !ctx()->D3DDevice) return nullptr;
+        const auto now = std::chrono::steady_clock::now();
+        auto it = m_icons.find(utf8Path);
+        if (it != m_icons.end() && (it->second.View || now < it->second.RetryAt)) return it->second.View;
+        const int frame = ImGui::GetFrameCount();
+        if (frame == m_iconFrame) return nullptr;
+        m_iconFrame = frame;
+        const std::filesystem::path root = DirectoryPath().parent_path().parent_path();
+        const std::filesystem::path file(std::u8string(utf8Path.begin(), utf8Path.end()));
+        IconSlot& slot = m_icons[utf8Path];
+        slot.View = IconTexture::Load(ctx()->D3DDevice, root / file);
+        slot.RetryAt = now + std::chrono::seconds(10);
+        return slot.View;
+    }
+
+    static ImTextureID IconId(ID3D11ShaderResourceView* view) {
+        return static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(view));
+    }
+
+    ID3D11ShaderResourceView* RewardIcon(const PluginSDK::RuneshapeReward& reward) {
+        return reward.priced ? Icon(RewardIconPath(reward.name)) : nullptr;
+    }
+
+    // The price list's picture of an item, asked again every few seconds until it has one.
+    const std::string& RewardIconPath(const std::string& name) {
+        IconPath& e = m_rewardIconPaths[name];
+        const auto now = std::chrono::steady_clock::now();
+        if (e.Path.empty() && now >= e.AskAt) {
+            e.AskAt = now + std::chrono::seconds(5);
+            e.Path = ctx()->Prices.LookupPrice(name).iconPath;
+        }
+        return e.Path;
+    }
+
+    static std::string RewardText(const PluginSDK::RuneshapeReward& reward) {
+        return (reward.count > 1 ? std::to_string(reward.count) + "x " : std::string()) + reward.name;
+    }
+
+    float RuneshapeMinChaos(const PluginSDK::PriceRates& rates) const {
+        return m_s.RuneshapeMinExalt > 0.f && rates.exaltedInChaos > 0.f
+            ? m_s.RuneshapeMinExalt * rates.exaltedInChaos : 0.f;
+    }
+
+    // Gold from 1 divine, green from 20 exalted, blue below, gray without a price.
+    static ImVec4 RuneshapeColor(const RuneshapeEntry& rs, const PluginSDK::PriceRates& rates) {
+        if (rs.BestChaos <= 0.f) return ImVec4(0.72f, 0.72f, 0.75f, 1.f);
+        if (rates.divineInChaos > 0.f && rs.BestChaos >= rates.divineInChaos) return ImVec4(1.00f, 0.84f, 0.15f, 1.f);
+        if (rates.exaltedInChaos > 0.f && rs.BestChaos >= 20.f * rates.exaltedInChaos) return ImVec4(0.35f, 0.95f, 0.45f, 1.f);
+        return ImVec4(0.45f, 0.85f, 1.00f, 1.f);
+    }
+
+    static void DrawRuneshapeBadge(ImDrawList* dl, const ImVec2& pt, float r, int number, const ImVec4& color) {
+        dl->AddCircleFilled(pt, r + 1.5f, ImGui::ColorConvertFloat4ToU32(ImVec4(0.f, 0.f, 0.f, 0.9f * color.w)), 24);
+        dl->AddCircleFilled(pt, r, ImGui::ColorConvertFloat4ToU32(color), 24);
+        const std::string text = std::to_string(number);
+        const float size = r * (text.size() > 1 ? 1.35f : 1.65f);
+        const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str());
+        dl->AddText(ImGui::GetFont(), size, ImVec2(pt.x - ts.x * 0.5f, pt.y - ts.y * 0.5f),
+                    ImGui::ColorConvertFloat4ToU32(ImVec4(0.05f, 0.05f, 0.08f, color.w)), text.c_str());
+    }
+
+    // Each device: its number, its rune, the picture, name and price of its best reward. The row
+    // under the mouse is found by position, so the list never takes a click from the game.
     void DrawRuneshapeHud() {
+        m_hoveredRuneshape = 0;
         if (!m_s.ShowRuneshapeHud) return;
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
         if (m_runeshapes.empty() && !interactive) return;
-        if (!m_s.LockLevelingHud) {
-            ctx()->Overlay.SetWantsOverlayInput(true);
-        }
+        if (!m_s.LockLevelingHud) ctx()->Overlay.SetWantsOverlayInput(true);
 
         const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
-        const float minChaos = (m_s.RuneshapeMinExalt > 0.f && rates.exaltedInChaos > 0.f)
-            ? (m_s.RuneshapeMinExalt * rates.exaltedInChaos)
-            : 0.f;
-
+        const float minChaos = RuneshapeMinChaos(rates);
         int activeCount = 0;
         float topChaos = 0.f;
+        std::vector<const RuneshapeEntry*> rows;
         for (const auto& rs : m_runeshapes) {
             if (!rs.Device.completed) {
                 ++activeCount;
-                if (rs.BestChaos > topChaos) topChaos = rs.BestChaos;
+                topChaos = (std::max)(topChaos, rs.BestChaos);
             }
+            if (m_s.RuneshapeHideCompleted && rs.Device.completed) continue;
+            if (rs.BestChaos < minChaos && !rs.Device.isUnique) continue;
+            rows.push_back(&rs);
         }
 
-        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                  ImGuiWindowFlags_NoSavedSettings;
-        if (!interactive) {
-            flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
-        }
-
+        if (!interactive) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
         ImGui::SetNextWindowPos(ImVec2(m_s.RuneshapeHudPosX, m_s.RuneshapeHudPosY), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowBgAlpha(m_s.RuneshapeHudAlpha);
 
@@ -3121,21 +3237,17 @@ private:
                               hasDivHit ? ImVec4(1.00f, 0.82f, 0.18f, 0.95f)
                                         : ImVec4(0.35f, 0.78f, 1.00f, 0.80f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, hasDivHit ? 2.0f : 1.2f);
-
         if (ImGui::Begin("##AntiGatekeepRuneshapeHud", nullptr, flags)) {
             if (interactive) {
                 const ImVec2 pos = ImGui::GetWindowPos();
-                if (std::abs(pos.x - m_s.RuneshapeHudPosX) > 1.f || std::abs(pos.y - m_s.RuneshapeHudPosY) > 1.f) {
-                    m_s.RuneshapeHudPosX = pos.x;
-                    m_s.RuneshapeHudPosY = pos.y;
-                }
+                m_s.RuneshapeHudPosX = pos.x;
+                m_s.RuneshapeHudPosY = pos.y;
             }
             ImGui::SetWindowFontScale(m_s.RuneshapeHudScale);
-
             if (m_runeshapes.empty()) {
-                ImGui::TextDisabled("Runeshape HUD (0 in area)");
+                ImGui::TextDisabled("Expedition runes (0 in area)");
             } else {
-                ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.00f, 1.00f), "Runeshapes (%d/%d)",
+                ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.00f, 1.00f), "Expedition runes (%d/%d)",
                                    activeCount, static_cast<int>(m_runeshapes.size()));
                 if (topChaos > 0.f) {
                     ImGui::SameLine();
@@ -3143,87 +3255,14 @@ private:
                                        FormatRuneshapePrice(topChaos, rates).c_str());
                 }
                 ImGui::Separator();
-
-                for (size_t i = 0; i < m_runeshapes.size(); ++i) {
-                    const auto& rs = m_runeshapes[i];
-                    if (m_s.RuneshapeHideCompleted && rs.Device.completed) continue;
-                    if (minChaos > 0.f && rs.BestChaos < minChaos && !rs.Device.isUnique) continue;
-
-                    const ImVec4 dotCol = (rs.Device.color != 0)
-                        ? ImGui::ColorConvertU32ToFloat4(rs.Device.color)
-                        : ImVec4(0.35f, 0.85f, 1.00f, 1.00f);
-                    const float alpha = rs.Device.completed ? 0.40f : 1.00f;
-
-                    ImGui::PushID(static_cast<int>(i));
-                    ImGui::TextColored(ImVec4(dotCol.x, dotCol.y, dotCol.z, alpha), "*");
-                    ImGui::SameLine(0.f, 4.f);
-
-                    std::string rowText = rs.Device.anchorName.empty() ? "Unique" : rs.Device.anchorName;
-                    rowText += " (" + std::to_string(rs.Device.holeCount) + ")";
-                    if (rs.Device.isUnique) rowText += " [U]";
-
-                    std::string bestLabel;
-                    std::string propLabel;
-                    bool propRare = false;
-                    if (!rs.Rewards.empty()) {
-                        const auto& top = rs.Rewards.front();
-                        bestLabel = (top.count > 1 ? (std::to_string(top.count) + "x ") : "") + top.name;
-                        propLabel = top.propagatingRunes;
-                        propRare  = top.propagatingHasRare;
-                    } else {
-                        bestLabel = "No priced reward";
-                    }
-
-                    const std::string priceStr = FormatRuneshapePrice(rs.BestChaos, rates);
-                    const float bestDiv = (rates.divineInChaos > 0.f) ? (rs.BestChaos / rates.divineInChaos) : 0.f;
-                    const float bestEx  = (rates.exaltedInChaos > 0.f) ? (rs.BestChaos / rates.exaltedInChaos) : 0.f;
-                    ImVec4 priceCol = (bestDiv >= 1.0f)
-                        ? ImVec4(1.00f, 0.84f, 0.15f, alpha)
-                        : ((bestEx >= 20.0f) ? ImVec4(0.35f, 0.95f, 0.45f, alpha)
-                                             : ImVec4(0.90f, 0.90f, 0.90f, alpha));
-
-                    const bool expanded = m_expandedRuneshapes.count(rs.Device.entityId) > 0;
-                    const std::string line = rowText + " -> " + bestLabel;
-                    if (interactive) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.92f, 0.92f, 0.96f, alpha));
-                        if (ImGui::Selectable(line.c_str(), expanded, ImGuiSelectableFlags_None, ImVec2(0.f, 0.f))) {
-                            if (expanded) m_expandedRuneshapes.erase(rs.Device.entityId);
-                            else m_expandedRuneshapes.insert(rs.Device.entityId);
-                        }
-                        ImGui::PopStyleColor();
-                    } else {
-                        ImGui::TextColored(ImVec4(0.92f, 0.92f, 0.96f, alpha), "%s", line.c_str());
-                    }
-                    ImGui::SameLine();
-                    ImGui::TextColored(priceCol, "[%s]", priceStr.c_str());
-
-                    if (!propLabel.empty()) {
-                        ImGui::SameLine();
-                        ImGui::TextColored(propRare ? ImVec4(0.82f, 0.45f, 1.00f, alpha)
-                                                    : ImVec4(1.00f, 0.92f, 0.35f, alpha),
-                                           "{%s}", propLabel.c_str());
-                    }
-
-                    if (expanded && rs.Rewards.size() > 1) {
-                        ImGui::Indent(14.f);
-                        const size_t maxShow = (std::min)(rs.Rewards.size(), static_cast<size_t>(8));
-                        for (size_t rIdx = 0; rIdx < maxShow; ++rIdx) {
-                            const auto& rw = rs.Rewards[rIdx];
-                            const std::string rName = (rw.count > 1 ? (std::to_string(rw.count) + "x ") : "") + rw.name;
-                            ImGui::TextColored(ImVec4(0.80f, 0.82f, 0.88f, alpha), "  %s", rName.c_str());
-                            ImGui::SameLine();
-                            ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, alpha), "%s",
-                                               FormatRuneshapePrice(rw.totalChaos, rates).c_str());
-                            if (!rw.propagatingRunes.empty()) {
-                                ImGui::SameLine();
-                                ImGui::TextColored(rw.propagatingHasRare ? ImVec4(0.82f, 0.45f, 1.00f, alpha)
-                                                                         : ImVec4(1.00f, 0.92f, 0.35f, alpha),
-                                                   "{%s}", rw.propagatingRunes.c_str());
-                            }
-                        }
-                        ImGui::Unindent(14.f);
-                    }
-                    ImGui::PopID();
+                float nameWidth = 0.f, priceWidth = 0.f;
+                for (const RuneshapeEntry* rs : rows) {
+                    nameWidth = (std::max)(nameWidth, ImGui::CalcTextSize(RuneshapeRowName(*rs).c_str()).x);
+                    priceWidth = (std::max)(priceWidth,
+                        ImGui::CalcTextSize(FormatRuneshapePrice(rs->BestChaos, rates).c_str()).x);
+                }
+                for (const RuneshapeEntry* rs : rows) {
+                    DrawRuneshapeRow(*rs, rates, nameWidth, priceWidth, interactive);
                 }
             }
         }
@@ -3232,40 +3271,220 @@ private:
         ImGui::PopStyleColor();
     }
 
-    void DrawRuneshapeMapTags(ImDrawList* dl, float playerZ) const {
-        if (!m_s.ShowRuneshapeMapTags || m_runeshapes.empty() || m_runeshapeEntityPos.empty()) return;
-        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
-        const float minChaos = (m_s.RuneshapeMinExalt > 0.f && rates.exaltedInChaos > 0.f)
-            ? (m_s.RuneshapeMinExalt * rates.exaltedInChaos)
-            : 0.f;
-        const ImU32 bgCol = IM_COL32(10, 10, 18, 225);
+    static std::string RuneshapeRowName(const RuneshapeEntry& rs) {
+        std::string name = rs.Rewards.empty() ? "No reward known" : RewardText(rs.Rewards.front());
+        if (rs.Device.isUnique) name += " [U]";
+        return name;
+    }
 
+    // A picture in a square cell of a row, left empty when there is none; moves x to the next cell.
+    static void RowIcon(ImDrawList* dl, float& x, float y, float h, ID3D11ShaderResourceView* icon, float alpha) {
+        if (icon) {
+            dl->AddImage(IconId(icon), ImVec2(x, y), ImVec2(x + h, y + h), ImVec2(0.f, 0.f), ImVec2(1.f, 1.f),
+                         ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)));
+        }
+        x += h + 5.f;
+    }
+
+    void DrawRuneshapeRow(const RuneshapeEntry& rs, const PluginSDK::PriceRates& rates, float nameWidth,
+                          float priceWidth, bool interactive) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float font = ImGui::GetFontSize();
+        const float h = std::floor(font * 1.35f);
+        const float alpha = rs.Device.completed ? 0.40f : 1.f;
+        const float textY = (h - font) * 0.5f;
+        const std::string runes = rs.Rewards.empty() ? std::string() : rs.Rewards.front().propagatingRunes;
+        const bool rare = !rs.Rewards.empty() && rs.Rewards.front().propagatingHasRare;
+
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        float width = 3.f * (h + 5.f) + nameWidth + 12.f + priceWidth;
+        if (!runes.empty()) width += 10.f + ImGui::CalcTextSize(runes.c_str()).x;
+        ImGui::Dummy(ImVec2(width, h));
+
+        const float left = ImGui::GetWindowPos().x, right = left + ImGui::GetWindowWidth();
+        const float gap = ImGui::GetStyle().ItemSpacing.y * 0.5f;
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const bool hovered = mouse.x >= left && mouse.x < right && mouse.y >= at.y - gap && mouse.y < at.y + h + gap;
+        if (hovered) {
+            m_hoveredRuneshape = rs.Device.entityId;
+            m_hoveredRowMin = ImVec2(left, at.y);
+            m_hoveredRowMax = ImVec2(right, at.y + h);
+            dl->AddRectFilled(ImVec2(left + 2.f, at.y - gap), ImVec2(right - 2.f, at.y + h + gap),
+                              IM_COL32(255, 255, 255, 38), 3.f);
+        }
+
+        ImVec4 color = RuneshapeColor(rs, rates);
+        color.w = alpha;
+        const ImU32 colorU32 = ImGui::ColorConvertFloat4ToU32(color);
+        float x = at.x;
+        DrawRuneshapeBadge(dl, ImVec2(x + h * 0.5f, at.y + h * 0.5f), h * 0.44f, rs.Number, color);
+        x += h + 5.f;
+        RowIcon(dl, x, at.y, h, RuneIcon(rs.Device), alpha);
+        RowIcon(dl, x, at.y, h, rs.Rewards.empty() ? nullptr : RewardIcon(rs.Rewards.front()), alpha);
+        dl->AddText(ImVec2(x, at.y + textY), ImGui::ColorConvertFloat4ToU32(ImVec4(0.92f, 0.92f, 0.96f, alpha)),
+                    RuneshapeRowName(rs).c_str());
+        x += nameWidth + 12.f;
+        const std::string price = FormatRuneshapePrice(rs.BestChaos, rates);
+        dl->AddText(ImVec2(x + priceWidth - ImGui::CalcTextSize(price.c_str()).x, at.y + textY), colorU32, price.c_str());
+        x += priceWidth + 10.f;
+        if (!runes.empty()) {
+            dl->AddText(ImVec2(x, at.y + textY),
+                        ImGui::ColorConvertFloat4ToU32(rare ? ImVec4(0.82f, 0.45f, 1.00f, alpha)
+                                                            : ImVec4(1.00f, 0.92f, 0.35f, alpha)), runes.c_str());
+        }
+
+        // With the menu open a click, not a drag of the window, opens the device's other rewards.
+        const bool expanded = m_expandedRuneshapes.count(rs.Device.entityId) > 0;
+        if (interactive && hovered && ImGui::IsWindowHovered() && ImGui::IsMouseReleased(0) &&
+            ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f) {
+            if (expanded) m_expandedRuneshapes.erase(rs.Device.entityId);
+            else m_expandedRuneshapes.insert(rs.Device.entityId);
+        }
+        if (!expanded) return;
+        for (size_t i = 1; i < rs.Rewards.size() && i < 8; ++i) {
+            const auto& reward = rs.Rewards[i];
+            const ImVec2 sub = ImGui::GetCursorScreenPos();
+            const std::string text = RewardText(reward);
+            const float textW = ImGui::CalcTextSize(text.c_str()).x;
+            const std::string other = FormatRuneshapePrice(reward.totalChaos, rates);
+            const float otherW = ImGui::CalcTextSize(other.c_str()).x;
+            const float nameX = sub.x + 3.f * (h + 5.f);
+            const float priceX = nameX + (std::max)(textW, nameWidth) + 12.f + (std::max)(0.f, priceWidth - otherW);
+            ImGui::Dummy(ImVec2(priceX + otherW - sub.x, font));
+            float iconX = sub.x + 2.f * (h + 5.f);
+            RowIcon(dl, iconX, sub.y, font, RewardIcon(reward), alpha);
+            dl->AddText(ImVec2(nameX, sub.y), ImGui::ColorConvertFloat4ToU32(ImVec4(0.75f, 0.77f, 0.83f, alpha)), text.c_str());
+            dl->AddText(ImVec2(priceX, sub.y), ImGui::ColorConvertFloat4ToU32(ImVec4(0.95f, 0.85f, 0.35f, alpha)), other.c_str());
+        }
+    }
+
+    // The game's picture of the device's own rune, which ships with the program.
+    ID3D11ShaderResourceView* RuneIcon(const PluginSDK::Runeshape& device) {
+        // Rows of the game's Expedition2Runes table.
+        static constexpr const char* kRunes[] = {
+            "Fire", "Cold", "Lightning", "Tempest", "Momentum", "Bloodletting", "Stone", "Adaptive", "Arcane",
+            "Toxic", "Electrocuting", "Protective", "Cyclonic", "Vision", "Tidal", "Rebirth", "Prismatic", "Gasp",
+            "Moon", "Celestial", "Opulent", "Rage", "Wisdom", "Sky", "Earth", "Life", "Bond", "Ward", "Soul",
+            "Death", "Oath", "Time", "Power", "Bait",
+        };
+        if (device.anchorRuneIdx < 0 || device.anchorRuneIdx >= static_cast<int>(std::size(kRunes))) return nullptr;
+        return Icon(std::string("Resources/runeshape/runes/") + kRunes[device.anchorRuneIdx] + ".png");
+    }
+
+    // The devices to mark on a map with their places, dearest last, so that the dearer cover the
+    // cheaper; the one under the mouse in the list comes after them all.
+    std::vector<std::pair<const RuneshapeEntry*, RuneshapePos>> RuneshapeMarkers(const PluginSDK::PriceRates& rates) const {
+        std::vector<std::pair<const RuneshapeEntry*, RuneshapePos>> out;
+        const float minChaos = RuneshapeMinChaos(rates);
         for (const auto& rs : m_runeshapes) {
-            if (rs.Device.completed) continue;
-            if (minChaos > 0.f && rs.BestChaos < minChaos && !rs.Device.isUnique) continue;
-            const auto it = m_runeshapeEntityPos.find(rs.Device.entityId);
-            if (it == m_runeshapeEntityPos.end()) continue;
+            const bool hovered = rs.Device.entityId == m_hoveredRuneshape;
+            if (!hovered && (rs.Device.completed || (rs.BestChaos < minChaos && !rs.Device.isUnique))) continue;
+            const auto it = m_runeshapePos.find(rs.Device.entityId);
+            if (it != m_runeshapePos.end()) out.emplace_back(&rs, it->second);
+        }
+        std::reverse(out.begin(), out.end());
+        std::stable_partition(out.begin(), out.end(),
+            [&](const auto& m) { return m.first->Device.entityId != m_hoveredRuneshape; });
+        return out;
+    }
 
+    // A line from the row under the mouse to its marker, with a pulsing ring around the marker.
+    void PointAtRuneshape(ImDrawList* dl, const ImVec2& pt, float r, ImU32 color) const {
+        const bool toRight = pt.x > (m_hoveredRowMin.x + m_hoveredRowMax.x) * 0.5f;
+        const ImVec2 from(toRight ? m_hoveredRowMax.x : m_hoveredRowMin.x, (m_hoveredRowMin.y + m_hoveredRowMax.y) * 0.5f);
+        dl->AddLine(from, pt, IM_COL32(0, 0, 0, 190), 4.5f);
+        dl->AddLine(from, pt, color, 2.f);
+        const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 6.f);
+        dl->AddCircle(pt, r + 5.f + 5.f * pulse, IM_COL32(0, 0, 0, 200), 32, 5.f);
+        dl->AddCircle(pt, r + 5.f + 5.f * pulse, color, 32, 2.5f);
+    }
+
+    // Number, picture and price of each best reward; the name too for the row under the mouse.
+    void DrawRuneshapesOnMap(ImDrawList* dl, float playerZ) {
+        if (!m_s.ShowRuneshapeMapTags && !m_hoveredRuneshape) return;
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        for (const auto& [rs, pos] : RuneshapeMarkers(rates)) {
+            const bool hovered = rs->Device.entityId == m_hoveredRuneshape;
+            if (!hovered && !m_s.ShowRuneshapeMapTags) continue;
             float sx = 0.f, sy = 0.f;
-            if (!ctx()->Render.GridToLargeMap(it->second.GridX, it->second.GridY,
-                                              it->second.TerrainZ - playerZ, sx, sy)) continue;
+            if (!ctx()->Render.GridToLargeMap(pos.GridX, pos.GridY, pos.TerrainZ - playerZ, sx, sy)) continue;
+            const ImVec4 color = RuneshapeColor(*rs, rates);
+            const ImU32 col = ImGui::ColorConvertFloat4ToU32(color);
+            const float r = (hovered ? 13.f : 10.f) * m_s.RuneshapeHudScale;
+            if (hovered) PointAtRuneshape(dl, ImVec2(sx, sy), r, col);
+            DrawRuneshapeBadge(dl, ImVec2(sx, sy), r, rs->Number, color);
 
-            std::string tag = rs.Device.anchorName.empty() ? "RS" : rs.Device.anchorName;
-            if (!rs.Rewards.empty()) {
-                const auto& top = rs.Rewards.front();
-                tag = (top.count > 1 ? (std::to_string(top.count) + "x ") : "") + top.name +
-                      " (" + FormatRuneshapePrice(rs.BestChaos, rates) + ")";
+            if (!hovered && rs->BestChaos <= 0.f) continue;
+            std::string text = FormatRuneshapePrice(rs->BestChaos, rates);
+            if (hovered) text = RuneshapeRowName(*rs) + "  " + text;
+            ID3D11ShaderResourceView* icon = rs->Rewards.empty() ? nullptr : RewardIcon(rs->Rewards.front());
+            const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
+            const float iconW = icon ? ts.y + 7.f : 0.f;
+            const ImVec2 tp(sx - (ts.x + iconW) * 0.5f, sy + r + 6.f);
+            dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 2.f), ImVec2(tp.x + iconW + ts.x + 4.f, tp.y + ts.y + 2.f),
+                              IM_COL32(10, 10, 18, 225), 3.f);
+            if (icon) {
+                dl->AddImage(IconId(icon), ImVec2(tp.x, tp.y - 1.f), ImVec2(tp.x + ts.y + 2.f, tp.y + ts.y + 1.f));
             }
-            const float bestDiv = (rates.divineInChaos > 0.f) ? (rs.BestChaos / rates.divineInChaos) : 0.f;
-            const ImU32 txtCol = (bestDiv >= 1.0f) ? IM_COL32(255, 215, 40, 255)
-                                                   : IM_COL32(115, 230, 255, 255);
-            const ImVec2 ts = ImGui::CalcTextSize(tag.c_str());
-            const ImVec2 tp(sx - ts.x * 0.5f, sy - ts.y - m_s.DotRadius - 6.f);
-            dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 2.f),
-                              ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 2.f), bgCol, 3.f);
-            dl->AddRect(ImVec2(tp.x - 4.f, tp.y - 2.f),
-                        ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 2.f), txtCol, 3.f, 0, 1.0f);
-            dl->AddText(tp, txtCol, tag.c_str());
+            dl->AddText(ImVec2(tp.x + iconW, tp.y), col, text.c_str());
+        }
+    }
+
+    // Corner minimap: number and price inside its frame. The row under the mouse is pointed at even
+    // when its device lies outside, from the edge of the frame on that side.
+    void DrawRuneshapesOnMinimap() const {
+        if ((!m_s.ShowRuneshapeMinimap && !m_hoveredRuneshape) || m_runeshapes.empty()) return;
+        const PluginSDK::MapTransform t = ctx()->Render.GetMiniMapTransform();
+        if (!t.IsVisible || m_miniMapHalf.x <= 0.f || m_miniMapHalf.y <= 0.f) return;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
+        if (!dl || !player.IsValid) return;
+        const bool largeMapOpen = ctx()->Render.GetLargeMapTransform().IsVisible;
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        const float scale = m_s.RuneshapeHudScale;
+        for (const auto& [rs, pos] : RuneshapeMarkers(rates)) {
+            const bool hovered = rs->Device.entityId == m_hoveredRuneshape;
+            if (!hovered && !m_s.ShowRuneshapeMinimap) continue;
+            float sx = 0.f, sy = 0.f;
+            if (!ctx()->Render.GridToMiniMap(pos.GridX, pos.GridY, pos.TerrainZ - player.TerrainHeight, sx, sy)) continue;
+            const float r = (hovered ? 10.f : 7.5f) * scale;
+            const float dx = sx - t.CenterX, dy = sy - t.CenterY;
+            const float over = (std::max)(std::abs(dx) / m_miniMapHalf.x, std::abs(dy) / m_miniMapHalf.y);
+            if (over > 1.f) {
+                if (!hovered) continue;
+                sx = t.CenterX + dx / over;
+                sy = t.CenterY + dy / over;
+            }
+            const ImVec4 color = RuneshapeColor(*rs, rates);
+            const ImU32 col = ImGui::ColorConvertFloat4ToU32(color);
+            if (hovered && !largeMapOpen) PointAtRuneshape(dl, ImVec2(sx, sy), r, col);
+            DrawRuneshapeBadge(dl, ImVec2(sx, sy), r, rs->Number, color);
+            if (rs->BestChaos <= 0.f) continue;
+            const std::string price = FormatRuneshapePrice(rs->BestChaos, rates);
+            const float size = ImGui::GetFontSize() * 0.8f * scale;
+            const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, price.c_str());
+            const ImVec2 tp(sx - ts.x * 0.5f, sy + r + 2.f);
+            dl->AddRectFilled(ImVec2(tp.x - 2.f, tp.y), ImVec2(tp.x + ts.x + 2.f, tp.y + ts.y),
+                              IM_COL32(10, 10, 18, 200), 2.f);
+            dl->AddText(ImGui::GetFont(), size, tp, col, price.c_str());
+        }
+    }
+
+    // Every rune device the host knows, with its place and what each reward's price and picture are.
+    void DumpRuneshapes(std::ostream& out) {
+        const auto devices = ctx()->Runeshape.Runeshapes();
+        out << "\n=== RUNE DEVICES (" << devices.size() << ") ===\n";
+        for (const auto& d : devices) {
+            out << "id=" << d.entityId << " rune=" << d.anchorName << " runeIdx=" << d.anchorRuneIdx
+                << " holes=" << d.holeCount << " unique=" << d.isUnique << " completed=" << d.completed;
+            const auto pos = m_runeshapePos.find(d.entityId);
+            if (pos != m_runeshapePos.end()) out << " grid=(" << pos->second.GridX << "," << pos->second.GridY << ")\n";
+            else out << " grid=unknown\n";
+            for (const auto& reward : ctx()->Runeshape.Rewards(d.entityId)) {
+                out << "    " << reward.count << "x " << reward.name << " chaos=" << reward.totalChaos
+                    << " priced=" << reward.priced << " runes=" << reward.propagatingRunes
+                    << " icon=" << ctx()->Prices.LookupPrice(reward.name).iconPath << "\n";
+            }
         }
     }
 
@@ -3605,7 +3824,15 @@ private:
     std::chrono::steady_clock::time_point m_lastWispProbe{};
     std::vector<PluginSDK::Entity>        m_expeditions;
     std::vector<RuneshapeEntry>           m_runeshapes;
-    std::unordered_map<uint64_t, RuneshapePos> m_runeshapeEntityPos;
+    std::unordered_map<uint64_t, RuneshapePos> m_runeshapePos;
+    std::unordered_map<uint64_t, std::vector<PluginSDK::RuneshapeReward>> m_runeshapeRewards;
+    std::unordered_map<std::string, IconPath> m_rewardIconPaths;
+    std::unordered_map<std::string, IconSlot> m_icons;
+    int                                   m_iconFrame = -1;
+    std::chrono::steady_clock::time_point m_lastRuneshapeScan{};
+    uint64_t                              m_hoveredRuneshape = 0;
+    ImVec2                                m_hoveredRowMin{ 0.f, 0.f };
+    ImVec2                                m_hoveredRowMax{ 0.f, 0.f };
     std::unordered_set<uint64_t>          m_expandedRuneshapes;
     std::unordered_map<std::string, float> m_radarRuneWeights;
     ExpPlan::Result                       m_expPlan;
