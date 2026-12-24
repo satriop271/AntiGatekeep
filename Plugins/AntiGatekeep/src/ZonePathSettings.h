@@ -79,6 +79,8 @@ struct ZonePathSettings {
     bool  ShowRuneshapeMinimap   = true;
     bool  RuneshapeHudMinimized  = false;
     bool  RuneshapeListsFolded   = false;   // the reward lists, unless clicked open
+    int   OverlayHoldKey         = 0;      // Windows key code; 0 = none
+    bool  OverlayHoldShows       = false;  // held it shows the overlay, else it hides it
     int   RuneshapeMinimizeKey   = 0x77;   // Windows key code, F8; 0 = none
     bool  RuneshapeHideCompleted = false;
     int   RuneshapeCurrency      = 0;      // 0=Auto (Div/Ex), 1=Div, 2=Ex, 3=Chaos
@@ -277,6 +279,8 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowRuneshapeMinimap\": "   << (ShowRuneshapeMinimap   ? "true" : "false") << ",\n";
     out << "  \"RuneshapeHudMinimized\": "  << (RuneshapeHudMinimized  ? "true" : "false") << ",\n";
     out << "  \"RuneshapeListsFolded\": "   << (RuneshapeListsFolded   ? "true" : "false") << ",\n";
+    out << "  \"OverlayHoldKey\": "         << OverlayHoldKey << ",\n";
+    out << "  \"OverlayHoldShows\": "       << (OverlayHoldShows ? "true" : "false") << ",\n";
     out << "  \"RuneshapeMinimizeKey\": "   << RuneshapeMinimizeKey << ",\n";
     out << "  \"RuneshapeHideCompleted\": " << (RuneshapeHideCompleted ? "true" : "false") << ",\n";
     out << "  \"RuneshapeCurrency\": "      << RuneshapeCurrency << ",\n";
@@ -519,6 +523,10 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
                 float keyF = static_cast<float>(RuneshapeMinimizeKey);
                 readFloat("RuneshapeMinimizeKey", 0.0f, 254.0f, keyF);
                 RuneshapeMinimizeKey = static_cast<int>(keyF);
+                float holdF = static_cast<float>(OverlayHoldKey);
+                readFloat("OverlayHoldKey", 0.0f, 254.0f, holdF);
+                OverlayHoldKey = static_cast<int>(holdF);
+                OverlayHoldShows = readBool("OverlayHoldShows", OverlayHoldShows);
             }
             readFloat("RuneshapeMinExalt", 0.0f, 10000.0f, RuneshapeMinExalt);
             readFloat("RuneshapeHudScale", 0.6f, 2.5f, RuneshapeHudScale);

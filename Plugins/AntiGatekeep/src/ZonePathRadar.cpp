@@ -162,6 +162,10 @@ public:
         // Keep Leveling HUD, Status Mini-HUD, League HUD, and Runeshape HUD updated even when large map is closed.
         RefreshAreaNameIfNeeded(gridChanged);
         RefreshRuneshapes(gridChanged);
+        if (OverlayHidden()) {
+            UpdateHidden();
+            return;
+        }
         DrawLevelingHud();
         DrawStatusMiniHud();
         DrawLeagueRewardHud();
@@ -3352,14 +3356,39 @@ private:
     }
 
     // The settings tab is waiting for a new key; closing the tab ends that.
-    bool CapturingRuneshapeKey() const {
-        return m_runeKeyCapture &&
-               std::chrono::steady_clock::now() - m_runeKeyCaptureDrawn < std::chrono::milliseconds(500);
+    bool CapturingKey() const {
+        return m_keyCapture && std::chrono::steady_clock::now() - m_keyCaptureDrawn < std::chrono::milliseconds(500);
+    }
+
+    // Whether the key that is held to hide or to show the overlay hides it now. Set to show, the
+    // overlay also stays while the menu is open, to see what the settings do.
+    bool OverlayHidden() const {
+        if (m_s.OverlayHoldKey == 0 || CapturingKey()) return false;
+        const bool held = ctx()->Game.IsForeground() && (GetAsyncKeyState(m_s.OverlayHoldKey) & 0x8000) != 0;
+        return m_s.OverlayHoldShows ? !held && !ctx()->Game.IsMenuVisible() : held;
+    }
+
+    // What must go on while nothing is drawn: wisps and explosives are only seen near the player.
+    void UpdateHidden() {
+        ctx()->Overlay.SetWantsOverlayInput(false);
+        m_hoveredRuneshape = 0;
+        m_runeTitle.Held = false;
+        m_strongboxTitle.Held = false;
+        CheckVendorWindowAndApplyRegex();
+        RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
+        if (m_isTownOrHideout || ZonePath::WildcardMatch(m_areaId, "*ChayulaLeague*") ||
+            ZonePath::WildcardMatch(m_areaId, "*Fortress*")) return;
+        if (m_s.ShowWisps || m_s.ShowStrongboxes) {
+            LoadWispIconsOnce();
+            if (m_s.ShowStrongboxes) UpdateStrongboxes();
+            UpdateWisps();
+        }
+        if (m_s.ShowExpeditionPlanner) UpdateExpeditionPlan();
     }
 
     // One toggle per press, and only while the game is in front.
     void ToggleRuneshapesOnHotkey() {
-        if (m_s.RuneshapeMinimizeKey == 0 || CapturingRuneshapeKey()) return;
+        if (m_s.RuneshapeMinimizeKey == 0 || CapturingKey()) return;
         const bool down = (GetAsyncKeyState(m_s.RuneshapeMinimizeKey) & 0x8000) != 0;
         if (down && !m_runeKeyWasDown && ctx()->Game.IsForeground()) ToggleRuneshapesMinimized();
         m_runeKeyWasDown = down;
@@ -3367,6 +3396,8 @@ private:
 
     static std::string KeyName(int vk) {
         if (vk == 0) return "-";
+        if (vk == VK_XBUTTON1) return "Mouse 4";
+        if (vk == VK_XBUTTON2) return "Mouse 5";
         UINT scan = MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC_EX);
         LONG lp = static_cast<LONG>((scan & 0xFF) << 16);
         const bool navigation = vk >= VK_PRIOR && vk <= VK_DOWN;
@@ -3380,38 +3411,51 @@ private:
         return name;
     }
 
-    // A button naming the key; click it, then press the new one. Esc keeps the old key. Mouse
-    // buttons and the bare Shift, Ctrl, Alt and Windows keys are not taken.
-    void DrawRuneshapeHotkeySetting() {
-        const auto now = std::chrono::steady_clock::now();
-        if (!CapturingRuneshapeKey()) m_runeKeyCapture = false;
-        const std::string label = (m_runeKeyCapture ? std::string(I18n::Tr("settings_press_key"))
-                                                    : KeyName(m_s.RuneshapeMinimizeKey)) + "###runeshape_key";
-        if (ImGui::Button(label.c_str())) m_runeKeyCapture = true;
-        if (m_runeKeyCapture) {
-            m_runeKeyCaptureDrawn = now;
-            for (int vk = VK_BACK; vk < 0xFF; ++vk) {
-                if ((vk >= VK_SHIFT && vk <= VK_MENU) || (vk >= VK_LSHIFT && vk <= VK_RMENU) ||
-                    vk == VK_LWIN || vk == VK_RWIN) continue;
+    // A button naming the key; click it, then press the new one. Esc keeps the old key. A key to hold
+    // can also be Shift, Ctrl, Alt or a side button of the mouse.
+    void DrawKeySetting(const char* text, int* key, bool toHold) {
+        ImGui::PushID(key);
+        if (!CapturingKey()) m_keyCapture = nullptr;
+        const std::string label = (m_keyCapture == key ? std::string(I18n::Tr("settings_press_key")) : KeyName(*key)) + "###key";
+        if (ImGui::Button(label.c_str())) {
+            m_keyCapture = key;
+            m_keyCaptureDrawn = std::chrono::steady_clock::now();
+        }
+        if (m_keyCapture == key) {
+            m_keyCaptureDrawn = std::chrono::steady_clock::now();
+            for (int vk = VK_XBUTTON1; vk < 0xFF; ++vk) {
+                if ((vk >= VK_SHIFT && vk <= VK_MENU) || vk == VK_LWIN || vk == VK_RWIN) continue;
+                if (!toHold && (vk < VK_BACK || (vk >= VK_LSHIFT && vk <= VK_RMENU))) continue;
                 if ((GetAsyncKeyState(vk) & 0x8000) == 0) continue;
                 if (vk != VK_ESCAPE) {
-                    m_s.RuneshapeMinimizeKey = vk;
+                    *key = vk;
                     m_runeKeyWasDown = true;   // this press is not a toggle yet
                     m_s.Save(DirectoryPath());
                 }
-                m_runeKeyCapture = false;
+                m_keyCapture = nullptr;
                 break;
             }
         }
         ImGui::SameLine();
-        ImGui::BeginDisabled(m_s.RuneshapeMinimizeKey == 0 || m_runeKeyCapture);
+        ImGui::BeginDisabled(*key == 0 || m_keyCapture == key);
         if (ImGui::Button(I18n::TrId("settings_clear_key"))) {
-            m_s.RuneshapeMinimizeKey = 0;
+            *key = 0;
             m_s.Save(DirectoryPath());
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::TextUnformatted(I18n::Tr("settings_runeshape_minimize_key"));
+        ImGui::TextUnformatted(text);
+        ImGui::PopID();
+    }
+
+    // Everything the plugin draws, while one key is held.
+    void DrawOverlayKeySettings() {
+        Ui::Section(I18n::Tr("sec_overlay_key"));
+        DrawKeySetting(I18n::Tr("settings_overlay_key"), &m_s.OverlayHoldKey, true);
+        ImGui::BeginDisabled(m_s.OverlayHoldKey == 0);
+        if (ImGui::RadioButton(I18n::TrId("settings_overlay_hold_hides"), !m_s.OverlayHoldShows)) m_s.OverlayHoldShows = false;
+        if (ImGui::RadioButton(I18n::TrId("settings_overlay_hold_shows"), m_s.OverlayHoldShows)) m_s.OverlayHoldShows = true;
+        ImGui::EndDisabled();
     }
 
     // A small box before the heading: minus while the list is open, plus while it is minimized.
@@ -4869,7 +4913,7 @@ private:
         Ui::Switch(I18n::TrId("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized);
         if (Ui::Switch(I18n::TrId("settings_runeshape_folded"), &m_s.RuneshapeListsFolded)) m_toggledRuneshapes.clear();
         Ui::Switch(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
-        DrawRuneshapeHotkeySetting();
+        DrawKeySetting(I18n::Tr("settings_runeshape_minimize_key"), &m_s.RuneshapeMinimizeKey, false);
         Ui::Slider(I18n::TrId("settings_runeshape_scale"), &m_s.RuneshapeHudScale, 0.6f, 2.0f, "%.2f");
         Ui::Slider(I18n::TrId("settings_runeshape_alpha"), &m_s.RuneshapeHudAlpha, 0.10f, 1.0f, "%.2f");
         ImGui::EndDisabled();
@@ -5033,6 +5077,7 @@ private:
     }
 
     void DrawToolsTab() {
+        DrawOverlayKeySettings();
         Ui::Section(I18n::Tr("sec_league_hud"));
         Ui::Switch(I18n::TrId("settings_show_league_hud"), &m_s.ShowLeagueHud);
         ImGui::BeginDisabled(!m_s.ShowLeagueHud);
@@ -5352,8 +5397,8 @@ private:
     std::chrono::steady_clock::time_point m_lastRuneshapeScan{};
     uint64_t                              m_hoveredRuneshape = 0;
     bool                                  m_runeKeyWasDown = false;
-    bool                                  m_runeKeyCapture = false;
-    std::chrono::steady_clock::time_point m_runeKeyCaptureDrawn{};
+    const int*                            m_keyCapture = nullptr;     // the setting that waits for a key
+    std::chrono::steady_clock::time_point m_keyCaptureDrawn{};
     HudTitle                              m_runeTitle;
     HudTitle                              m_strongboxTitle;
     ImVec2                                m_hoveredRowMin{ 0.f, 0.f };
