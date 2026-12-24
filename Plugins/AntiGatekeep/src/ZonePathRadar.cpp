@@ -3338,11 +3338,11 @@ private:
 
     // One rune slot; dark while its rune is not known. The rune in the gold border carries on.
     void RuneCell(ImDrawList* dl, float& x, float y, float h, int rune, bool golden, float fade) {
-        const ImVec2 min(x + 1.f, y + 1.f), max(x + h - 1.f, y + h - 1.f);
+        const ImVec2 from(x + 1.f, y + 1.f), to(x + h - 1.f, y + h - 1.f);
         const ImU32 white = ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, fade));
-        dl->AddRectFilled(min, max, IM_COL32(12, 14, 20, 200), 2.f);
-        if (auto* icon = RuneIconByRow(rune)) dl->AddImage(IconId(icon), min, max, ImVec2(0.f, 0.f), ImVec2(1.f, 1.f), white);
-        if (golden) dl->AddRect(min, max, ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 0.82f, 0.24f, fade)), 2.f, 0, 1.5f);
+        dl->AddRectFilled(from, to, IM_COL32(12, 14, 20, 200), 2.f);
+        if (auto* icon = RuneIconByRow(rune)) dl->AddImage(IconId(icon), from, to, ImVec2(0.f, 0.f), ImVec2(1.f, 1.f), white);
+        if (golden) dl->AddRect(from, to, ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 0.82f, 0.24f, fade)), 2.f, 0, 1.5f);
         x += h + 1.f;
     }
 
