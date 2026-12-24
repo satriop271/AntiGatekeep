@@ -501,4 +501,110 @@ private:
     bool               m_running = false;
 };
 
+// What is new since the route was planned.
+struct Change {
+    bool   HasRoute = false;
+    bool   Searching = false;
+    bool   OffRoute = false;     // an explosive placed elsewhere, taken back, or another detonator
+    bool   JustPlaced = false;   // an explosive on the marked point
+    bool   Settings = false;     // weights or limits
+    bool   Targets = false;      // targets found, gone or worth something else
+    bool   Rerolled = false;     // a Remnant got other runes
+    bool   Settled = false;      // the player has reached the site or placed an explosive
+    float  SinceLast = 0.f;      // seconds since the last search began
+};
+
+enum class Replan { No, IfBetter, Yes };
+
+// The route holds still while the player walks. New targets count when the next explosive is placed.
+// On the way to the site they are looked at now and then, and change the route only for a better one;
+// so does a reroll at any time.
+inline Replan Decide(const Change& c) {
+    if (c.OffRoute || c.Settings) return Replan::Yes;
+    if (c.Rerolled && !c.Searching) return c.HasRoute ? Replan::IfBetter : Replan::Yes;
+    if (!c.Targets) return Replan::No;
+    if (c.JustPlaced) return Replan::Yes;
+    if (c.Searching) return Replan::No;
+    if (!c.HasRoute) return c.SinceLast >= 1.f ? Replan::Yes : Replan::No;
+    return !c.Settled && c.SinceLast >= 4.f ? Replan::IfBetter : Replan::No;
+}
+
+// Whether the route shown stays although a search over newer targets has finished: it must still
+// have all its targets, and the new one must not be clearly better.
+inline bool KeepRoute(const std::vector<Bomb>& route, const std::vector<Node>& nodes, float score, const Solver& found) {
+    for (const Bomb& b : route) {
+        for (const size_t row : b.Hits) {
+            const Node& old = nodes[row];
+            const bool there = std::any_of(found.In().Nodes.begin(), found.In().Nodes.end(), [&](const Node& n) {
+                return std::fabs(n.X - old.X) < 1.f && std::fabs(n.Y - old.Y) < 1.f;
+            });
+            if (!there) return false;
+        }
+        for (const Node& n : found.In().Nodes) {
+            if (n.Never && std::hypot(n.X - b.X, n.Y - b.Y) <= found.In().BlastRadius) return false;
+        }
+    }
+    return found.Best().Score <= score * 1.1f;
+}
+
+// Forgets the explosives that were taken back. `known` has every explosive placed, by id; `listed` and
+// `before` are the ids the game lists now and listed a moment ago. The game drops far objects from its
+// list, so one that is missing counts as gone only beside the player. And it takes back the one placed
+// last, so an earlier one stays known while a later one is there.
+// Returns whether any explosive is gone from beside the player.
+template <class Known, class Ids>
+bool ForgetTakenBack(Known& known, const Ids& listed, const Ids& before, float playerX, float playerY, bool still) {
+    const auto gone = [&](const auto& entry) {
+        if (listed.count(entry.first)) return false;
+        const float away = std::hypot(entry.second.X - playerX, entry.second.Y - playerY);
+        return away < 80.f || (still && away < 120.f && before.count(entry.first));
+    };
+    const bool any = std::any_of(known.begin(), known.end(), gone);
+    while (!known.empty()) {
+        const auto last = std::max_element(known.begin(), known.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        if (!gone(*last)) break;
+        known.erase(last);
+    }
+    return any;
+}
+
+// The game's own "explosives left" number, set against the explosives seen on the ground. It gives
+// the total, and tells an explosive taken back from one that is only out of sight.
+class ChargeCounter {
+public:
+    int  Total() const { return m_total; }          // 0 until the number is trusted
+    bool Trusted() const { return m_total > 0; }
+    void Reset() { *this = {}; }
+
+    // `placed`: explosives thought to be on the ground, `estimate`: the total worked out from the map.
+    // Returns how many of them can be there, or -1 for no change.
+    int Observe(int left, int placed, int estimate) {
+        if (left + placed == estimate) m_total = estimate;
+        if (!Trusted()) {
+            if (m_sum == left + placed && m_left != left) {
+                m_total = m_sum;                    // it went along with an explosive
+            } else if (m_sum != left + placed) {
+                m_sum = left + placed;
+                m_left = left;
+            }
+            return -1;
+        }
+        const int there = m_total - left;
+        if (there < 0) { Reset(); return -1; }
+        // The number and the explosive do not change in the same moment: wait for a second look.
+        const int off = there == placed ? 0 : there;
+        const bool again = there != placed && m_off == there && m_offSeen;
+        m_offSeen = there != placed;
+        m_off = off;
+        return again ? there : -1;
+    }
+
+private:
+    int  m_total = 0;
+    int  m_sum = -1;
+    int  m_left = -1;
+    int  m_off = 0;
+    bool m_offSeen = false;
+};
+
 } // namespace ExpPlan

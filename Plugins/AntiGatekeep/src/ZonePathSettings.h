@@ -78,6 +78,9 @@ struct ZonePathSettings {
     bool  ShowRuneshapeMapTags   = true;
     bool  ShowRuneshapeMinimap   = true;
     bool  RuneshapeHudMinimized  = false;
+    bool  RuneshapeListsFolded   = false;   // the reward lists, unless clicked open
+    int   OverlayHoldKey         = 0;      // Windows key code; 0 = none
+    bool  OverlayHoldShows       = false;  // held it shows the overlay, else it hides it
     int   RuneshapeMinimizeKey   = 0x77;   // Windows key code, F8; 0 = none
     bool  RuneshapeHideCompleted = false;
     int   RuneshapeCurrency      = 0;      // 0=Auto (Div/Ex), 1=Div, 2=Ex, 3=Chaos
@@ -89,6 +92,7 @@ struct ZonePathSettings {
 
     bool  ShowExpeditionPlanner  = true;
     bool  ShowExpWorldRing       = true;
+    bool  ShowExpMinimapNext     = true;
     bool  ExpAutoScaleMods       = true;
     int   ExpCharges             = 5;
     int   ExpGrandCharges        = 15;
@@ -100,8 +104,6 @@ struct ZonePathSettings {
     bool  ExpBiggestLast         = false;
     bool  ShowExpRuneWindow      = true;
     bool  ShowExpGoldFrame       = true;
-    float ExpRuneWindowPosX      = 1340.f;
-    float ExpRuneWindowPosY      = 420.f;
     float ExpWeightRemnant       = 60.f;     // 0 ignores a target, 100 always goes for it
     float ExpWeightChest         = 40.f;
     float ExpWeightChestCurrency = 45.f;
@@ -276,6 +278,9 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowRuneshapeMapTags\": "   << (ShowRuneshapeMapTags   ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeMinimap\": "   << (ShowRuneshapeMinimap   ? "true" : "false") << ",\n";
     out << "  \"RuneshapeHudMinimized\": "  << (RuneshapeHudMinimized  ? "true" : "false") << ",\n";
+    out << "  \"RuneshapeListsFolded\": "   << (RuneshapeListsFolded   ? "true" : "false") << ",\n";
+    out << "  \"OverlayHoldKey\": "         << OverlayHoldKey << ",\n";
+    out << "  \"OverlayHoldShows\": "       << (OverlayHoldShows ? "true" : "false") << ",\n";
     out << "  \"RuneshapeMinimizeKey\": "   << RuneshapeMinimizeKey << ",\n";
     out << "  \"RuneshapeHideCompleted\": " << (RuneshapeHideCompleted ? "true" : "false") << ",\n";
     out << "  \"RuneshapeCurrency\": "      << RuneshapeCurrency << ",\n";
@@ -286,12 +291,12 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"RuneshapeHudPosY\": "       << RuneshapeHudPosY << ",\n";
     out << "  \"ShowExpeditionPlanner\": "  << (ShowExpeditionPlanner ? "true" : "false") << ",\n";
     out << "  \"ShowExpWorldRing\": "       << (ShowExpWorldRing      ? "true" : "false") << ",\n";
+    out << "  \"ShowExpMinimapNext\": "     << (ShowExpMinimapNext    ? "true" : "false") << ",\n";
     out << "  \"ExpAutoScaleMods\": "       << (ExpAutoScaleMods      ? "true" : "false") << ",\n";
     out << "  \"ExpCharges\": "             << ExpCharges << ",\n";
     out << "  \"ExpGrandCharges\": "        << ExpGrandCharges << ",\n";
     for (const auto& [key, value] : std::initializer_list<std::pair<const char*, float>>{
              { "ExpPlaceRange", ExpPlaceRange }, { "ExpBlastSize", ExpBlastSize }, { "ExpTargetRadius", ExpTargetRadius },
-             { "ExpRuneWindowPosX", ExpRuneWindowPosX }, { "ExpRuneWindowPosY", ExpRuneWindowPosY },
              { "ExpWeightRemnant", ExpWeightRemnant }, { "ExpWeightChest", ExpWeightChest },
              { "ExpWeightChestCurrency", ExpWeightChestCurrency }, { "ExpWeightChestRare", ExpWeightChestRare },
              { "ExpWeightLogbook", ExpWeightLogbook }, { "ExpWeightStrongbox", ExpWeightStrongbox }, { "ExpWeightElite", ExpWeightElite },
@@ -440,9 +445,11 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);
             ShowRuneshapeMinimap   = readBool("ShowRuneshapeMinimap", ShowRuneshapeMinimap);
             RuneshapeHudMinimized  = readBool("RuneshapeHudMinimized", RuneshapeHudMinimized);
+            RuneshapeListsFolded   = readBool("RuneshapeListsFolded", RuneshapeListsFolded);
             RuneshapeHideCompleted = readBool("RuneshapeHideCompleted", RuneshapeHideCompleted);
             ShowExpeditionPlanner  = readBool("ShowExpeditionPlanner", ShowExpeditionPlanner);
             ShowExpWorldRing       = readBool("ShowExpWorldRing", ShowExpWorldRing);
+            ShowExpMinimapNext     = readBool("ShowExpMinimapNext", ShowExpMinimapNext);
             ExpAutoScaleMods       = readBool("ExpAutoScaleMods", ExpAutoScaleMods);
             ExpPrioritizeExpensive = readBool("ExpPrioritizeExpensive", ExpPrioritizeExpensive);
             ExpBiggestLast         = readBool("ExpBiggestLast", ExpBiggestLast);
@@ -516,6 +523,10 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
                 float keyF = static_cast<float>(RuneshapeMinimizeKey);
                 readFloat("RuneshapeMinimizeKey", 0.0f, 254.0f, keyF);
                 RuneshapeMinimizeKey = static_cast<int>(keyF);
+                float holdF = static_cast<float>(OverlayHoldKey);
+                readFloat("OverlayHoldKey", 0.0f, 254.0f, holdF);
+                OverlayHoldKey = static_cast<int>(holdF);
+                OverlayHoldShows = readBool("OverlayHoldShows", OverlayHoldShows);
             }
             readFloat("RuneshapeMinExalt", 0.0f, 10000.0f, RuneshapeMinExalt);
             readFloat("RuneshapeHudScale", 0.6f, 2.5f, RuneshapeHudScale);
@@ -533,8 +544,6 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("ExpPlaceRange", 40.0f, 260.0f, ExpPlaceRange);
             readFloat("ExpBlastSize", 10.0f, 120.0f, ExpBlastSize);
             readFloat("ExpTargetRadius", 100.0f, 1000.0f, ExpTargetRadius);
-            readFloat("ExpRuneWindowPosX", 0.0f, 7680.0f, ExpRuneWindowPosX);
-            readFloat("ExpRuneWindowPosY", 0.0f, 4320.0f, ExpRuneWindowPosY);
             readFloat("ExpWeightRemnant", 0.0f, 100.0f, ExpWeightRemnant);
             readFloat("ExpWeightChest", 0.0f, 100.0f, ExpWeightChest);
             readFloat("ExpWeightStrongbox", 0.0f, 100.0f, ExpWeightStrongbox);
