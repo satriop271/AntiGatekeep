@@ -68,7 +68,7 @@ inline uint64_t RuneMask(std::string_view names) {
     return mask;
 }
 
-enum class Kind { Monster, Elite, Chest, Strongbox, Relic, Remnant, Other };
+enum class Kind { Monster, Elite, Chest, ChestCurrency, ChestRare, Strongbox, Logbook, Relic, Remnant, Other };
 
 struct Node {
     float       X = 0.f;
@@ -76,7 +76,9 @@ struct Node {
     float       Z = 0.f;
     Kind        Type = Kind::Other;
     float       Value = 0.f;       // for unearthing it at all; below 0 it is avoided
+    bool        Never = false;     // no planned blast may touch it
     float       Receives = 0.f;    // share of the carried runes' transfer weights it adds
+    float       Size = 0.f;        // rune slots of a Remnant
     uint64_t    Carries = 0;       // glowing runes it passes on to later explosives
     uint64_t    EntityId = 0;
     std::string Label;
@@ -90,6 +92,7 @@ struct Input {
     float             BlastRadius = 0.f;
     float             Margin = 0.f;       // planned blasts count as this much smaller: nobody hits a point exactly
     std::vector<Node> Nodes;
+    int               Last = -1;          // row of a target to finish on, if it can be reached
     std::vector<std::pair<float, float>> Placed;   // in order; the first is the first explosive
     float             Transfer[64] = {};           // weight of each rune on what comes after it
     std::function<bool(float, float)> CanPlace;    // empty = anywhere
@@ -133,6 +136,33 @@ inline Box TagSpot(float x, float y, float w, float h, const std::vector<Box>& t
     return at(kDirs[0], 6.f);
 }
 
+// The largest group of monsters: the Remnant with the most rune slots, so waves, or
+// without any Remnant the flag with the most flags around it. -1 when there is none in reach.
+inline int BiggestPack(const Input& in) {
+    const float reach = in.PlaceDist * static_cast<float>(in.Charges);
+    int best = -1;
+    float bestSize = 0.f;
+    bool remnant = false;
+    for (size_t i = 0; i < in.Nodes.size(); ++i) {
+        const Node& n = in.Nodes[i];
+        if (n.Value <= 0.f || std::hypot(n.X - in.StartX, n.Y - in.StartY) > reach) continue;
+        const bool isRemnant = n.Type == Kind::Remnant;
+        if (!isRemnant && (remnant || (n.Type != Kind::Monster && n.Type != Kind::Elite))) continue;
+        float size = 0.f;
+        for (const Node& o : in.Nodes) {
+            if (o.Type != Kind::Monster && o.Type != Kind::Elite) continue;
+            if (std::hypot(o.X - n.X, o.Y - n.Y) <= in.BlastRadius) size += 1.f;
+        }
+        if (isRemnant) size += n.Size * 100.f;
+        if (best < 0 || (isRemnant && !remnant) || size > bestSize) {
+            best = static_cast<int>(i);
+            bestSize = size;
+            remnant = remnant || isRemnant;
+        }
+    }
+    return best;
+}
+
 class Solver {
 public:
     static constexpr size_t kMaxNodes = 512;
@@ -170,6 +200,7 @@ public:
             start.X = x;
             start.Y = y;
         }
+        if (m_in.Last >= static_cast<int>(m_in.Nodes.size()) || (m_in.Last >= 0 && start.Hit[m_in.Last])) m_in.Last = -1;
         BuildPoints(start);
         m_start = start;
         m_pass = 0;
@@ -194,6 +225,7 @@ public:
 private:
     static constexpr size_t kBeam = 150;
     static constexpr size_t kPerState = 24;
+    static constexpr float  kLastBonus = 1500.f;
     // The search runs once for each: how strongly far targets pull at the route. No one value is
     // best on every map.
     static constexpr float  kPulls[] = { 0.3f, 0.12f, 0.05f };
@@ -232,6 +264,11 @@ private:
     void AddPoint(float x, float y, std::unordered_map<uint64_t, std::vector<int>>& cells) {
         if (m_in.CanPlace && !m_in.CanPlace(x, y)) return;
         const Cover covers = CoverAt(x, y, PlannedRadius());
+        // Placed a little off, or measured a little short, the blast must still miss it.
+        const float clear = m_in.BlastRadius + m_in.Margin;
+        for (const Node& n : m_in.Nodes) {
+            if (n.Never && std::hypot(n.X - x, n.Y - y) <= clear) return;
+        }
         // Two points of one 16-cell square that catch the same targets are as good as one.
         constexpr float kCell = 16.f;
         const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(std::floor(x / kCell))) << 32) |
@@ -304,6 +341,7 @@ private:
         for (const uint16_t i : p.Hits) {
             if (s.Hit[i]) continue;
             gain += m_in.Nodes[i].Value + m_in.Nodes[i].Receives * carried;
+            if (static_cast<int>(i) == m_in.Last) gain += kLastBonus;
             if (runes) *runes |= m_in.Nodes[i].Carries;
         }
         return gain;
@@ -320,7 +358,8 @@ private:
             if (s.Hit[i] || n.Value <= 0.f) continue;
             const float d = std::hypot(n.X - s.X, n.Y - s.Y);
             if (d >= reach) continue;
-            sum += (n.Value + n.Receives * carried) * (1.f - d / reach);
+            const float last = static_cast<int>(i) == m_in.Last ? kLastBonus : 0.f;
+            sum += (n.Value + last + n.Receives * carried) * (1.f - d / reach);
         }
         return sum * kPulls[m_pass];
     }
@@ -358,6 +397,15 @@ private:
             n.Hit |= p.Covers;
             // A hair for shorter routes among equals.
             n.Rank = n.Score + Pull(n, stepsLeft) - 0.0005f * std::hypot(p.X - s.X, p.Y - s.Y);
+            // A route that has reached its last target ends there.
+            if (m_in.Last >= 0 && !s.Hit[m_in.Last] && n.Hit[m_in.Last]) {
+                if (n.Score > m_result.Score + 0.01f) {
+                    m_result.Score = n.Score;
+                    m_arena.push_back({ n.Point, n.Arena });
+                    m_bestArena = static_cast<int>(m_arena.size()) - 1;
+                }
+                continue;
+            }
             m_next.push_back(std::move(n));
         }
     }

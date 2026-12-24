@@ -52,6 +52,7 @@ public:
             return;
         }
         m_s.Load(DirectoryPath());
+        if (!m_s.ExpWeightsKnown) m_s.ImportExpeditionProfile(DirectoryPath());
         m_guide.Load(DirectoryPath(), m_s.GuideFile);
         if (m_guide.Loaded()) m_s.GuideFile = m_guide.ActiveGuideFile();
         LoadTimerState();
@@ -3586,6 +3587,7 @@ private:
         float         Y = 0.f;
         float         Z = 0.f;
         std::string   Model;   // the marker's model file, which tells its kind
+        std::vector<std::string> Mods;   // of a relic
     };
 
     struct ExpPoint {
@@ -3652,9 +3654,11 @@ private:
     static ExpPlan::Kind ExpKindOfModel(const std::string& model) {
         auto has = [&](const char* word) { return model.find(word) != std::string::npos; };
         if (has("strongbox")) return ExpPlan::Kind::Strongbox;
-        if (has("chest") || has("currency") || has("waystone") || has("sealed")) return ExpPlan::Kind::Chest;
+        if (has("logbook")) return ExpPlan::Kind::Logbook;
+        if (has("currency")) return has("rare") ? ExpPlan::Kind::ChestRare : ExpPlan::Kind::ChestCurrency;
+        if (has("chest") || has("waystone") || has("sealed")) return ExpPlan::Kind::Chest;
         if (has("elite")) return ExpPlan::Kind::Elite;
-        if (has("logbook") || has("boss") || has("cave") || has("entrance")) return ExpPlan::Kind::Other;
+        if (has("boss") || has("cave") || has("entrance")) return ExpPlan::Kind::Other;
         return ExpPlan::Kind::Monster;
     }
 
@@ -3699,9 +3703,17 @@ private:
 
                 ExpPlan::Kind kind = ExpPlan::Kind::Monster;
                 std::string model;
+                std::vector<std::string> mods;
                 const auto known = m_expMarks.find(e.Id);
                 if (e.EntityType == PluginSDK::EntityType::ExpeditionRemnant || has("expeditionrelic")) {
                     kind = ExpPlan::Kind::Relic;
+                    if (known != m_expMarks.end()) mods = known->second.Mods;
+                    if (mods.empty() && e.Components.OMP) {
+                        for (const auto& mod : ctx()->Components.EnumerateMonsterMods(e.Components.OMP)) {
+                            mods.push_back(mod.Id);
+                            m_s.ExpRelicMods.try_emplace(mod.Id, 0.f);   // gives it a slider
+                        }
+                    }
                 } else if (has("subareaentrance")) {
                     kind = ExpPlan::Kind::Other;
                 } else if (marker) {
@@ -3716,12 +3728,13 @@ private:
                     }
                 } else if (type == PluginSDK::EntityType::Chest && !has("shatterable")) {
                     if (e.IsChestOpened) continue;
-                    kind = has("strongbox") ? ExpPlan::Kind::Strongbox : ExpPlan::Kind::Chest;
+                    kind = ExpKindOfModel(path);
+                    if (kind == ExpPlan::Kind::Monster || kind == ExpPlan::Kind::Other) kind = ExpPlan::Kind::Chest;
                 } else {
                     continue;
                 }
                 seen.insert(e.Id);
-                m_expMarks[e.Id] = { kind, e.GridPositionX, e.GridPositionY, e.TerrainHeight, std::move(model) };
+                m_expMarks[e.Id] = { kind, e.GridPositionX, e.GridPositionY, e.TerrainHeight, std::move(model), std::move(mods) };
             }
         }
         if (player.IsValid) {
@@ -3888,7 +3901,8 @@ private:
             n.Value = ExpTargetValue(m_s.ExpWeightRemnant) + recipe.Value + (recipe.Expensive ? 2000.f : 0.f);
             // A Remnant with more slots brings more waves, so it gains more from what is carried to it.
             const float slots = static_cast<float>((std::max)(1, rs.Device.holeCount));
-            n.Receives = m_s.ExpBiggestLast ? std::clamp(slots / 4.f, 0.5f, 3.f) : 1.f;
+            n.Receives = std::clamp(slots / 4.f, 0.5f, 3.f);
+            n.Size = slots;
             n.Carries = recipe.Runes;
             n.EntityId = rs.Device.entityId;
             in.Nodes.push_back(std::move(n));
@@ -3904,12 +3918,25 @@ private:
             switch (mark.Kind) {
                 case ExpPlan::Kind::Chest:     n.Value = ExpTargetValue(m_s.ExpWeightChest); break;
                 case ExpPlan::Kind::Strongbox: n.Value = ExpTargetValue(m_s.ExpWeightStrongbox); break;
-                case ExpPlan::Kind::Relic:     n.Value = ExpTargetValue(m_s.ExpWeightRelic); break;
+                case ExpPlan::Kind::ChestCurrency: n.Value = ExpTargetValue(m_s.ExpWeightChestCurrency); break;
+                case ExpPlan::Kind::ChestRare: n.Value = ExpTargetValue(m_s.ExpWeightChestRare); break;
+                case ExpPlan::Kind::Logbook:   n.Value = ExpTargetValue(m_s.ExpWeightLogbook); break;
+                case ExpPlan::Kind::Relic: {
+                    n.Value = m_s.ExpWeightRelic;
+                    for (const auto& mod : mark.Mods) {
+                        const auto weight = m_s.ExpRelicMods.find(mod);
+                        if (weight == m_s.ExpRelicMods.end()) continue;
+                        n.Value += weight->second;
+                        n.Never = n.Never || weight->second <= -100.f;
+                    }
+                    if (m_s.ExpWeightRelic <= -100.f) n.Never = true;
+                    break;
+                }
                 case ExpPlan::Kind::Other:     n.Value = ExpTargetValue(m_s.ExpWeightOther); break;
                 case ExpPlan::Kind::Elite:     n.Value = ExpTargetValue(m_s.ExpWeightElite); n.Receives = 0.2f; break;
                 default:                       n.Value = ExpTargetValue(m_s.ExpWeightMonster); n.Receives = 0.1f; break;
             }
-            if (n.Value == 0.f) continue;
+            if (n.Value == 0.f && !n.Never) continue;
             // The same marker can be listed awake and asleep under two ids.
             const bool twin = std::any_of(in.Nodes.begin(), in.Nodes.end(), [&](const ExpPlan::Node& o) {
                 return std::fabs(o.X - n.X) < 1.f && std::fabs(o.Y - n.Y) < 1.f;
@@ -3951,12 +3978,14 @@ private:
             mix(static_cast<uint64_t>(static_cast<int64_t>(n.Value * 8.f)));
             mix(static_cast<uint64_t>(n.Receives * 64.f));
             mix(n.Carries);
+            mix(n.Never);
         }
         for (int r = 0; r < ExpPlan::kRuneCount; ++r) mix(static_cast<uint64_t>(in.Transfer[r] * 8.f));
         mix(static_cast<uint64_t>(in.PlaceDist * 8.f));
         mix(static_cast<uint64_t>(in.BlastRadius * 8.f));
         mix(static_cast<uint64_t>(m_expEffCharges));
         mix(m_expStart.Id);
+        mix(m_s.ExpBiggestLast);
 
         if (!moved && sig == m_expSignature) return;
         m_expSignature = sig;
@@ -3966,6 +3995,7 @@ private:
             m_expSignature = sig;
             return;
         }
+        if (m_s.ExpBiggestLast) in.Last = ExpPlan::BiggestPack(in);
         if (m_walkable.Valid()) {
             in.CanPlace = [this](float x, float y) {
                 return ZonePath::IsCellWalkable(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(),
@@ -4215,33 +4245,70 @@ private:
         ImGui::SliderFloat(I18n::TrId("settings_exp_blast_radius"), &m_s.ExpBlastSize, 10.f, 120.f, "%.1f");
         ImGui::SliderFloat(I18n::TrId("settings_exp_target_radius"), &m_s.ExpTargetRadius, 100.f, 1000.f, "%.0f");
 
+        if (ImGui::Button(I18n::TrId("settings_exp_import"))) {
+            m_expImportFailed = !m_s.ImportExpeditionProfile(DirectoryPath());
+        }
+        if (m_expImportFailed) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("Configs/radar/expedition.json could not be read");
+        } else if (!m_s.ExpProfileName.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", m_s.ExpProfileName.c_str());
+        }
         if (ImGui::TreeNode(I18n::TrId("settings_exp_target_weights"))) {
             ImGui::SliderFloat(I18n::TrId("settings_exp_w_remnant"),   &m_s.ExpWeightRemnant,   0.f, 100.f, "%.0f");
             ImGui::SliderFloat(I18n::TrId("settings_exp_w_chest"),     &m_s.ExpWeightChest,     0.f, 100.f, "%.0f");
+            ImGui::SliderFloat(I18n::TrId("settings_exp_w_currency"),  &m_s.ExpWeightChestCurrency, 0.f, 100.f, "%.0f");
+            ImGui::SliderFloat(I18n::TrId("settings_exp_w_rare"),      &m_s.ExpWeightChestRare, 0.f, 100.f, "%.0f");
+            ImGui::SliderFloat(I18n::TrId("settings_exp_w_logbook"),   &m_s.ExpWeightLogbook,   0.f, 100.f, "%.0f");
             ImGui::SliderFloat(I18n::TrId("settings_exp_w_strongbox"), &m_s.ExpWeightStrongbox, 0.f, 100.f, "%.0f");
             ImGui::SliderFloat(I18n::TrId("settings_exp_w_elite"),     &m_s.ExpWeightElite,     0.f, 100.f, "%.0f");
             ImGui::SliderFloat(I18n::TrId("settings_exp_w_monster"),   &m_s.ExpWeightMonster,   0.f, 100.f, "%.0f");
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_relic"),     &m_s.ExpWeightRelic,  -100.f, 100.f, "%.0f");
             ImGui::SliderFloat(I18n::TrId("settings_exp_w_other"),     &m_s.ExpWeightOther,     0.f, 100.f, "%.0f");
             ImGui::TreePop();
         }
-        if (ImGui::TreeNode(I18n::TrId("settings_exp_rune_weights"))) {
-            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
-                ImGui::SliderFloat(ExpPlan::kRunes[r], &m_s.ExpRuneWeights[r], 0.f, 100.f, "%.0f");
+        if (ImGui::TreeNode(I18n::TrId("settings_exp_relic_weights"))) {
+            ImGui::TextWrapped("%s", I18n::Tr("settings_exp_relic_hint"));
+            ImGui::SliderFloat(I18n::TrId("settings_exp_w_relic"), &m_s.ExpWeightRelic, -100.f, 100.f, "%.0f");
+            for (auto& [mod, weight] : m_s.ExpRelicMods) {
+                std::string name = mod;
+                if (name.rfind("ExpeditionRelic", 0) == 0) name.erase(0, 15);
+                ImGui::SliderFloat((name + "##relic_" + mod).c_str(), &weight, -100.f, 100.f, "%.0f");
             }
             ImGui::TreePop();
         }
-        if (ImGui::TreeNode(I18n::TrId("settings_exp_transfer_weights"))) {
+        if (ImGui::TreeNode(I18n::TrId("settings_exp_rune_weights"))) {
             ImGui::TextWrapped("%s", I18n::Tr("settings_exp_transfer_hint"));
-            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
-                const bool follows = m_s.ExpTransferWeights[r] < 0.f;
-                float shown = ExpTransferWeight(r);
-                if (follows) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
-                if (ImGui::SliderFloat((std::string(ExpPlan::kRunes[r]) + "##transfer").c_str(), &shown, 0.f, 100.f, "%.0f")) {
-                    m_s.ExpTransferWeights[r] = shown;
+            if (ImGui::BeginTable("##exp_runes", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+                ImGui::TableSetupColumn("##icon");
+                ImGui::TableSetupColumn("##rune");
+                ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_weight"), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_transfer"), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+                const float size = ImGui::GetFrameHeight();
+                for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                    ImGui::PushID(r);
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    if (ID3D11ShaderResourceView* icon = RuneIconByRow(r)) ImGui::Image(IconId(icon), ImVec2(size, size));
+                    else ImGui::Dummy(ImVec2(size, size));
+                    ImGui::TableNextColumn();
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(ExpPlan::kRunes[r]);
+                    ImGui::TableNextColumn();
+                    ImGui::SetNextItemWidth(-1.f);
+                    ImGui::SliderFloat("##weight", &m_s.ExpRuneWeights[r], 0.f, 100.f, "%.0f");
+                    ImGui::TableNextColumn();
+                    const bool follows = m_s.ExpTransferWeights[r] < 0.f;
+                    float shown = ExpTransferWeight(r);
+                    if (follows) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+                    ImGui::SetNextItemWidth(-1.f);
+                    if (ImGui::SliderFloat("##transfer", &shown, 0.f, 100.f, "%.0f")) m_s.ExpTransferWeights[r] = shown;
+                    if (follows) ImGui::PopStyleVar();
+                    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) m_s.ExpTransferWeights[r] = -1.f;
+                    ImGui::PopID();
                 }
-                if (follows) ImGui::PopStyleVar();
-                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) m_s.ExpTransferWeights[r] = -1.f;
+                ImGui::EndTable();
             }
             ImGui::TreePop();
         }
@@ -4264,6 +4331,42 @@ private:
                 if (b.NewRunes >> r & 1) out << ExpPlan::kRunes[r] << " ";
             }
             out << "\n";
+        }
+        // Where the game keeps the explosives' number, distance and radius is not known yet: write down
+        // the state of the Expedition's own objects and every number the game shows on screen.
+        for (const auto type : { PluginSDK::EntityType::Renderable, PluginSDK::EntityType::OtherImportant,
+                                 PluginSDK::EntityType::Unidentified, PluginSDK::EntityType::ExpeditionRemnant }) {
+            for (const auto& e : ctx()->Game.GetSnapshot(type).Entities) {
+                const std::string path = AsciiLower(e.Path);
+                if (path.find("expeditiondetonator") == std::string::npos && path.find("expeditionexplosive") == std::string::npos &&
+                    path.find("expeditionplacement") == std::string::npos && path.find("expeditionrelic") == std::string::npos) continue;
+                out << "object " << path << " id=" << e.Id << " grid=(" << e.GridPositionX << "," << e.GridPositionY << ") states:";
+                for (const auto& [name, value] : ReadNamedStates(e)) out << " " << name << "=" << value;
+                if (e.Components.HasStats()) {
+                    out << " stats:";
+                    for (const auto& st : ctx()->Components.EnumerateStats(e.Components.Stats)) out << " " << st.Key << "=" << st.Value;
+                }
+                if (e.Components.OMP) {
+                    out << " mods:";
+                    for (const auto& mod : ctx()->Components.EnumerateMonsterMods(e.Components.OMP)) out << " " << mod.Id;
+                }
+                out << "\n";
+            }
+        }
+        std::vector<std::pair<uintptr_t, int>> queue{ { ctx()->Ui.GetGameUiRoot(), 0 } };
+        for (size_t at = 0; at < queue.size() && at < 6000; ++at) {
+            const auto [node, depth] = queue[at];
+            if (!node || !ctx()->Ui.IsVisible(node)) continue;
+            const std::string text = ctx()->Ui.GetStringId(node);
+            if (!text.empty() && text.size() <= 7 && text.find_first_not_of("0123456789/ ") == std::string::npos) {
+                std::string names;
+                uintptr_t up = node;
+                for (int k = 0; k < 5 && up; ++k, up = ctx()->Ui.Read(up).ParentAddress) names += "<" + ctx()->Ui.GetControlName(up);
+                float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+                ctx()->Ui.ComputeScreenRect(node, x, y, w, h);
+                out << "number '" << text << "' depth=" << depth << " at=(" << x << "," << y << ") " << names << "\n";
+            }
+            if (depth < 14) for (const uintptr_t child : ctx()->Ui.GetChildren(node)) queue.push_back({ child, depth + 1 });
         }
         std::unordered_map<std::string, int> models;
         for (const auto& [id, m] : m_expMarks) ++models[std::to_string(static_cast<int>(m.Kind)) + " " + m.Model];
@@ -4350,6 +4453,7 @@ private:
     size_t                                m_expPlacedAtPlan = 0;
     uint64_t                              m_expSignature = 0;
     bool                                  m_expOutdated = false;
+    bool                                  m_expImportFailed = false;
     std::string                           m_expStatus;
     uintptr_t                             m_expFrameRow = 0;
     std::chrono::steady_clock::time_point m_lastExpFrameRead{};

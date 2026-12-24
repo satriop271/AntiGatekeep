@@ -6,9 +6,12 @@
 #pragma once
 
 #include "ExpeditionPlanner.h"
+#include "ExpeditionProfile.h"
 
 #include <array>
 #include <initializer_list>
+#include <iterator>
+#include <map>
 #include <utility>
 #include <imgui.h>
 
@@ -94,13 +97,16 @@ struct ZonePathSettings {
     float ExpTargetRadius        = 350.f;    // normal maps only
     float ExpMinDivPriority      = 0.5f;
     bool  ExpPrioritizeExpensive = true;
-    bool  ExpBiggestLast         = true;
+    bool  ExpBiggestLast         = false;
     bool  ShowExpRuneWindow      = true;
     bool  ShowExpGoldFrame       = true;
     float ExpRuneWindowPosX      = 1340.f;
     float ExpRuneWindowPosY      = 420.f;
     float ExpWeightRemnant       = 60.f;     // 0 ignores a target, 100 always goes for it
     float ExpWeightChest         = 40.f;
+    float ExpWeightChestCurrency = 45.f;
+    float ExpWeightChestRare     = 60.f;
+    float ExpWeightLogbook       = 40.f;
     float ExpWeightStrongbox     = 60.f;
     float ExpWeightElite         = 15.f;
     float ExpWeightMonster       = 5.f;
@@ -108,6 +114,42 @@ struct ZonePathSettings {
     float ExpWeightOther         = 30.f;
     std::array<float, ExpPlan::kRuneCount> ExpRuneWeights     = DefaultRuneWeights();
     std::array<float, ExpPlan::kRuneCount> ExpTransferWeights = DefaultTransferWeights();  // -1 = as the rune weight
+
+    std::map<std::string, float> ExpRelicMods;   // by the game's modifier id; -100 = never blast such a relic
+    bool        ExpWeightsKnown  = false;        // false until weights were saved or taken over once
+    std::string ExpProfileName;                  // PoeFixer's profile they came from
+
+    // Takes over the profile in use in PoeFixer's own Expedition planner.
+    bool ImportExpeditionProfile(const std::filesystem::path& directory) {
+        std::ifstream in(directory.parent_path().parent_path() / "Configs" / "radar" / "expedition.json");
+        if (!in.is_open()) return false;
+        const std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto profile = ExpProfile::Parse(json);
+        if (!profile) return false;
+        for (const auto& [name, weight] : profile->RuneWeights) {
+            if (const int r = ExpPlan::RuneIndex(name); r >= 0) ExpRuneWeights[r] = std::clamp(weight, 0.f, 100.f);
+        }
+        ExpTransferWeights.fill(-1.f);
+        for (const auto& [name, weight] : profile->TransferWeights) {
+            if (const int r = ExpPlan::RuneIndex(name); r >= 0) ExpTransferWeights[r] = std::clamp(weight, 0.f, 100.f);
+        }
+        const std::pair<const char*, float*> types[] = {
+            { "RewardChestCurrencyRare", &ExpWeightChestRare }, { "RewardChestCurrency", &ExpWeightChestCurrency },
+            { "Logbook", &ExpWeightLogbook }, { "Strongbox", &ExpWeightStrongbox } };
+        for (const auto& [name, target] : types) {
+            const auto it = profile->TypeWeights.find(name);
+            if (it != profile->TypeWeights.end()) *target = std::clamp(it->second, 0.f, 100.f);
+        }
+        ExpRelicMods.clear();
+        for (const auto& [mod, weight] : profile->RelicMods) ExpRelicMods[mod] = std::clamp(weight, -100.f, 100.f);
+        if (profile->PriceBoost) ExpPrioritizeExpensive = *profile->PriceBoost;
+        if (profile->PriceBoostMinDiv) ExpMinDivPriority = std::clamp(*profile->PriceBoostMinDiv, 0.f, 50.f);
+        if (profile->FinaleBias) ExpBiggestLast = *profile->FinaleBias > 0.f;
+        if (profile->NormalTargetRadius) ExpTargetRadius = std::clamp(*profile->NormalTargetRadius, 100.f, 1000.f);
+        ExpProfileName = profile->Name;
+        ExpWeightsKnown = true;
+        return true;
+    }
 
     static std::array<float, ExpPlan::kRuneCount> DefaultRuneWeights() {
         std::array<float, ExpPlan::kRuneCount> w{};
@@ -251,7 +293,8 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
              { "ExpPlaceRange", ExpPlaceRange }, { "ExpBlastSize", ExpBlastSize }, { "ExpTargetRadius", ExpTargetRadius },
              { "ExpRuneWindowPosX", ExpRuneWindowPosX }, { "ExpRuneWindowPosY", ExpRuneWindowPosY },
              { "ExpWeightRemnant", ExpWeightRemnant }, { "ExpWeightChest", ExpWeightChest },
-             { "ExpWeightStrongbox", ExpWeightStrongbox }, { "ExpWeightElite", ExpWeightElite },
+             { "ExpWeightChestCurrency", ExpWeightChestCurrency }, { "ExpWeightChestRare", ExpWeightChestRare },
+             { "ExpWeightLogbook", ExpWeightLogbook }, { "ExpWeightStrongbox", ExpWeightStrongbox }, { "ExpWeightElite", ExpWeightElite },
              { "ExpWeightMonster", ExpWeightMonster }, { "ExpWeightRelic", ExpWeightRelic },
              { "ExpWeightOther", ExpWeightOther } }) {
         out << "  \"" << key << "\": " << value << ",\n";
@@ -261,6 +304,11 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
              { "ShowExpRuneWindow", ShowExpRuneWindow }, { "ShowExpGoldFrame", ShowExpGoldFrame } }) {
         out << "  \"" << key << "\": " << (value ? "true" : "false") << ",\n";
     }
+    out << "  \"ExpRelicMods\": {";
+    for (auto it = ExpRelicMods.begin(); it != ExpRelicMods.end(); ++it) {
+        out << (it == ExpRelicMods.begin() ? "" : ", ") << "\"" << it->first << "\": " << it->second;
+    }
+    out << "},\n";
     for (const auto& [key, list] : { std::pair{ "ExpRuneWeights", &ExpRuneWeights },
                                      std::pair{ "ExpTransferWeights", &ExpTransferWeights } }) {
         out << "  \"" << key << "\": [";
@@ -490,6 +538,11 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("ExpWeightRemnant", 0.0f, 100.0f, ExpWeightRemnant);
             readFloat("ExpWeightChest", 0.0f, 100.0f, ExpWeightChest);
             readFloat("ExpWeightStrongbox", 0.0f, 100.0f, ExpWeightStrongbox);
+            readFloat("ExpWeightChestCurrency", 0.0f, 100.0f, ExpWeightChestCurrency);
+            readFloat("ExpWeightChestRare", 0.0f, 100.0f, ExpWeightChestRare);
+            readFloat("ExpWeightLogbook", 0.0f, 100.0f, ExpWeightLogbook);
+            if (const auto mods = ExpProfile::Value(content, "ExpRelicMods"); !mods.empty()) ExpRelicMods = ExpProfile::Numbers(mods);
+            ExpWeightsKnown = content.find("\"ExpRuneWeights\"") != std::string::npos;
             readFloat("ExpWeightElite", 0.0f, 100.0f, ExpWeightElite);
             readFloat("ExpWeightMonster", 0.0f, 100.0f, ExpWeightMonster);
             readFloat("ExpWeightRelic", -100.0f, 100.0f, ExpWeightRelic);
