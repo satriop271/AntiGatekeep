@@ -87,6 +87,7 @@ struct Input {
     int               Charges = 0;        // still to place
     float             PlaceDist = 0.f;
     float             BlastRadius = 0.f;
+    float             Margin = 0.f;       // planned blasts count as this much smaller: nobody hits a point exactly
     std::vector<Node> Nodes;
     std::vector<std::pair<float, float>> Placed;   // in order; the first is the first explosive
     float             Transfer[64] = {};           // weight of each rune on what comes after it
@@ -137,7 +138,7 @@ public:
         start.X = m_in.StartX;
         start.Y = m_in.StartY;
         for (const auto& [x, y] : m_in.Placed) {
-            const Cover fresh = CoverAt(x, y) & ~start.Hit;
+            const Cover fresh = CoverAt(x, y, m_in.BlastRadius) & ~start.Hit;
             for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
                 if (fresh[i]) start.Runes |= m_in.Nodes[i].Carries;
             }
@@ -188,9 +189,11 @@ private:
     };
     struct Link { int Point = -1; int Parent = -1; };
 
-    Cover CoverAt(float x, float y) const {
+    float PlannedRadius() const { return (std::max)(1.f, m_in.BlastRadius - m_in.Margin); }
+
+    Cover CoverAt(float x, float y, float radius) const {
         Cover c;
-        const float r2 = m_in.BlastRadius * m_in.BlastRadius;
+        const float r2 = radius * radius;
         for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
             const float dx = m_in.Nodes[i].X - x, dy = m_in.Nodes[i].Y - y;
             if (dx * dx + dy * dy <= r2) c.set(i);
@@ -200,7 +203,7 @@ private:
 
     void AddPoint(float x, float y, std::unordered_map<uint64_t, std::vector<int>>& cells) {
         if (m_in.CanPlace && !m_in.CanPlace(x, y)) return;
-        Cover covers = CoverAt(x, y);
+        const Cover covers = CoverAt(x, y, PlannedRadius());
         // Two points of one 16-cell square that catch the same targets are as good as one.
         constexpr float kCell = 16.f;
         const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(std::floor(x / kCell))) << 32) |
@@ -228,8 +231,8 @@ private:
     // catch, and on a coarse lattice for the steps between groups.
     void BuildPoints(const State& start) {
         std::unordered_map<uint64_t, std::vector<int>> cells;
-        const float reach = m_in.PlaceDist * static_cast<float>(m_in.Charges) + m_in.BlastRadius;
-        const float r = m_in.BlastRadius * 0.98f;
+        const float reach = m_in.PlaceDist * static_cast<float>(m_in.Charges) + PlannedRadius();
+        const float r = PlannedRadius() * 0.98f;
         auto inReach = [&](const Node& n) { return std::hypot(n.X - start.X, n.Y - start.Y) <= reach; };
 
         float minX = start.X, maxX = start.X, minY = start.Y, maxY = start.Y;
@@ -281,7 +284,7 @@ private:
     // How much is still waiting around a point, so that a route walks towards far groups.
     float Pull(const State& s, int stepsLeft) const {
         if (stepsLeft <= 0) return 0.f;
-        const float reach = m_in.PlaceDist * static_cast<float>(stepsLeft) + m_in.BlastRadius;
+        const float reach = m_in.PlaceDist * static_cast<float>(stepsLeft) + PlannedRadius();
         const float carried = CarriedWeight(s.Runes);
         float sum = 0.f;
         for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
@@ -366,7 +369,7 @@ private:
         std::reverse(route.begin(), route.end());
         State s;
         for (const auto& [x, y] : m_in.Placed) {
-            const Cover fresh = CoverAt(x, y) & ~s.Hit;
+            const Cover fresh = CoverAt(x, y, m_in.BlastRadius) & ~s.Hit;
             for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
                 if (fresh[i]) s.Runes |= m_in.Nodes[i].Carries;
             }

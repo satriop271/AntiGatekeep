@@ -3865,6 +3865,7 @@ private:
         in.StartY      = m_expStart.Y;
         in.PlaceDist   = m_expEffPlaceDist;
         in.BlastRadius = m_expEffBlastRadius;
+        in.Margin      = m_expEffBlastRadius * 0.1f;
         in.Charges     = m_expEffCharges - static_cast<int>(m_expPlaced.size());
         for (const auto& p : m_expPlaced) in.Placed.push_back({ p.X, p.Y });
         for (int r = 0; r < ExpPlan::kRuneCount; ++r) in.Transfer[r] = ExpTransferWeight(r);
@@ -3924,7 +3925,11 @@ private:
         const size_t expected = m_expPlacedAtPlan + m_expDone;
         if (!moved && placed == expected + 1 && m_expDone < m_expBombs.size()) {
             const auto& next = m_expBombs[m_expDone];
-            if (std::hypot(m_expPlaced.back().X - next.X, m_expPlaced.back().Y - next.Y) <= m_expEffBlastRadius * 0.3f) {
+            const ExpPoint& last = m_expPlaced.back();
+            const bool catchesAll = std::all_of(next.Hits.begin(), next.Hits.end(), [&](size_t row) {
+                return std::hypot(m_expNodes[row].X - last.X, m_expNodes[row].Y - last.Y) <= m_expEffBlastRadius;
+            });
+            if (catchesAll && std::hypot(last.X - next.X, last.Y - next.Y) <= m_expEffBlastRadius * 0.3f) {
                 ++m_expDone;
             } else {
                 moved = true;
