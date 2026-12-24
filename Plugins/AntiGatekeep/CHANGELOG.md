@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.0
+
+**New**
+- One Expedition window with the route and every Remnant's possible rewards, in lists that fold.
+- Suggested reward: marked in green in the game's own Runeshape Combinations list, with the reason beside it. If the first choice is not in the list, the best one that is listed is suggested.
+- A pointer to the next explosive on both maps, and an explanation of the ring colors.
+- The windows can be dragged by their title while playing.
+- Choose the currency that prices are shown in, on the Planner tab too.
+- A key to hold that hides the overlay, or shows it only while held (Tools tab, none set by default).
+
+**Changed**
+- The route stays still while you walk. It is worked out again after you place an explosive, or when settings change.
+- Placed explosives stay counted however far you walk, and an undone one is taken off. The number left is read from the game where possible.
+- "Prioritize expensive" weighs rewards by their price instead of giving all of them the same bonus.
+- A Remnant rerolled with Liquid Verisium gets its new rewards.
+
+**Good to know**
+- The suggested reward, the hold key and the reroll handling have not been fully tested in game yet.
+
 ## 1.1.0
 
 **New**
