@@ -89,6 +89,7 @@ public:
         m_rituals.clear();
         m_abysses.clear();
         m_breaches.clear();
+        RequestWispScan(false);
         m_wispAreas.clear();
         m_seenDeliShards.clear();
         m_expeditions.clear();
@@ -430,6 +431,8 @@ public:
         DrawRuneshapeHud();
         CheckVendorWindowAndApplyRegex();
 
+        RequestWispScan(m_s.ShowWisps && !m_isTownOrHideout);
+
         // Hide pathing lines in town/hideout.
         if (m_isTownOrHideout) return;
 
@@ -463,7 +466,7 @@ public:
         m_waypoints.clear();
         m_checkpoints.clear();
         if (m_s.DrawTransitions || m_s.DrawPathLines) {
-            PluginSDK::Snapshot part = ctx()->Game.GetSnapshot(PluginSDK::EntityType::AreaTransition);
+            PluginSDK::Snapshot part = ActiveSnapshot(PluginSDK::EntityType::AreaTransition);
             player = std::move(part.Player);
             m_transitions = std::move(part.Entities);
         } else {
@@ -501,7 +504,7 @@ public:
                 dst.push_back(std::move(e));
             };
             auto scanType = [&](PluginSDK::EntityType et) {
-                PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+                PluginSDK::Snapshot s = ActiveSnapshot(et);
                 for (auto& e : s.Entities) {
                     if (!e.IsValid) continue;
                     if (!rsIds.empty()) {
@@ -1354,7 +1357,7 @@ private:
 
     void DrawMonsterRadar(ImDrawList* dl, float playerZ) {
         if (!m_s.ShowRareMonsters && !m_s.ShowUniqueMonsters && !m_s.ShowMagicMonsters) return;
-        const PluginSDK::Snapshot snap = ctx()->Game.GetSnapshot(PluginSDK::EntityType::Monster);
+        const PluginSDK::Snapshot snap = ActiveSnapshot(PluginSDK::EntityType::Monster);
         if (snap.Entities.empty()) return;
 
         struct MobDot { float x, y, z; int rarity; };
@@ -1397,17 +1400,39 @@ private:
         std::chrono::steady_clock::time_point LastSeen{};
     };
 
+    // While wisps are shown the host is asked for the entities it leaves out by default: sleeping ones
+    // and those it calls Useless, where a wisp can be filed as nothing can target it.
+    void RequestWispScan(bool on) {
+        if (on == m_wispScanOn) return;
+        m_wispScanOn = on;
+        ctx()->Overlay.SetIncludeSleepingEntities(on);
+        ctx()->Overlay.SetEntityScanFlags(on ? PluginSDK::EntityScan::IncludeSleeping : 0u);
+    }
+
+    // The entities of a type without those that only the wisp scan asks for.
+    PluginSDK::Snapshot ActiveSnapshot(PluginSDK::EntityType type) const {
+        PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(type);
+        std::erase_if(s.Entities, [](const PluginSDK::Entity& e) {
+            return e.IsSleeping || e.EntityState == PluginSDK::EntityState::Useless;
+        });
+        return s;
+    }
+
     // Azmeri wisps move, so the entity types that hold them are read about 15 times a second. Which
-    // type the host files them under is not fixed: the less likely types are probed once a second
-    // and join the fast scan only while they hold a wisp. Runs with the large map closed too, since
+    // type the host files them under is not fixed: the less likely types are probed in turn, one
+    // every quarter second, and join the fast scan only while they hold a wisp. Runs with the large map closed too, since
     // a wisp is only reported while the player is near it: its last position is kept per area
     // instance, so it also survives a portal to town and back.
     void UpdateWisps() {
         const auto now = std::chrono::steady_clock::now();
         if (now - m_lastWispScan < std::chrono::milliseconds(66)) return;
         m_lastWispScan = now;
-        const bool probe = now - m_lastWispProbe >= std::chrono::seconds(1);
-        if (probe) m_lastWispProbe = now;
+        int probe = -1;
+        if (now - m_lastWispProbe >= std::chrono::milliseconds(250)) {
+            m_lastWispProbe = now;
+            probe = m_wispProbeNext;
+            m_wispProbeNext = (m_wispProbeNext + 1) % kWispProbeTypes;
+        }
 
         auto scan = [&](PluginSDK::EntityType et) {
             bool any = false;
@@ -1416,12 +1441,17 @@ private:
             if (s.Player.IsValid) m_wispPlayerZ = s.Player.TerrainHeight;
             m_miniMapHalf = ImVec2(s.MiniMap.SizeX * 0.5f, s.MiniMap.SizeY * 0.5f);
             for (const auto& e : s.Entities) {
-                if (!e.IsValid) continue;
+                if (!e.IsValid && !e.IsSleeping) continue;
+                if (e.GridPositionX <= 0.f && e.GridPositionY <= 0.f) continue;
                 Wisp::Info info = Wisp::Identify(e.Path, et == PluginSDK::EntityType::AzmeriWisp);
                 if (!info.IsWisp) continue;
                 any = true;
-                m_wispAreas[m_wispAreaKey][e.Id] =
-                    WispDot{ e.GridPositionX, e.GridPositionY, e.TerrainHeight, std::move(info), now };
+                WispDot& dot = m_wispAreas[m_wispAreaKey][e.Id];
+                dot.X = e.GridPositionX;
+                dot.Y = e.GridPositionY;
+                dot.Z = e.TerrainHeight;
+                dot.Info = std::move(info);
+                if (!e.IsSleeping) dot.LastSeen = now;
             }
             return any;
         };
@@ -1434,7 +1464,7 @@ private:
             PluginSDK::EntityType::NPC
         };
         for (int i = 0; i < kWispProbeTypes; ++i) {
-            if (probe || m_wispProbeHit[i]) m_wispProbeHit[i] = scan(probeTypes[i]);
+            if (i == probe || m_wispProbeHit[i]) m_wispProbeHit[i] = scan(probeTypes[i]);
         }
 
         // Old maps are not returned to: keep the current one when many have piled up.
@@ -1588,7 +1618,7 @@ private:
             PluginSDK::EntityType::Chest
         };
         for (auto et : dumpTypes) {
-            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            const PluginSDK::Snapshot s = ActiveSnapshot(et);
             for (const auto& e : s.Entities) {
                 if (!e.IsValid) continue;
                 const auto& wp = e.Path;
@@ -1631,7 +1661,7 @@ private:
             PluginSDK::EntityType::Unidentified
         };
         for (auto et : deliTypes) {
-            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            const PluginSDK::Snapshot s = ActiveSnapshot(et);
             for (const auto& e : s.Entities) {
                 if (!e.IsValid) continue;
                 const auto& wp = e.Path;
@@ -1709,6 +1739,30 @@ private:
         out << "\n=== AZMERI WISP ENTITIES (" << wispRows.size() << ", nearest first) ===\n";
         for (const auto& r : wispRows) out << r.text << "\n";
 
+        // Every kind of entity near the player, whatever its name, to find objects no filter above knows.
+        struct NearRow { float dist; int count; std::string text; };
+        std::unordered_map<std::string, NearRow> nearRows;
+        for (const auto& e : ctx()->Game.GetSnapshot().Entities) {
+            const float d = std::hypot(e.GridPositionX - px, e.GridPositionY - py);
+            if (d > 200.f) continue;
+            std::ostringstream row;
+            row << "type=" << static_cast<int>(e.EntityType) << " st=" << static_cast<int>(e.EntityState)
+                << " valid=" << e.IsValid << " sleep=" << e.IsSleeping
+                << " icon=" << e.Components.HasMinimapIcon() << " ";
+            for (wchar_t wc : e.Path) row << (wc < 128 ? static_cast<char>(wc) : '?');
+            auto [it, added] = nearRows.try_emplace(row.str(), NearRow{ d, 0, row.str() });
+            ++it->second.count;
+            it->second.dist = (std::min)(it->second.dist, d);
+        }
+        std::vector<NearRow> nearSorted;
+        for (auto& [key, row] : nearRows) nearSorted.push_back(std::move(row));
+        std::sort(nearSorted.begin(), nearSorted.end(), [](const NearRow& a, const NearRow& b) { return a.dist < b.dist; });
+        out << "\n=== ALL ENTITIES WITHIN 200 (" << nearSorted.size() << " kinds, nearest first) ===\n";
+        for (size_t i = 0; i < nearSorted.size() && i < 1000; ++i) {
+            out << std::fixed << std::setprecision(1) << "dist=" << nearSorted[i].dist
+                << " count=" << nearSorted[i].count << " " << nearSorted[i].text << "\n";
+        }
+
         const auto areaMods = ctx()->Game.GetAreaMods();
         out << "\n=== AREA MODS (" << areaMods.size() << ") ===\n";
         for (const auto& m : areaMods) {
@@ -1783,7 +1837,7 @@ private:
             return;
         }
         m_lastAreaCheck = now;
-        const auto snap = ctx()->Game.GetSnapshot(PluginSDK::EntityType::AreaTransition);
+        const auto snap = ActiveSnapshot(PluginSDK::EntityType::AreaTransition);
         m_areaLevel = snap.CurrentAreaLevel;
         const bool wasTown = m_isTownOrHideout;
         m_isTownOrHideout = snap.IsTown || snap.IsHideout ||
@@ -2976,7 +3030,7 @@ private:
         };
 
         auto scanForExp = [&](PluginSDK::EntityType et) {
-            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            const PluginSDK::Snapshot s = ActiveSnapshot(et);
             for (const auto& e : s.Entities) addEntity(e);
         };
         scanForExp(PluginSDK::EntityType::OtherImportant);
@@ -3182,6 +3236,8 @@ private:
     bool                                  m_wispIconsTried = false;
     float                                 m_wispPlayerZ = 0.f;
     ImVec2                                m_miniMapHalf{ 0.f, 0.f };
+    int                                   m_wispProbeNext = 0;
+    bool                                  m_wispScanOn = false;
     bool                                  m_wispProbeHit[kWispProbeTypes] = {};
     std::chrono::steady_clock::time_point m_lastWispScan{};
     std::chrono::steady_clock::time_point m_lastWispProbe{};
