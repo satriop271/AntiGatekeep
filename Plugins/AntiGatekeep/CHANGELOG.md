@@ -6,7 +6,7 @@
 - One Expedition window with the route and every Remnant's possible rewards, in lists that fold.
 - Suggested reward: marked in green in the game's own Runeshape Combinations list, with the reason beside it. If the first choice is not in the list, the best one that is listed is suggested.
 - A pointer to the next explosive on both maps, and an explanation of the ring colors.
-- The windows can be dragged by their title while playing.
+- The windows can be dragged by their title while playing. An Expedition window too tall for the screen scrolls with the mouse wheel anywhere on it.
 - Choose the currency that prices are shown in, on the Planner tab too.
 - A key to hold that hides the overlay, or shows it only while held (Tools tab, none set by default).
 

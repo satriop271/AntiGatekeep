@@ -1326,8 +1326,9 @@ private:
     struct HudTitle {
         ImVec2 Min{};
         ImVec2 Max{};
-        std::vector<std::pair<ImVec2, ImVec2>> Parts;   // other places in the window that take a click
+        std::vector<std::pair<ImVec2, ImVec2>> Parts;   // other places in the window that take the mouse
         bool   Held = false;
+        bool   Over = false;
     };
 
     static bool MouseIn(const ImVec2& min, const ImVec2& max) {
@@ -1338,8 +1339,12 @@ private:
     // Whether the mouse is on the title or drags it; asks for the mouse if so.
     bool GrabTitle(HudTitle& title) {
         const ImGuiIO& io = ImGui::GetIO();
-        const bool over = MouseIn(title.Min, title.Max) ||
-                          std::any_of(title.Parts.begin(), title.Parts.end(), [](const auto& p) { return MouseIn(p.first, p.second); });
+        const bool inside = MouseIn(title.Min, title.Max) ||
+                            std::any_of(title.Parts.begin(), title.Parts.end(), [](const auto& p) { return MouseIn(p.first, p.second); });
+        // A button that went down in the game stays the game's, as when the player walks with it held.
+        const bool pressed = ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) != 0;
+        const bool over = inside && (title.Over || !pressed);
+        title.Over = over;
         const bool dropped = title.Held && !io.MouseDown[0];
         if (!io.MouseDown[0]) title.Held = false;
         else if (over && ImGui::IsMouseClicked(0)) title.Held = true;   // the mouse may outrun the window
@@ -3076,8 +3081,9 @@ private:
 
     // The Expedition window: the route, then every Remnant with all the rewards it can give, those on
     // the route first. Its title and the Remnants' headings take the mouse while it is on them: a click
-    // on the title minimizes the window, one on a heading folds that list, a drag moves the window and
-    // the wheel scrolls it. Everywhere else clicks go to the game.
+    // on the title minimizes the window, one on a heading folds that list and a drag moves the window.
+    // Everywhere else clicks go to the game, unless the lists are too tall for the screen: then the
+    // whole window takes the mouse, so that the wheel scrolls them from any place on it.
     void DrawExpeditionWindow() {
         m_hoveredRuneshape = 0;
         const bool route = m_s.ShowExpRuneWindow && m_s.ShowExpeditionPlanner && m_expStart.Id != 0 && !m_isTownOrHideout;
@@ -3235,6 +3241,13 @@ private:
         ImGui::BeginChild("##rewards", ImVec2(content + bar, scrolls ? room : height), ImGuiChildFlags_None,
                           input | (scrolls ? 0 : ImGuiWindowFlags_NoScrollbar) | ImGuiWindowFlags_NoSavedSettings);
         ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 list0 = ImGui::GetWindowPos(), list1(list0.x + ImGui::GetWindowWidth(), list0.y + ImGui::GetWindowHeight());
+        const ImVec2 window0 = m_runeTitle.Min, window1((std::max)(m_runeTitle.Max.x, list1.x), list1.y + ImGui::GetStyle().WindowPadding.y);
+        // Over the list itself ImGui scrolls; this is for the lines above it.
+        const float wheel = ImGui::GetIO().MouseWheel;
+        if (scrolls && wheel != 0.f && MouseIn(window0, window1) && !MouseIn(list0, list1)) {
+            ImGui::SetScrollY(ImGui::GetScrollY() - wheel * step * 3.f);
+        }
         const ImVec2 seen0 = ImGui::GetWindowPos(), seen1(seen0.x + content, seen0.y + ImGui::GetWindowHeight());
         const auto text = [&](float x, float y, ImU32 color, const std::string& t) {
             if (!t.empty()) dl->AddText(ImVec2(x, y + (line - font) * 0.5f), color, t.c_str());
@@ -3322,6 +3335,7 @@ private:
                 if (pick) text(cx, y, tint(ImVec4(0.55f, 0.95f, 0.65f, 1.f)), ReachText(*advice));
             }
         }
+        if (scrolls) m_runeTitle.Parts.push_back({ window0, window1 });
         ImGui::EndChild();
         ImGui::PopStyleVar();
     }
