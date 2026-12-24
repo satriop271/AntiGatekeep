@@ -79,6 +79,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "settings_runeshape_currency", "Price currency" },
     { "settings_runeshape_hide_done", "Hide completed Runeshapes" },
     { "settings_runeshape_min_exalt", "Min reward price (Ex)" },
+    { "settings_runeshape_minimized", "Minimize the rune list (or click its heading in game)" },
     { "settings_runeshape_scale", "Runeshape HUD scale" },
     { "settings_show_abyss_dot", "Show Abyss dot" },
     { "settings_show_abyss_line", "Draw path line to Abyss" },

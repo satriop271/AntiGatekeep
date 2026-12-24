@@ -180,6 +180,7 @@ public:
 
         if (ImGui::CollapsingHeader(I18n::TrId("sec_runeshape"), ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::Checkbox(I18n::TrId("settings_show_runeshape_hud"),  &m_s.ShowRuneshapeHud);
+            ImGui::Checkbox(I18n::TrId("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized);
             ImGui::Checkbox(I18n::TrId("settings_show_runeshape_map"),  &m_s.ShowRuneshapeMapTags);
             ImGui::Checkbox(I18n::TrId("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap);
             ImGui::Checkbox(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
@@ -3203,13 +3204,17 @@ private:
     }
 
     // Each device: its number, its rune, the picture, name and price of its best reward. The row
-    // under the mouse is found by position, so the list never takes a click from the game.
+    // under the mouse is found by position, so the rows never take a click from the game. Only the
+    // heading does, while the mouse is on it: a click there minimizes or restores the list.
     void DrawRuneshapeHud() {
         m_hoveredRuneshape = 0;
         if (!m_s.ShowRuneshapeHud) return;
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
         if (m_runeshapes.empty() && !interactive) return;
-        if (!m_s.LockLevelingHud) ctx()->Overlay.SetWantsOverlayInput(true);
+        const ImVec2 mouse = ImGui::GetIO().MousePos;   // against the heading as last drawn
+        const bool onHeading = mouse.x >= m_runeHeadingMin.x && mouse.x < m_runeHeadingMax.x &&
+                               mouse.y >= m_runeHeadingMin.y && mouse.y < m_runeHeadingMax.y;
+        if (!m_s.LockLevelingHud || onHeading) ctx()->Overlay.SetWantsOverlayInput(true);
 
         const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
         const float minChaos = RuneshapeMinChaos(rates);
@@ -3228,7 +3233,7 @@ private:
 
         ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                  ImGuiWindowFlags_NoSavedSettings;
-        if (!interactive) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        if (!interactive) flags |= ImGuiWindowFlags_NoMove | (onHeading ? 0 : ImGuiWindowFlags_NoInputs);
         ImGui::SetNextWindowPos(ImVec2(m_s.RuneshapeHudPosX, m_s.RuneshapeHudPosY), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowBgAlpha(m_s.RuneshapeHudAlpha);
 
@@ -3244,6 +3249,7 @@ private:
                 m_s.RuneshapeHudPosY = pos.y;
             }
             ImGui::SetWindowFontScale(m_s.RuneshapeHudScale);
+            DrawRuneshapeMinimizeButton(onHeading);
             if (m_runeshapes.empty()) {
                 ImGui::TextDisabled("Expedition runes (0 in area)");
             } else {
@@ -3254,6 +3260,16 @@ private:
                     ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.20f, 1.00f), "Best: %s",
                                        FormatRuneshapePrice(topChaos, rates).c_str());
                 }
+            }
+            const ImVec2 corner = ImGui::GetWindowPos();
+            m_runeHeadingMin = corner;
+            m_runeHeadingMax = ImVec2(corner.x + ImGui::GetWindowWidth(), ImGui::GetItemRectMax().y + 3.f);
+            if (onHeading && ImGui::IsWindowHovered() && ImGui::IsMouseReleased(0) &&
+                ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f) {
+                m_s.RuneshapeHudMinimized = !m_s.RuneshapeHudMinimized;
+                m_s.Save(DirectoryPath());
+            }
+            if (!m_runeshapes.empty() && !m_s.RuneshapeHudMinimized) {
                 ImGui::Separator();
                 float nameWidth = 0.f, priceWidth = 0.f;
                 for (const RuneshapeEntry* rs : rows) {
@@ -3269,6 +3285,21 @@ private:
         ImGui::End();
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
+    }
+
+    // A small box before the heading: minus while the list is open, plus while it is minimized.
+    void DrawRuneshapeMinimizeButton(bool lit) const {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float h = ImGui::GetFontSize();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const ImVec2 c(at.x + h * 0.5f, at.y + h * 0.5f);
+        const float arm = h * 0.25f;
+        const ImU32 col = lit ? IM_COL32(255, 255, 255, 255) : IM_COL32(170, 200, 220, 255);
+        dl->AddRectFilled(at, ImVec2(at.x + h, at.y + h), lit ? IM_COL32(90, 130, 160, 200) : IM_COL32(60, 75, 90, 160), 3.f);
+        dl->AddLine(ImVec2(c.x - arm, c.y), ImVec2(c.x + arm, c.y), col, 2.f);
+        if (m_s.RuneshapeHudMinimized) dl->AddLine(ImVec2(c.x, c.y - arm), ImVec2(c.x, c.y + arm), col, 2.f);
+        ImGui::Dummy(ImVec2(h, h));
+        ImGui::SameLine();
     }
 
     static std::string RuneshapeRowName(const RuneshapeEntry& rs) {
@@ -3831,6 +3862,8 @@ private:
     int                                   m_iconFrame = -1;
     std::chrono::steady_clock::time_point m_lastRuneshapeScan{};
     uint64_t                              m_hoveredRuneshape = 0;
+    ImVec2                                m_runeHeadingMin{ 0.f, 0.f };
+    ImVec2                                m_runeHeadingMax{ 0.f, 0.f };
     ImVec2                                m_hoveredRowMin{ 0.f, 0.f };
     ImVec2                                m_hoveredRowMax{ 0.f, 0.f };
     std::unordered_set<uint64_t>          m_expandedRuneshapes;
