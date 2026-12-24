@@ -15,6 +15,7 @@
 #include "IconTexture.h"
 #include "LevelingGuide.h"
 #include "Pathfinder.h"
+#include "SettingsWidgets.h"
 #include "Strongbox.h"
 #include "WispInfo.h"
 #include "ExpeditionRelics.h"
@@ -111,299 +112,24 @@ public:
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
         }
 
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_map_lines"), ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox(I18n::TrId("settings_draw_paths"),       &m_s.DrawPathLines);
-            ImGui::Checkbox(I18n::TrId("settings_draw_labels"),      &m_s.DrawTargetLabels);
-            ImGui::Checkbox(I18n::TrId("settings_auto_heuristic"),   &m_s.UseAutoHeuristic);
-            ImGui::Checkbox(I18n::TrId("settings_draw_transitions"), &m_s.DrawTransitions);
-            ImGui::Checkbox(I18n::TrId("settings_draw_waypoints"),   &m_s.DrawWaypoints);
-            ImGui::Checkbox(I18n::TrId("settings_draw_checkpoints"), &m_s.DrawCheckpoints);
-            ImGui::Checkbox(I18n::TrId("settings_draw_walkable"),    &m_s.DrawWalkable);
-            ImGui::SliderFloat(I18n::TrId("settings_line_thickness"), &m_s.LineThickness, 1.0f, 8.0f, "%.1f");
-            ImGui::SliderFloat(I18n::TrId("settings_line_opacity"),   &m_s.LineAlpha,     0.05f, 1.0f, "%.2f");
-            ImGui::SliderFloat(I18n::TrId("settings_dot_radius"),     &m_s.DotRadius,     2.0f, 12.0f, "%.1f");
+        const Ui::Theme theme;
+        ImGui::PushID("AntiGatekeep");
+        DrawSettingsHeader();
+        if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
+            const auto tab = [](const char* label, auto&& draw) {
+                if (!ImGui::BeginTabItem(label)) return;
+                draw();
+                ImGui::EndTabItem();
+            };
+            tab(I18n::TrId("tab_map"),        [&] { DrawMapTab(); });
+            tab(I18n::TrId("tab_endgame"),    [&] { DrawEndgameTab(); });
+            tab(I18n::TrId("tab_radar"),      [&] { DrawRadarTab(); });
+            tab(I18n::TrId("tab_expedition"), [&] { DrawExpeditionTab(); });
+            tab(I18n::TrId("tab_campaign"),   [&] { DrawCampaignTab(); });
+            tab(I18n::TrId("tab_tools"),      [&] { DrawToolsTab(); });
+            ImGui::EndTabBar();
         }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_endgame"), ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox(I18n::TrId("settings_autohide_campaign_endgame"), &m_s.AutoHideCampaignInEndgame);
-            ImGui::Checkbox(I18n::TrId("settings_show_map_boss_line"),        &m_s.ShowMapBossLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_league_chest_dot"),     &m_s.ShowMechanic);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_league_chest_line"),    &m_s.DrawMechanicLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_ritual_dot"),           &m_s.ShowRitualDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_ritual_line"),          &m_s.ShowRitualLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_abyss_dot"),            &m_s.ShowAbyssDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_abyss_line"),           &m_s.ShowAbyssLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_breach_dot"),           &m_s.ShowBreachDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_breach_line"),          &m_s.ShowBreachLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_expedition_dot"),       &m_s.ShowExpeditionDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_expedition_line"),      &m_s.ShowExpeditionLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_vaal_temple_dot"),      &m_s.ShowVaalTempleDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_vaal_temple_line"),     &m_s.ShowVaalTempleLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_stone_circle_dot"),     &m_s.ShowStoneCircleDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_stone_circle_line"),    &m_s.ShowStoneCircleLine);
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_monster_radar"))) {
-            ImGui::Checkbox(I18n::TrId("settings_show_rare_monsters"),   &m_s.ShowRareMonsters);
-            ImGui::Checkbox(I18n::TrId("settings_show_unique_monsters"), &m_s.ShowUniqueMonsters);
-            ImGui::Checkbox(I18n::TrId("settings_show_magic_monsters"),  &m_s.ShowMagicMonsters);
-            ImGui::SliderFloat(I18n::TrId("settings_monster_dot_radius"), &m_s.MonsterDotRadius, 2.0f, 12.0f, "%.1f px");
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_wisp_radar"))) {
-            ImGui::Checkbox(I18n::TrId("settings_show_wisps"),      &m_s.ShowWisps);
-            ImGui::Checkbox(I18n::TrId("settings_show_wisp_names"), &m_s.ShowWispNames);
-            ImGui::Checkbox(I18n::TrId("settings_show_wisps_minimap"), &m_s.ShowWispsMinimap);
-            if (ImGui::Button(I18n::TrId("settings_wisps_forget"))) m_wispAreas.clear();
-            ImGui::SliderFloat(I18n::TrId("settings_wisp_icon_size"), &m_s.WispIconSize, 3.0f, 16.0f, "%.1f px");
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_wild"), &m_s.WispWildColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_primal"), &m_s.WispPrimalColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_vivid"), &m_s.WispVividColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_sacred"), &m_s.WispSacredColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_blood"), &m_s.WispBloodColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_other"), &m_s.WispOtherColor.x);
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_strongbox"))) {
-            ImGui::Checkbox(I18n::TrId("settings_show_strongboxes"),      &m_s.ShowStrongboxes);
-            ImGui::Checkbox(I18n::TrId("settings_show_strongbox_names"), &m_s.ShowStrongboxNames);
-            ImGui::Checkbox(I18n::TrId("settings_show_strongbox_hud"),   &m_s.ShowStrongboxHud);
-            ImGui::SliderFloat(I18n::TrId("settings_strongbox_scale"), &m_s.StrongboxHudScale, 0.6f, 2.0f, "%.2f");
-            ImGui::SliderFloat(I18n::TrId("settings_strongbox_alpha"), &m_s.StrongboxHudAlpha, 0.10f, 1.0f, "%.2f");
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_runeshape"), ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox(I18n::TrId("settings_show_runeshape_hud"),  &m_s.ShowRuneshapeHud);
-            ImGui::Checkbox(I18n::TrId("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized);
-            DrawRuneshapeHotkeySetting();
-            ImGui::Checkbox(I18n::TrId("settings_show_runeshape_map"),  &m_s.ShowRuneshapeMapTags);
-            ImGui::Checkbox(I18n::TrId("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap);
-            ImGui::Checkbox(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
-            const char* currItems[] = { "Auto (Div/Ex)", "Divine (d)", "Exalted (e)", "Chaos (c)" };
-            ImGui::Combo(I18n::TrId("settings_runeshape_currency"), &m_s.RuneshapeCurrency, currItems, 4);
-            ImGui::SliderFloat(I18n::TrId("settings_runeshape_min_exalt"), &m_s.RuneshapeMinExalt, 0.0f, 100.0f, "%.0f Ex");
-            ImGui::SliderFloat(I18n::TrId("settings_runeshape_scale"),     &m_s.RuneshapeHudScale, 0.6f, 2.0f, "%.2f");
-            ImGui::SliderFloat(I18n::TrId("settings_runeshape_alpha"),     &m_s.RuneshapeHudAlpha, 0.10f, 1.0f, "%.2f");
-            const auto ps = ctx()->Prices.GetStatus();
-            const float divEx = (ps.exaltedInChaos > 0.f) ? (ps.divineInChaos / ps.exaltedInChaos) : 0.f;
-            ImGui::TextDisabled("Detected: %d | Prices: %s (%d items, 1d = %.1fc / %.0fe)",
-                static_cast<int>(m_runeshapes.size()),
-                ps.loaded ? "loaded" : "loading",
-                ps.totalItems, ps.divineInChaos, divEx);
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_exp_planner"))) {
-            DrawExpeditionSettings();
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_colors"))) {
-            ImGui::ColorEdit4(I18n::TrId("color_next_zone"),    &m_s.NextZoneColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_required_obj"), &m_s.RequiredObjColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_optional_side"),&m_s.OptionalSideColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_completed"),    &m_s.CompletedColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_league_chest"), &m_s.MechanicColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_ritual"),       &m_s.RitualColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_abyss"),        &m_s.AbyssColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_breach"),       &m_s.BreachColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_expedition"),   &m_s.ExpeditionColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_vaal_temple"),  &m_s.VaalTempleColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_stone_circle"), &m_s.StoneCircleColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_rare_monster"),   &m_s.RareMonsterColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_unique_monster"), &m_s.UniqueMonsterColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_magic_monster"),  &m_s.MagicMonsterColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_waypoint"),     &m_s.WaypointColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_checkpoint"),   &m_s.CheckpointColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_transition"),   &m_s.TransitionColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_walkable"),     &m_s.WalkableColor.x);
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_campaign"))) {
-            ImGui::Checkbox(I18n::TrId("settings_show_leveling"),   &m_s.ShowLevelingHud);
-            ImGui::Checkbox(I18n::TrId("settings_lock_leveling"),   &m_s.LockLevelingHud);
-            ImGui::Checkbox(I18n::TrId("settings_show_optional"),   &m_s.ShowOptionalSteps);
-            ImGui::Checkbox(I18n::TrId("settings_hide_completed"),  &m_s.HideCompletedSteps);
-            ImGui::SliderFloat(I18n::TrId("settings_hud_alpha"),    &m_s.LevelingHudAlpha, 0.05f, 1.0f, "%.2f");
-            {
-                const auto guides = LevelingGuide::ListGuides(DirectoryPath());
-                if (!guides.empty()) {
-                    const std::string curLabel = LevelingGuide::DisplayNameForFile(m_s.GuideFile);
-                    if (ImGui::BeginCombo(I18n::TrId("settings_guide_file"), curLabel.c_str())) {
-                        for (const auto& gf : guides) {
-                            const bool selected = (gf == m_s.GuideFile);
-                            const std::string label = LevelingGuide::DisplayNameForFile(gf);
-                            if (ImGui::Selectable(label.c_str(), selected)) {
-                                if (m_guide.Loaded()) m_guide.SaveProgress(DirectoryPath());
-                                m_s.GuideFile = gf;
-                                m_s.Save(DirectoryPath());
-                                m_guide.Load(DirectoryPath(), m_s.GuideFile);
-                                m_manualZoneIdx = -1;
-                                m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
-                                m_forceRescan = true;
-                            }
-                            if (selected) ImGui::SetItemDefaultFocus();
-                        }
-                        ImGui::EndCombo();
-                    }
-                }
-            }
-            if (ImGui::Button(I18n::TrId("btn_reset_progress"))) {
-                m_guide.ResetProgress();
-                m_guide.SaveProgress(DirectoryPath());
-                m_manualZoneIdx = -1;
-                m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
-                m_statusMsg = I18n::Tr("status_progress_reset");
-            }
-            if (m_guide.Loaded()) {
-                const int cur = m_guide.ProgressIndex();
-                const int total = static_cast<int>(m_guide.Zones().size());
-                ImGui::SameLine();
-                if (ImGui::Button(I18n::TrId("btn_prev_step")) && cur > 0) {
-                    m_guide.SetProgressIndex(cur - 1);
-                    m_guideZoneIdx = m_guide.ProgressIndex();
-                    m_manualZoneIdx = -1;
-                    m_guide.SaveProgress(DirectoryPath());
-                    m_forceRescan = true;
-                }
-                ImGui::SameLine();
-                if (ImGui::Button(I18n::TrId("btn_next_step")) && cur + 1 < total) {
-                    m_guide.SetProgressIndex(cur + 1);
-                    m_guideZoneIdx = m_guide.ProgressIndex();
-                    m_manualZoneIdx = -1;
-                    m_guide.SaveProgress(DirectoryPath());
-                    m_forceRescan = true;
-                }
-
-                const auto& curZ = m_guide.Zones()[static_cast<size_t>(cur)];
-                const std::string preview = "#" + std::to_string(cur) + " Act " +
-                    std::to_string(curZ.Act) + " - " + curZ.Name;
-                if (ImGui::BeginCombo(I18n::TrId("settings_jump_zone"), preview.c_str())) {
-                    for (int i = 0; i < total; ++i) {
-                        const auto& z = m_guide.Zones()[static_cast<size_t>(i)];
-                        const std::string item = "#" + std::to_string(i) + " Act " +
-                            std::to_string(z.Act) + " - " + z.Name;
-                        const bool selected = (i == cur);
-                        if (ImGui::Selectable(item.c_str(), selected)) {
-                            m_guide.SetProgressIndex(i);
-                            m_guideZoneIdx = i;
-                            m_manualZoneIdx = -1;
-                            m_guide.SaveProgress(DirectoryPath());
-                            m_forceRescan = true;
-                        }
-                        if (selected) ImGui::SetItemDefaultFocus();
-                    }
-                    ImGui::EndCombo();
-                }
-
-                // Inline guide reader inside Settings so you can read & check steps while paused.
-                if (ImGui::BeginChild("##SettingsGuideReader", ImVec2(0.f, 170.f), ImGuiChildFlags_Borders)) {
-                    const std::string hdr = "Act " + std::to_string(curZ.Act) + " - " + curZ.Name;
-                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", hdr.c_str());
-                    ImGui::Separator();
-                    for (const auto& step : curZ.Steps) {
-                        if (step.Optional && !m_s.ShowOptionalSteps) continue;
-                        bool done = m_guide.IsCompleted(step.Id);
-                        if (done && m_s.HideCompletedSteps) continue;
-                        const CampaignCategory cat = m_guide.ClassifyStep(step);
-                        const ImVec4 col = ColorForCategory(cat);
-                        const std::string chkId = "##s_" + step.Id;
-                        if (ImGui::Checkbox(chkId.c_str(), &done)) {
-                            m_guide.SetCompleted(step.Id, done);
-                            m_guide.SaveProgress(DirectoryPath());
-                        }
-                        ImGui::SameLine();
-                        ImGui::PushStyleColor(ImGuiCol_Text, col);
-                        ImGui::TextWrapped("%s", step.Text.c_str());
-                        ImGui::PopStyleColor();
-                        if (!step.Reward.empty() && !done) {
-                            ImGui::Indent(26.f);
-                            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 0.95f), "+ %s", step.Reward.c_str());
-                            ImGui::Unindent(26.f);
-                        }
-                    }
-                }
-                ImGui::EndChild();
-            }
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_timer_alerts"))) {
-            ImGui::Checkbox(I18n::TrId("settings_show_timer"),        &m_s.ShowSpeedrunTimer);
-            ImGui::Checkbox(I18n::TrId("settings_pause_timer_focus"), &m_s.PauseTimerOutOfFocus);
-            ImGui::Checkbox(I18n::TrId("settings_show_exp_penalty"),  &m_s.ShowExpPenalty);
-            ImGui::Checkbox(I18n::TrId("settings_show_league_hud"),   &m_s.ShowLeagueHud);
-            ImGui::SliderFloat(I18n::TrId("settings_league_hud_scale"), &m_s.LeagueHudScale, 1.0f, 3.0f, "%.1fx");
-            if (ImGui::Button(I18n::TrId("btn_timer_toggle"))) {
-                m_timerRunning = !m_timerRunning;
-                m_timerLastTick = std::chrono::steady_clock::now();
-                SaveTimerState();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button(I18n::TrId("btn_timer_reset"))) {
-                ResetTimerState();
-                SaveTimerState();
-            }
-            {
-                std::string splits;
-                for (int a = 0; a < 4; ++a) {
-                    if (m_actSplits[a] > 0.0) {
-                        if (!splits.empty()) splits += " | ";
-                        splits += "A" + std::to_string(a + 1) + ": " + FormatDuration(m_actSplits[a], true);
-                    }
-                }
-                if (!splits.empty()) {
-                    ImGui::TextDisabled("Splits: %s", splits.c_str());
-                }
-            }
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_vendor"))) {
-            ImGui::Checkbox(I18n::TrId("settings_vendor_regex_enable"), &m_s.VendorRegexEnabled);
-            char regexBuf[512]{};
-            const size_t copyLen = (std::min)(m_s.VendorRegex.size(), sizeof(regexBuf) - 1);
-            std::memcpy(regexBuf, m_s.VendorRegex.data(), copyLen);
-            if (ImGui::InputText(I18n::TrId("settings_vendor_regex_pattern"), regexBuf, sizeof(regexBuf))) {
-                m_s.VendorRegex = regexBuf;
-            }
-        }
-
-        ImGui::Separator();
-        if (ImGui::Button(I18n::TrId("btn_reload_targets"))) {
-            m_s.LoadRules(DirectoryPath());
-            m_forceRescan = true;
-            m_statusMsg = I18n::TrF("status_rules_reloaded", { { "count", std::to_string(m_s.Rules.size()) } });
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(I18n::TrId("btn_dump_zone"))) {
-            DumpCurrentZone();
-            RequestSleepingDump();
-        }
-
-        const std::string summary = I18n::TrF("status_summary", {
-            { "area",    m_areaId.empty() ? "-" : m_areaId },
-            { "targets", std::to_string(m_targets.size()) },
-            { "rules",   std::to_string(m_s.Rules.size()) }
-        });
-        ImGui::TextUnformatted(summary.c_str());
-        const int activeIdx = (m_manualZoneIdx >= 0) ? m_manualZoneIdx : m_guideZoneIdx;
-        const std::string matchedName =
-            (activeIdx >= 0 && activeIdx < static_cast<int>(m_guide.Zones().size()))
-                ? ("Act " + std::to_string(m_guide.Zones()[static_cast<size_t>(activeIdx)].Act) +
-                   " - " + m_guide.Zones()[static_cast<size_t>(activeIdx)].Name)
-                : "none";
-        const std::string guideDiag = "Char: " + (m_charName.empty() ? "-" : m_charName) +
-            " (Lv " + std::to_string(m_playerLevel) + ") | Guide: " + std::to_string(m_guide.Zones().size()) +
-            " zones | Cursor: #" + std::to_string(m_guide.ProgressIndex()) +
-            " | Area: \"" + m_areaName + "\" (Lv " + std::to_string(m_areaLevel) + ") | Match: " + matchedName;
-        ImGui::TextUnformatted(guideDiag.c_str());
-        if (!m_statusMsg.empty()) {
-            ImGui::TextUnformatted(m_statusMsg.c_str());
-        }
+        ImGui::PopID();
     }
 
     void DrawUI() override {
@@ -4228,107 +3954,501 @@ private:
         dl->AddRect(ImVec2(x - 2.f, y - 2.f), ImVec2(x + w + 2.f, y + h + 2.f), IM_COL32(255, 205, 50, 255), 4.f, 0, 3.f);
     }
 
-    void DrawExpeditionSettings() {
-        ImGui::Checkbox(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
-        ImGui::Checkbox(I18n::TrId("settings_exp_world_ring"), &m_s.ShowExpWorldRing);
-        ImGui::Checkbox(I18n::TrId("settings_exp_rune_window"), &m_s.ShowExpRuneWindow);
-        ImGui::Checkbox(I18n::TrId("settings_exp_gold_frame"), &m_s.ShowExpGoldFrame);
-        ImGui::Checkbox(I18n::TrId("settings_exp_expensive"), &m_s.ExpPrioritizeExpensive);
-        ImGui::BeginDisabled(!m_s.ExpPrioritizeExpensive);
-        ImGui::SliderFloat(I18n::TrId("settings_exp_min_div"), &m_s.ExpMinDivPriority, 0.0f, 10.0f, "%.1f Div");
+    // ---- The settings page ------------------------------------------------------------------
+
+    void DrawSettingsHeader() const {
+        ImGui::TextColored(Ui::kGold, "AntiGatekeep");
+        ImGui::SameLine();
+        const std::string where = m_areaName.empty() ? std::string(I18n::Tr("header_no_area"))
+            : m_areaName + " (Lv " + std::to_string(m_areaLevel) + ")";
+        ImGui::TextDisabled("%s", where.c_str());
+        if (!m_statusMsg.empty()) ImGui::TextColored(Ui::kGood, "%s", m_statusMsg.c_str());
+    }
+
+    void DrawMapTab() {
+        Ui::Section(I18n::Tr("sec_map_lines"));
+        if (Ui::BeginGrid("##map_switches")) {
+            const auto cell = [](const char* label, bool* value) {
+                ImGui::TableNextColumn();
+                Ui::Switch(label, value);
+            };
+            cell(I18n::TrId("settings_draw_paths"),     &m_s.DrawPathLines);
+            cell(I18n::TrId("settings_draw_labels"),    &m_s.DrawTargetLabels);
+            cell(I18n::TrId("settings_auto_heuristic"), &m_s.UseAutoHeuristic);
+            ImGui::EndTable();
+        }
+        Ui::Slider(I18n::TrId("settings_line_thickness"), &m_s.LineThickness, 1.0f, 8.0f, "%.1f");
+        Ui::Slider(I18n::TrId("settings_line_opacity"),   &m_s.LineAlpha,     0.05f, 1.0f, "%.2f");
+        Ui::Slider(I18n::TrId("settings_dot_radius"),     &m_s.DotRadius,     2.0f, 12.0f, "%.1f");
+
+        Ui::Section(I18n::Tr("sec_map_marks"));
+        MarkRow(I18n::TrId("settings_draw_transitions"), &m_s.DrawTransitions, &m_s.TransitionColor);
+        MarkRow(I18n::TrId("settings_draw_waypoints"),   &m_s.DrawWaypoints,   &m_s.WaypointColor);
+        MarkRow(I18n::TrId("settings_draw_checkpoints"), &m_s.DrawCheckpoints, &m_s.CheckpointColor);
+        MarkRow(I18n::TrId("settings_draw_walkable"),    &m_s.DrawWalkable,    &m_s.WalkableColor);
+
+        Ui::Section(I18n::Tr("sec_route_colors"));
+        if (Ui::BeginGrid("##route_colors")) {
+            const auto cell = [](const char* label, ImVec4* color) {
+                ImGui::TableNextColumn();
+                Ui::Swatch(label, color);
+            };
+            cell(I18n::TrId("color_next_zone"),     &m_s.NextZoneColor);
+            cell(I18n::TrId("color_required_obj"),  &m_s.RequiredObjColor);
+            cell(I18n::TrId("color_optional_side"), &m_s.OptionalSideColor);
+            cell(I18n::TrId("color_completed"),     &m_s.CompletedColor);
+            ImGui::EndTable();
+        }
+    }
+
+    // A color square, then the switch of what it colors.
+    static void MarkRow(const char* label, bool* shown, ImVec4* color) {
+        Ui::Swatch(label, color, false);
+        ImGui::SameLine();
+        Ui::Switch(label, shown);
+    }
+
+    void DrawEndgameTab() {
+        Ui::Section(I18n::Tr("sec_endgame"));
+        Ui::Switch(I18n::TrId("settings_autohide_campaign_endgame"), &m_s.AutoHideCampaignInEndgame);
+        Ui::Switch(I18n::TrId("settings_show_map_boss_line"),        &m_s.ShowMapBossLine);
+
+        Ui::Section(I18n::Tr("sec_mechanics"));
+        if (ImGui::BeginTable("##mechanics", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
+            ImGui::TableSetupColumn("##color", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn(I18n::Tr("col_mechanic"), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(I18n::Tr("col_dot"),  ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6.f);
+            ImGui::TableSetupColumn(I18n::Tr("col_line"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6.f);
+            ImGui::TableHeadersRow();
+            const auto row = [](const char* label, ImVec4* color, bool* dot, bool* line) {
+                ImGui::PushID(label);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                Ui::Swatch(label, color, false);
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(label, Ui::TextEnd(label));
+                ImGui::TableNextColumn();
+                Ui::Switch("##dot", dot);
+                ImGui::TableNextColumn();
+                Ui::Switch("##line", line);
+                ImGui::PopID();
+            };
+            row(I18n::TrId("color_league_chest"), &m_s.MechanicColor,    &m_s.ShowMechanic,       &m_s.DrawMechanicLine);
+            row(I18n::TrId("color_ritual"),       &m_s.RitualColor,      &m_s.ShowRitualDot,      &m_s.ShowRitualLine);
+            row(I18n::TrId("color_abyss"),        &m_s.AbyssColor,       &m_s.ShowAbyssDot,       &m_s.ShowAbyssLine);
+            row(I18n::TrId("color_breach"),       &m_s.BreachColor,      &m_s.ShowBreachDot,      &m_s.ShowBreachLine);
+            row(I18n::TrId("color_expedition"),   &m_s.ExpeditionColor,  &m_s.ShowExpeditionDot,  &m_s.ShowExpeditionLine);
+            row(I18n::TrId("color_vaal_temple"),  &m_s.VaalTempleColor,  &m_s.ShowVaalTempleDot,  &m_s.ShowVaalTempleLine);
+            row(I18n::TrId("color_stone_circle"), &m_s.StoneCircleColor, &m_s.ShowStoneCircleDot, &m_s.ShowStoneCircleLine);
+            ImGui::EndTable();
+        }
+    }
+
+    void DrawRadarTab() {
+        Ui::Section(I18n::Tr("sec_monster_radar"));
+        MarkRow(I18n::TrId("color_rare_monster"),   &m_s.ShowRareMonsters,   &m_s.RareMonsterColor);
+        MarkRow(I18n::TrId("color_unique_monster"), &m_s.ShowUniqueMonsters, &m_s.UniqueMonsterColor);
+        MarkRow(I18n::TrId("color_magic_monster"),  &m_s.ShowMagicMonsters,  &m_s.MagicMonsterColor);
+        ImGui::BeginDisabled(!m_s.ShowRareMonsters && !m_s.ShowUniqueMonsters && !m_s.ShowMagicMonsters);
+        Ui::Slider(I18n::TrId("settings_monster_dot_radius"), &m_s.MonsterDotRadius, 2.0f, 12.0f, "%.1f px");
         ImGui::EndDisabled();
-        ImGui::Checkbox(I18n::TrId("settings_exp_biggest_last"), &m_s.ExpBiggestLast);
 
-        ImGui::Checkbox(I18n::TrId("settings_exp_auto_mods"), &m_s.ExpAutoScaleMods);
-        ImGui::SliderInt(I18n::TrId("settings_exp_charges"), &m_s.ExpCharges, 1, 30);
-        ImGui::SliderInt(I18n::TrId("settings_exp_grand_charges"), &m_s.ExpGrandCharges, 1, 40);
-        ImGui::SliderFloat(I18n::TrId("settings_exp_place_dist"), &m_s.ExpPlaceRange, 40.f, 260.f, "%.1f");
-        ImGui::SliderFloat(I18n::TrId("settings_exp_blast_radius"), &m_s.ExpBlastSize, 10.f, 120.f, "%.1f");
-        ImGui::SliderFloat(I18n::TrId("settings_exp_target_radius"), &m_s.ExpTargetRadius, 100.f, 1000.f, "%.0f");
+        Ui::Section(I18n::Tr("sec_wisp_radar"));
+        Ui::Switch(I18n::TrId("settings_show_wisps"), &m_s.ShowWisps);
+        ImGui::BeginDisabled(!m_s.ShowWisps);
+        Ui::Switch(I18n::TrId("settings_show_wisp_names"),    &m_s.ShowWispNames);
+        Ui::Switch(I18n::TrId("settings_show_wisps_minimap"), &m_s.ShowWispsMinimap);
+        Ui::Slider(I18n::TrId("settings_wisp_icon_size"), &m_s.WispIconSize, 3.0f, 16.0f, "%.1f px");
+        if (ImGui::BeginTable("##wisp_colors", 3, ImGuiTableFlags_SizingStretchSame)) {
+            const auto cell = [](const char* label, ImVec4* color) {
+                ImGui::TableNextColumn();
+                Ui::Swatch(label, color);
+            };
+            cell(I18n::TrId("color_wisp_wild"),   &m_s.WispWildColor);
+            cell(I18n::TrId("color_wisp_primal"), &m_s.WispPrimalColor);
+            cell(I18n::TrId("color_wisp_vivid"),  &m_s.WispVividColor);
+            cell(I18n::TrId("color_wisp_sacred"), &m_s.WispSacredColor);
+            cell(I18n::TrId("color_wisp_blood"),  &m_s.WispBloodColor);
+            cell(I18n::TrId("color_wisp_other"),  &m_s.WispOtherColor);
+            ImGui::EndTable();
+        }
+        if (ImGui::Button(I18n::TrId("settings_wisps_forget"))) m_wispAreas.clear();
+        ImGui::EndDisabled();
 
+        Ui::Section(I18n::Tr("sec_strongbox"));
+        Ui::Switch(I18n::TrId("settings_show_strongboxes"), &m_s.ShowStrongboxes);
+        ImGui::BeginDisabled(!m_s.ShowStrongboxes);
+        Ui::Switch(I18n::TrId("settings_show_strongbox_names"), &m_s.ShowStrongboxNames);
+        ImGui::EndDisabled();
+        Ui::Switch(I18n::TrId("settings_show_strongbox_hud"), &m_s.ShowStrongboxHud);
+        ImGui::BeginDisabled(!m_s.ShowStrongboxHud);
+        Ui::Slider(I18n::TrId("settings_strongbox_scale"), &m_s.StrongboxHudScale, 0.6f, 2.0f, "%.2f");
+        Ui::Slider(I18n::TrId("settings_strongbox_alpha"), &m_s.StrongboxHudAlpha, 0.10f, 1.0f, "%.2f");
+        ImGui::EndDisabled();
+    }
+
+    void DrawExpeditionTab() {
+        if (!ImGui::BeginTabBar("##expedition_tabs")) return;
+        if (ImGui::BeginTabItem(I18n::TrId("sec_exp_planner"))) {
+            DrawExpeditionPlanner();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(I18n::TrId("settings_exp_target_weights"))) {
+            DrawExpeditionTargetWeights();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(I18n::TrId("settings_exp_rune_weights"))) {
+            DrawExpeditionRuneWeights();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(I18n::TrId("settings_exp_relic_weights"))) {
+            DrawExpeditionRelicWeights();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(I18n::TrId("sec_runeshape"))) {
+            DrawRuneListSettings();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+
+    void DrawRuneListSettings() {
+        Ui::Section(I18n::Tr("sec_rune_window"));
+        Ui::Switch(I18n::TrId("settings_show_runeshape_hud"), &m_s.ShowRuneshapeHud);
+        ImGui::BeginDisabled(!m_s.ShowRuneshapeHud);
+        Ui::Switch(I18n::TrId("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized);
+        Ui::Switch(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
+        DrawRuneshapeHotkeySetting();
+        Ui::Slider(I18n::TrId("settings_runeshape_scale"), &m_s.RuneshapeHudScale, 0.6f, 2.0f, "%.2f");
+        Ui::Slider(I18n::TrId("settings_runeshape_alpha"), &m_s.RuneshapeHudAlpha, 0.10f, 1.0f, "%.2f");
+        ImGui::EndDisabled();
+
+        Ui::Section(I18n::Tr("sec_rune_marks"));
+        Ui::Switch(I18n::TrId("settings_show_runeshape_map"),     &m_s.ShowRuneshapeMapTags);
+        Ui::Switch(I18n::TrId("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap);
+
+        Ui::Section(I18n::Tr("sec_prices"));
+        const char* currItems[] = { "Auto (Div/Ex)", "Divine (d)", "Exalted (e)", "Chaos (c)" };
+        Ui::Row(I18n::Tr("settings_runeshape_currency"));
+        ImGui::Combo("##currency", &m_s.RuneshapeCurrency, currItems, 4);
+        Ui::Slider(I18n::TrId("settings_runeshape_min_exalt"), &m_s.RuneshapeMinExalt, 0.0f, 100.0f, "%.0f Ex");
+        const auto ps = ctx()->Prices.GetStatus();
+        const float divEx = (ps.exaltedInChaos > 0.f) ? (ps.divineInChaos / ps.exaltedInChaos) : 0.f;
+        ImGui::TextDisabled("Detected: %d | Prices: %s (%d items, 1d = %.1fc / %.0fe)",
+            static_cast<int>(m_runeshapes.size()),
+            ps.loaded ? "loaded" : "loading",
+            ps.totalItems, ps.divineInChaos, divEx);
+    }
+
+    void DrawCampaignTab() {
+        Ui::Section(I18n::Tr("sec_campaign"));
+        if (Ui::BeginGrid("##guide_switches")) {
+            const auto cell = [](const char* label, bool* value) {
+                ImGui::TableNextColumn();
+                Ui::Switch(label, value);
+            };
+            cell(I18n::TrId("settings_show_leveling"),  &m_s.ShowLevelingHud);
+            cell(I18n::TrId("settings_lock_leveling"),  &m_s.LockLevelingHud);
+            cell(I18n::TrId("settings_show_optional"),  &m_s.ShowOptionalSteps);
+            cell(I18n::TrId("settings_hide_completed"), &m_s.HideCompletedSteps);
+            ImGui::EndTable();
+        }
+        Ui::Slider(I18n::TrId("settings_hud_alpha"), &m_s.LevelingHudAlpha, 0.05f, 1.0f, "%.2f");
+        const auto guides = LevelingGuide::ListGuides(DirectoryPath());
+        if (!guides.empty()) {
+            const std::string curLabel = LevelingGuide::DisplayNameForFile(m_s.GuideFile);
+            Ui::Row(I18n::Tr("settings_guide_file"));
+            if (ImGui::BeginCombo("##guide_file", curLabel.c_str())) {
+                for (const auto& gf : guides) {
+                    const bool selected = (gf == m_s.GuideFile);
+                    const std::string label = LevelingGuide::DisplayNameForFile(gf);
+                    if (ImGui::Selectable(label.c_str(), selected)) {
+                        if (m_guide.Loaded()) m_guide.SaveProgress(DirectoryPath());
+                        m_s.GuideFile = gf;
+                        m_s.Save(DirectoryPath());
+                        m_guide.Load(DirectoryPath(), m_s.GuideFile);
+                        m_manualZoneIdx = -1;
+                        m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
+                        m_forceRescan = true;
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+        }
+        if (ImGui::Button(I18n::TrId("btn_reset_progress"))) {
+            m_guide.ResetProgress();
+            m_guide.SaveProgress(DirectoryPath());
+            m_manualZoneIdx = -1;
+            m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
+            m_statusMsg = I18n::Tr("status_progress_reset");
+        }
+        if (m_guide.Loaded()) {
+            const int cur = m_guide.ProgressIndex();
+            const int total = static_cast<int>(m_guide.Zones().size());
+            ImGui::SameLine();
+            if (ImGui::Button(I18n::TrId("btn_prev_step")) && cur > 0) {
+                m_guide.SetProgressIndex(cur - 1);
+                m_guideZoneIdx = m_guide.ProgressIndex();
+                m_manualZoneIdx = -1;
+                m_guide.SaveProgress(DirectoryPath());
+                m_forceRescan = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(I18n::TrId("btn_next_step")) && cur + 1 < total) {
+                m_guide.SetProgressIndex(cur + 1);
+                m_guideZoneIdx = m_guide.ProgressIndex();
+                m_manualZoneIdx = -1;
+                m_guide.SaveProgress(DirectoryPath());
+                m_forceRescan = true;
+            }
+
+            const auto& curZ = m_guide.Zones()[static_cast<size_t>(cur)];
+            const std::string preview = "#" + std::to_string(cur) + " Act " +
+                std::to_string(curZ.Act) + " - " + curZ.Name;
+            Ui::Row(I18n::Tr("settings_jump_zone"));
+            if (ImGui::BeginCombo("##jump_zone", preview.c_str())) {
+                for (int i = 0; i < total; ++i) {
+                    const auto& z = m_guide.Zones()[static_cast<size_t>(i)];
+                    const std::string item = "#" + std::to_string(i) + " Act " +
+                        std::to_string(z.Act) + " - " + z.Name;
+                    const bool selected = (i == cur);
+                    if (ImGui::Selectable(item.c_str(), selected)) {
+                        m_guide.SetProgressIndex(i);
+                        m_guideZoneIdx = i;
+                        m_manualZoneIdx = -1;
+                        m_guide.SaveProgress(DirectoryPath());
+                        m_forceRescan = true;
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+
+            // Inline guide reader inside Settings so you can read & check steps while paused.
+            if (ImGui::BeginChild("##SettingsGuideReader", ImVec2(0.f, 170.f), ImGuiChildFlags_Borders)) {
+                const std::string hdr = "Act " + std::to_string(curZ.Act) + " - " + curZ.Name;
+                ImGui::TextColored(Ui::kGold, "%s", hdr.c_str());
+                ImGui::Separator();
+                for (const auto& step : curZ.Steps) {
+                    if (step.Optional && !m_s.ShowOptionalSteps) continue;
+                    bool done = m_guide.IsCompleted(step.Id);
+                    if (done && m_s.HideCompletedSteps) continue;
+                    const CampaignCategory cat = m_guide.ClassifyStep(step);
+                    const ImVec4 col = ColorForCategory(cat);
+                    const std::string chkId = "##s_" + step.Id;
+                    if (ImGui::Checkbox(chkId.c_str(), &done)) {
+                        m_guide.SetCompleted(step.Id, done);
+                        m_guide.SaveProgress(DirectoryPath());
+                    }
+                    ImGui::SameLine();
+                    ImGui::PushStyleColor(ImGuiCol_Text, col);
+                    ImGui::TextWrapped("%s", step.Text.c_str());
+                    ImGui::PopStyleColor();
+                    if (!step.Reward.empty() && !done) {
+                        ImGui::Indent(26.f);
+                        ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 0.95f), "+ %s", step.Reward.c_str());
+                        ImGui::Unindent(26.f);
+                    }
+                }
+            }
+            ImGui::EndChild();
+        }
+
+        Ui::Section(I18n::Tr("sec_timer_alerts"));
+        Ui::Switch(I18n::TrId("settings_show_timer"),        &m_s.ShowSpeedrunTimer);
+        Ui::Switch(I18n::TrId("settings_pause_timer_focus"), &m_s.PauseTimerOutOfFocus);
+        Ui::Switch(I18n::TrId("settings_show_exp_penalty"),  &m_s.ShowExpPenalty);
+        if (ImGui::Button(I18n::TrId("btn_timer_toggle"))) {
+            m_timerRunning = !m_timerRunning;
+            m_timerLastTick = std::chrono::steady_clock::now();
+            SaveTimerState();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(I18n::TrId("btn_timer_reset"))) {
+            ResetTimerState();
+            SaveTimerState();
+        }
+        {
+            std::string splits;
+            for (int a = 0; a < 4; ++a) {
+                if (m_actSplits[a] > 0.0) {
+                    if (!splits.empty()) splits += " | ";
+                    splits += "A" + std::to_string(a + 1) + ": " + FormatDuration(m_actSplits[a], true);
+                }
+            }
+            if (!splits.empty()) {
+                ImGui::TextDisabled("Splits: %s", splits.c_str());
+            }
+        }
+    }
+
+    void DrawToolsTab() {
+        Ui::Section(I18n::Tr("sec_league_hud"));
+        Ui::Switch(I18n::TrId("settings_show_league_hud"), &m_s.ShowLeagueHud);
+        ImGui::BeginDisabled(!m_s.ShowLeagueHud);
+        Ui::Slider(I18n::TrId("settings_league_hud_scale"), &m_s.LeagueHudScale, 1.0f, 3.0f, "%.1fx");
+        ImGui::EndDisabled();
+
+        Ui::Section(I18n::Tr("sec_vendor"));
+        Ui::Switch(I18n::TrId("settings_vendor_regex_enable"), &m_s.VendorRegexEnabled);
+        ImGui::BeginDisabled(!m_s.VendorRegexEnabled);
+        char regexBuf[512]{};
+        const size_t copyLen = (std::min)(m_s.VendorRegex.size(), sizeof(regexBuf) - 1);
+        std::memcpy(regexBuf, m_s.VendorRegex.data(), copyLen);
+        Ui::Row(I18n::Tr("settings_vendor_regex_pattern"));
+        if (ImGui::InputText("##vendor_regex", regexBuf, sizeof(regexBuf))) m_s.VendorRegex = regexBuf;
+        ImGui::EndDisabled();
+
+        Ui::Section(I18n::Tr("sec_diagnostics"));
+        if (ImGui::Button(I18n::TrId("btn_reload_targets"))) {
+            m_s.LoadRules(DirectoryPath());
+            m_forceRescan = true;
+            m_statusMsg = I18n::TrF("status_rules_reloaded", { { "count", std::to_string(m_s.Rules.size()) } });
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(I18n::TrId("btn_dump_zone"))) {
+            DumpCurrentZone();
+            RequestSleepingDump();
+        }
+        const std::string summary = I18n::TrF("status_summary", {
+            { "area",    m_areaId.empty() ? "-" : m_areaId },
+            { "targets", std::to_string(m_targets.size()) },
+            { "rules",   std::to_string(m_s.Rules.size()) }
+        });
+        ImGui::TextWrapped("%s", summary.c_str());
+        const int activeIdx = (m_manualZoneIdx >= 0) ? m_manualZoneIdx : m_guideZoneIdx;
+        const std::string matchedName =
+            (activeIdx >= 0 && activeIdx < static_cast<int>(m_guide.Zones().size()))
+                ? ("Act " + std::to_string(m_guide.Zones()[static_cast<size_t>(activeIdx)].Act) +
+                   " - " + m_guide.Zones()[static_cast<size_t>(activeIdx)].Name)
+                : "none";
+        const std::string guideDiag = "Char: " + (m_charName.empty() ? "-" : m_charName) +
+            " (Lv " + std::to_string(m_playerLevel) + ") | Guide: " + std::to_string(m_guide.Zones().size()) +
+            " zones | Cursor: #" + std::to_string(m_guide.ProgressIndex()) +
+            " | Area: \"" + m_areaName + "\" (Lv " + std::to_string(m_areaLevel) + ") | Match: " + matchedName;
+        ImGui::PushStyleColor(ImGuiCol_Text, Ui::kMuted);
+        ImGui::TextWrapped("%s", guideDiag.c_str());
+        ImGui::PopStyleColor();
+    }
+
+    void DrawExpeditionPlanner() {
+        Ui::Section(I18n::Tr("sec_exp_show"));
+        Ui::Switch(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
+        ImGui::BeginDisabled(!m_s.ShowExpeditionPlanner);
+        Ui::Switch(I18n::TrId("settings_exp_world_ring"),  &m_s.ShowExpWorldRing);
+        Ui::Switch(I18n::TrId("settings_exp_rune_window"), &m_s.ShowExpRuneWindow);
+        Ui::Switch(I18n::TrId("settings_exp_gold_frame"),  &m_s.ShowExpGoldFrame);
+
+        Ui::Section(I18n::Tr("sec_exp_priorities"));
+        Ui::Switch(I18n::TrId("settings_exp_biggest_last"), &m_s.ExpBiggestLast);
+        Ui::Hint(I18n::Tr("hint_exp_biggest_last"));
+        Ui::Switch(I18n::TrId("settings_exp_expensive"), &m_s.ExpPrioritizeExpensive);
+        ImGui::BeginDisabled(!m_s.ExpPrioritizeExpensive);
+        Ui::Slider(I18n::TrId("settings_exp_min_div"), &m_s.ExpMinDivPriority, 0.0f, 10.0f, "%.1f Div");
+        ImGui::EndDisabled();
         if (ImGui::Button(I18n::TrId("settings_exp_import"))) {
             m_expImportFailed = !m_s.ImportExpeditionProfile(DirectoryPath());
         }
         if (m_expImportFailed) {
-            ImGui::SameLine();
             ImGui::TextDisabled("Configs/radar/expedition.json could not be read");
         } else if (!m_s.ExpProfileName.empty()) {
             ImGui::SameLine();
             ImGui::TextDisabled("%s", m_s.ExpProfileName.c_str());
         }
-        if (ImGui::TreeNode(I18n::TrId("settings_exp_target_weights"))) {
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_remnant"),   &m_s.ExpWeightRemnant,   0.f, 100.f, "%.0f");
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_chest"),     &m_s.ExpWeightChest,     0.f, 100.f, "%.0f");
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_currency"),  &m_s.ExpWeightChestCurrency, 0.f, 100.f, "%.0f");
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_rare"),      &m_s.ExpWeightChestRare, 0.f, 100.f, "%.0f");
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_logbook"),   &m_s.ExpWeightLogbook,   0.f, 100.f, "%.0f");
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_strongbox"), &m_s.ExpWeightStrongbox, 0.f, 100.f, "%.0f");
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_elite"),     &m_s.ExpWeightElite,     0.f, 100.f, "%.0f");
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_monster"),   &m_s.ExpWeightMonster,   0.f, 100.f, "%.0f");
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_other"),     &m_s.ExpWeightOther,     0.f, 100.f, "%.0f");
-            ImGui::TreePop();
-        }
-        if (ImGui::TreeNode(I18n::TrId("settings_exp_relic_weights"))) {
-            ImGui::TextWrapped("%s", I18n::Tr("settings_exp_relic_hint"));
-            ImGui::SliderFloat(I18n::TrId("settings_exp_w_relic"), &m_s.ExpWeightRelic, -100.f, 100.f, "%.0f");
-            const auto sliders = [&](const auto& mods, float lowest, float highest) {
-                for (const ExpRelics::Mod& mod : mods) {
-                    ImGui::PushID(mod.Id);
-                    ImGui::SliderFloat(mod.Name, &m_s.ExpRelicMods[mod.Id], lowest, highest, "%.0f");
-                    ImGui::PopID();
-                }
-            };
-            ImGui::SeparatorText(I18n::Tr("settings_exp_relic_up"));
-            sliders(ExpRelics::kUpsides, 0.f, 100.f);
-            ImGui::SeparatorText(I18n::Tr("settings_exp_relic_down"));
-            sliders(ExpRelics::kDownsides, -100.f, 0.f);
-            for (auto& [mod, weight] : m_s.ExpRelicMods) {
-                if (ExpRelics::Known(mod)) continue;
-                std::string name = mod;
-                if (name.rfind("ExpeditionRelic", 0) == 0) name.erase(0, 15);
-                ImGui::SliderFloat((name + "##relic_" + mod).c_str(), &weight, -100.f, 100.f, "%.0f");
-            }
-            ImGui::TreePop();
-        }
-        if (ImGui::TreeNode(I18n::TrId("settings_exp_rune_weights"))) {
-            ImGui::TextWrapped("%s", I18n::Tr("settings_exp_transfer_hint"));
-            if (ImGui::BeginTable("##exp_runes", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
-                ImGui::TableSetupColumn("##icon");
-                ImGui::TableSetupColumn("##rune");
-                ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_weight"), ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_transfer"), ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableHeadersRow();
-                const float size = ImGui::GetFrameHeight();
-                for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
-                    ImGui::PushID(r);
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    if (ID3D11ShaderResourceView* icon = RuneIconByRow(r)) ImGui::Image(IconId(icon), ImVec2(size, size));
-                    else ImGui::Dummy(ImVec2(size, size));
-                    ImGui::TableNextColumn();
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(ExpPlan::kRunes[r]);
-                    ImGui::TableNextColumn();
-                    ImGui::SetNextItemWidth(-1.f);
-                    ImGui::SliderFloat("##weight", &m_s.ExpRuneWeights[r], 0.f, 100.f, "%.0f");
-                    ImGui::TableNextColumn();
-                    const bool follows = m_s.ExpTransferWeights[r] < 0.f;
-                    float shown = ExpTransferWeight(r);
-                    if (follows) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
-                    ImGui::SetNextItemWidth(-1.f);
-                    if (ImGui::SliderFloat("##transfer", &shown, 0.f, 100.f, "%.0f")) m_s.ExpTransferWeights[r] = shown;
-                    if (follows) ImGui::PopStyleVar();
-                    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) m_s.ExpTransferWeights[r] = -1.f;
-                    ImGui::PopID();
-                }
-                ImGui::EndTable();
-            }
-            ImGui::TreePop();
-        }
+
+        Ui::Section(I18n::Tr("sec_exp_limits"));
+        Ui::Switch(I18n::TrId("settings_exp_auto_mods"), &m_s.ExpAutoScaleMods);
+        Ui::Hint(I18n::Tr("hint_exp_auto_mods"));
+        Ui::Slider(I18n::TrId("settings_exp_charges"),       &m_s.ExpCharges, 1, 30);
+        Ui::Slider(I18n::TrId("settings_exp_grand_charges"), &m_s.ExpGrandCharges, 1, 40);
+        Ui::Slider(I18n::TrId("settings_exp_place_dist"),    &m_s.ExpPlaceRange, 40.f, 260.f, "%.1f");
+        Ui::Slider(I18n::TrId("settings_exp_blast_radius"),  &m_s.ExpBlastSize, 10.f, 120.f, "%.1f");
+        Ui::Slider(I18n::TrId("settings_exp_target_radius"), &m_s.ExpTargetRadius, 100.f, 1000.f, "%.0f");
+        ImGui::EndDisabled();
         ImGui::TextDisabled("%d targets | %d explosives (%+d%%), distance %.0f (%+d%%), radius %.0f (%+d%%)",
             static_cast<int>(m_expMarks.size() + m_expRecipes.size()), m_expEffCharges, m_expModChargePct,
             m_expEffPlaceDist, m_expModPlacePct, m_expEffBlastRadius, m_expModRadiusPct);
         if (!m_expStatus.empty()) ImGui::TextDisabled("%s", m_expStatus.c_str());
+    }
+
+    void DrawExpeditionTargetWeights() {
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s", I18n::Tr("hint_exp_targets"));
+        const auto weight = [](const char* label, float* value) { Ui::Slider(label, value, 0.f, 100.f, "%.0f"); };
+        weight(I18n::TrId("settings_exp_w_remnant"),   &m_s.ExpWeightRemnant);
+        weight(I18n::TrId("settings_exp_w_chest"),     &m_s.ExpWeightChest);
+        weight(I18n::TrId("settings_exp_w_currency"),  &m_s.ExpWeightChestCurrency);
+        weight(I18n::TrId("settings_exp_w_rare"),      &m_s.ExpWeightChestRare);
+        weight(I18n::TrId("settings_exp_w_logbook"),   &m_s.ExpWeightLogbook);
+        weight(I18n::TrId("settings_exp_w_strongbox"), &m_s.ExpWeightStrongbox);
+        weight(I18n::TrId("settings_exp_w_elite"),     &m_s.ExpWeightElite);
+        weight(I18n::TrId("settings_exp_w_monster"),   &m_s.ExpWeightMonster);
+        weight(I18n::TrId("settings_exp_w_other"),     &m_s.ExpWeightOther);
+    }
+
+    void DrawExpeditionRelicWeights() {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, Ui::kMuted);
+        ImGui::TextWrapped("%s", I18n::Tr("settings_exp_relic_hint"));
+        ImGui::PopStyleColor();
+        Ui::Slider(I18n::TrId("settings_exp_w_relic"), &m_s.ExpWeightRelic, -100.f, 100.f, "%.0f");
+        const auto sliders = [&](const auto& mods, float lowest, float highest) {
+            for (const ExpRelics::Mod& mod : mods) {
+                ImGui::PushID(mod.Id);
+                Ui::Slider(mod.Name, &m_s.ExpRelicMods[mod.Id], lowest, highest, "%.0f");
+                ImGui::PopID();
+            }
+        };
+        Ui::Section(I18n::Tr("settings_exp_relic_up"));
+        sliders(ExpRelics::kUpsides, 0.f, 100.f);
+        Ui::Section(I18n::Tr("settings_exp_relic_down"));
+        sliders(ExpRelics::kDownsides, -100.f, 0.f);
+        for (auto& [mod, weight] : m_s.ExpRelicMods) {
+            if (ExpRelics::Known(mod)) continue;
+            std::string name = mod;
+            if (name.rfind("ExpeditionRelic", 0) == 0) name.erase(0, 15);
+            Ui::Slider((name + "##relic_" + mod).c_str(), &weight, -100.f, 100.f, "%.0f");
+        }
+    }
+
+    void DrawExpeditionRuneWeights() {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, Ui::kMuted);
+        ImGui::TextWrapped("%s", I18n::Tr("settings_exp_transfer_hint"));
+        ImGui::PopStyleColor();
+        if (ImGui::BeginTable("##exp_runes", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+            ImGui::TableSetupColumn("##icon");
+            ImGui::TableSetupColumn("##rune");
+            ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_weight"), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_transfer"), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableHeadersRow();
+            const float size = ImGui::GetFrameHeight();
+            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                ImGui::PushID(r);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                if (ID3D11ShaderResourceView* icon = RuneIconByRow(r)) ImGui::Image(IconId(icon), ImVec2(size, size));
+                else ImGui::Dummy(ImVec2(size, size));
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(ExpPlan::kRunes[r]);
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(-1.f);
+                Ui::Bar("##weight", &m_s.ExpRuneWeights[r], 0.f, 100.f, "%.0f");
+                ImGui::TableNextColumn();
+                const bool follows = m_s.ExpTransferWeights[r] < 0.f;
+                float shown = ExpTransferWeight(r);
+                if (follows) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+                ImGui::SetNextItemWidth(-1.f);
+                if (Ui::Bar("##transfer", &shown, 0.f, 100.f, "%.0f")) m_s.ExpTransferWeights[r] = shown;
+                if (follows) ImGui::PopStyleVar();
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) m_s.ExpTransferWeights[r] = -1.f;
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
     }
 
     // What the planner saw and decided, to check its guesses against the game.
