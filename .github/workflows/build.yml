@@ -57,3 +57,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: AntiGatekeep.zip
+
+      # A push to main whose plugin version has no v* tag yet is published as a release.
+      - name: Look for a new version (on main)
+        id: release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: python tools/release/next_release.py "$RUNNER_TEMP/notes.md" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the new version
+        if: steps.release.outputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: AntiGatekeep ${{ steps.release.outputs.tag }}
+          body_path: ${{ runner.temp }}/notes.md
+          files: AntiGatekeep.zip
+          fail_on_unmatched_files: true
+          make_latest: true
