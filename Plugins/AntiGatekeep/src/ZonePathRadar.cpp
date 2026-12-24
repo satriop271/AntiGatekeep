@@ -181,6 +181,7 @@ public:
         if (ImGui::CollapsingHeader(I18n::TrId("sec_runeshape"), ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::Checkbox(I18n::TrId("settings_show_runeshape_hud"),  &m_s.ShowRuneshapeHud);
             ImGui::Checkbox(I18n::TrId("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized);
+            DrawRuneshapeHotkeySetting();
             ImGui::Checkbox(I18n::TrId("settings_show_runeshape_map"),  &m_s.ShowRuneshapeMapTags);
             ImGui::Checkbox(I18n::TrId("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap);
             ImGui::Checkbox(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
@@ -3211,6 +3212,7 @@ private:
         if (!m_s.ShowRuneshapeHud) return;
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
         if (m_runeshapes.empty() && !interactive) return;
+        ToggleRuneshapesOnHotkey();
         const ImVec2 mouse = ImGui::GetIO().MousePos;   // against the heading as last drawn
         const bool onHeading = mouse.x >= m_runeHeadingMin.x && mouse.x < m_runeHeadingMax.x &&
                                mouse.y >= m_runeHeadingMin.y && mouse.y < m_runeHeadingMax.y;
@@ -3266,8 +3268,7 @@ private:
             m_runeHeadingMax = ImVec2(corner.x + ImGui::GetWindowWidth(), ImGui::GetItemRectMax().y + 3.f);
             if (onHeading && ImGui::IsWindowHovered() && ImGui::IsMouseReleased(0) &&
                 ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f) {
-                m_s.RuneshapeHudMinimized = !m_s.RuneshapeHudMinimized;
-                m_s.Save(DirectoryPath());
+                ToggleRuneshapesMinimized();
             }
             if (!m_runeshapes.empty() && !m_s.RuneshapeHudMinimized) {
                 ImGui::Separator();
@@ -3285,6 +3286,74 @@ private:
         ImGui::End();
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
+    }
+
+    void ToggleRuneshapesMinimized() {
+        m_s.RuneshapeHudMinimized = !m_s.RuneshapeHudMinimized;
+        m_s.Save(DirectoryPath());
+    }
+
+    // The settings tab is waiting for a new key; closing the tab ends that.
+    bool CapturingRuneshapeKey() const {
+        return m_runeKeyCapture &&
+               std::chrono::steady_clock::now() - m_runeKeyCaptureDrawn < std::chrono::milliseconds(500);
+    }
+
+    // One toggle per press, and only while the game is in front.
+    void ToggleRuneshapesOnHotkey() {
+        if (m_s.RuneshapeMinimizeKey == 0 || CapturingRuneshapeKey()) return;
+        const bool down = (GetAsyncKeyState(m_s.RuneshapeMinimizeKey) & 0x8000) != 0;
+        if (down && !m_runeKeyWasDown && ctx()->Game.IsForeground()) ToggleRuneshapesMinimized();
+        m_runeKeyWasDown = down;
+    }
+
+    static std::string KeyName(int vk) {
+        if (vk == 0) return "-";
+        UINT scan = MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC_EX);
+        LONG lp = static_cast<LONG>((scan & 0xFF) << 16);
+        const bool navigation = vk >= VK_PRIOR && vk <= VK_DOWN;
+        if ((scan & 0xFF00) != 0 || navigation || vk == VK_INSERT || vk == VK_DELETE || vk == VK_DIVIDE) lp |= 1 << 24;
+        wchar_t wide[64]{};
+        char name[192]{};
+        if (scan == 0 || GetKeyNameTextW(lp, wide, 64) <= 0 ||
+            WideCharToMultiByte(CP_UTF8, 0, wide, -1, name, sizeof(name), nullptr, nullptr) <= 0) {
+            return "Key " + std::to_string(vk);
+        }
+        return name;
+    }
+
+    // A button naming the key; click it, then press the new one. Esc keeps the old key. Mouse
+    // buttons and the bare Shift, Ctrl, Alt and Windows keys are not taken.
+    void DrawRuneshapeHotkeySetting() {
+        const auto now = std::chrono::steady_clock::now();
+        if (!CapturingRuneshapeKey()) m_runeKeyCapture = false;
+        const std::string label = (m_runeKeyCapture ? std::string(I18n::Tr("settings_press_key"))
+                                                    : KeyName(m_s.RuneshapeMinimizeKey)) + "###runeshape_key";
+        if (ImGui::Button(label.c_str())) m_runeKeyCapture = true;
+        if (m_runeKeyCapture) {
+            m_runeKeyCaptureDrawn = now;
+            for (int vk = VK_BACK; vk < 0xFF; ++vk) {
+                if ((vk >= VK_SHIFT && vk <= VK_MENU) || (vk >= VK_LSHIFT && vk <= VK_RMENU) ||
+                    vk == VK_LWIN || vk == VK_RWIN) continue;
+                if ((GetAsyncKeyState(vk) & 0x8000) == 0) continue;
+                if (vk != VK_ESCAPE) {
+                    m_s.RuneshapeMinimizeKey = vk;
+                    m_runeKeyWasDown = true;   // this press is not a toggle yet
+                    m_s.Save(DirectoryPath());
+                }
+                m_runeKeyCapture = false;
+                break;
+            }
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(m_s.RuneshapeMinimizeKey == 0 || m_runeKeyCapture);
+        if (ImGui::Button(I18n::TrId("settings_clear_key"))) {
+            m_s.RuneshapeMinimizeKey = 0;
+            m_s.Save(DirectoryPath());
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextUnformatted(I18n::Tr("settings_runeshape_minimize_key"));
     }
 
     // A small box before the heading: minus while the list is open, plus while it is minimized.
@@ -3862,6 +3931,9 @@ private:
     int                                   m_iconFrame = -1;
     std::chrono::steady_clock::time_point m_lastRuneshapeScan{};
     uint64_t                              m_hoveredRuneshape = 0;
+    bool                                  m_runeKeyWasDown = false;
+    bool                                  m_runeKeyCapture = false;
+    std::chrono::steady_clock::time_point m_runeKeyCaptureDrawn{};
     ImVec2                                m_runeHeadingMin{ 0.f, 0.f };
     ImVec2                                m_runeHeadingMax{ 0.f, 0.f };
     ImVec2                                m_hoveredRowMin{ 0.f, 0.f };

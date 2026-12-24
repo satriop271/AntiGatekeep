@@ -70,6 +70,7 @@ struct ZonePathSettings {
     bool  ShowRuneshapeMapTags   = true;
     bool  ShowRuneshapeMinimap   = true;
     bool  RuneshapeHudMinimized  = false;
+    int   RuneshapeMinimizeKey   = 0x77;   // Windows key code, F8; 0 = none
     bool  RuneshapeHideCompleted = false;
     int   RuneshapeCurrency      = 0;      // 0=Auto (Div/Ex), 1=Div, 2=Ex, 3=Chaos
     float RuneshapeMinExalt      = 0.0f;
@@ -197,6 +198,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowRuneshapeMapTags\": "   << (ShowRuneshapeMapTags   ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeMinimap\": "   << (ShowRuneshapeMinimap   ? "true" : "false") << ",\n";
     out << "  \"RuneshapeHudMinimized\": "  << (RuneshapeHudMinimized  ? "true" : "false") << ",\n";
+    out << "  \"RuneshapeMinimizeKey\": "   << RuneshapeMinimizeKey << ",\n";
     out << "  \"RuneshapeHideCompleted\": " << (RuneshapeHideCompleted ? "true" : "false") << ",\n";
     out << "  \"RuneshapeCurrency\": "      << RuneshapeCurrency << ",\n";
     out << "  \"RuneshapeMinExalt\": "      << RuneshapeMinExalt << ",\n";
@@ -402,6 +404,11 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
                 float curF = static_cast<float>(RuneshapeCurrency);
                 readFloat("RuneshapeCurrency", 0.0f, 3.0f, curF);
                 RuneshapeCurrency = static_cast<int>(curF);
+            }
+            {
+                float keyF = static_cast<float>(RuneshapeMinimizeKey);
+                readFloat("RuneshapeMinimizeKey", 0.0f, 254.0f, keyF);
+                RuneshapeMinimizeKey = static_cast<int>(keyF);
             }
             readFloat("RuneshapeMinExalt", 0.0f, 10000.0f, RuneshapeMinExalt);
             readFloat("RuneshapeHudScale", 0.6f, 2.5f, RuneshapeHudScale);
