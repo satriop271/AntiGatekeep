@@ -91,6 +91,9 @@
   <ItemGroup>
     <ClInclude Include="src\LevelingGuide.h" />
     <ClInclude Include="src\Pathfinder.h" />
+    <ClInclude Include="src\Strongbox.h" />
+    <ClInclude Include="src\WispInfo.h" />
+    <ClInclude Include="src\IconTexture.h" />
     <ClInclude Include="src\ZonePathSettings.h" />
     <ClInclude Include="src\lang_en.generated.h" />
     <ClInclude Include="..\..\POEFixer\plugin_sdk\PluginAbi.h" />

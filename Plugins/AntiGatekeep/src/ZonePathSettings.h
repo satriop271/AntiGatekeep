@@ -53,6 +53,17 @@ struct ZonePathSettings {
     bool  ShowUniqueMonsters = false;
     bool  ShowMagicMonsters  = false;
     float MonsterDotRadius   = 4.5f;
+    bool  ShowWisps          = true;
+    bool  ShowWispNames      = true;
+    bool  ShowWispsMinimap   = true;
+    float WispIconSize       = 7.0f;
+    bool  ShowStrongboxes      = true;
+    bool  ShowStrongboxNames   = true;
+    bool  ShowStrongboxHud     = true;
+    float StrongboxHudScale    = 1.0f;
+    float StrongboxHudAlpha    = 0.82f;
+    float StrongboxHudPosX     = 20.f;
+    float StrongboxHudPosY     = 420.f;
     bool  ShowMapBossLine    = true;
 
     bool  ShowRuneshapeHud       = true;
@@ -114,6 +125,12 @@ struct ZonePathSettings {
     ImVec4 RareMonsterColor  { 1.00f, 0.85f, 0.10f, 1.00f };  // Bright Yellow: Rare Monster
     ImVec4 UniqueMonsterColor{ 1.00f, 0.30f, 0.08f, 1.00f };  // Orange-Red: Unique / Boss Monster
     ImVec4 MagicMonsterColor { 0.35f, 0.65f, 1.00f, 0.95f };  // Blue: Magic Monster
+    ImVec4 WispWildColor     { 0.72f, 0.35f, 1.00f, 1.00f };  // Purple: Wild wisp
+    ImVec4 WispPrimalColor   { 0.30f, 0.65f, 1.00f, 1.00f };  // Blue: Primal wisp
+    ImVec4 WispVividColor    { 1.00f, 0.88f, 0.15f, 1.00f };  // Yellow: Vivid wisp
+    ImVec4 WispSacredColor   { 1.00f, 0.55f, 0.10f, 1.00f };  // Orange: Sacred wisp
+    ImVec4 WispBloodColor    { 1.00f, 0.20f, 0.20f, 1.00f };  // Red: Blood wisp
+    ImVec4 WispOtherColor    { 0.90f, 0.90f, 0.90f, 1.00f };  // White: unrecognized wisp
     ImVec4 WaypointColor     { 0.16f, 1.00f, 0.43f, 1.00f };  // Lime Green: Waypoint
     ImVec4 CheckpointColor   { 1.00f, 0.55f, 0.10f, 1.00f };  // Bright Orange: Checkpoint
     ImVec4 TransitionColor   { 0.80f, 0.40f, 1.00f, 1.00f };
@@ -162,6 +179,17 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowUniqueMonsters\": " << (ShowUniqueMonsters ? "true" : "false") << ",\n";
     out << "  \"ShowMagicMonsters\": "  << (ShowMagicMonsters  ? "true" : "false") << ",\n";
     out << "  \"MonsterDotRadius\": "   << MonsterDotRadius << ",\n";
+    out << "  \"ShowWisps\": "          << (ShowWisps          ? "true" : "false") << ",\n";
+    out << "  \"ShowWispNames\": "      << (ShowWispNames      ? "true" : "false") << ",\n";
+    out << "  \"ShowWispsMinimap\": "   << (ShowWispsMinimap   ? "true" : "false") << ",\n";
+    out << "  \"WispIconSize\": "       << WispIconSize << ",\n";
+    out << "  \"ShowStrongboxes\": "    << (ShowStrongboxes    ? "true" : "false") << ",\n";
+    out << "  \"ShowStrongboxNames\": " << (ShowStrongboxNames ? "true" : "false") << ",\n";
+    out << "  \"ShowStrongboxHud\": "   << (ShowStrongboxHud   ? "true" : "false") << ",\n";
+    out << "  \"StrongboxHudScale\": "  << StrongboxHudScale << ",\n";
+    out << "  \"StrongboxHudAlpha\": "  << StrongboxHudAlpha << ",\n";
+    out << "  \"StrongboxHudPosX\": "   << StrongboxHudPosX << ",\n";
+    out << "  \"StrongboxHudPosY\": "   << StrongboxHudPosY << ",\n";
     out << "  \"ShowMapBossLine\": "  << (ShowMapBossLine  ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeHud\": "       << (ShowRuneshapeHud       ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeMapTags\": "   << (ShowRuneshapeMapTags   ? "true" : "false") << ",\n";
@@ -237,6 +265,12 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     writeColor("RareMonsterColor",  RareMonsterColor,  true);
     writeColor("UniqueMonsterColor",UniqueMonsterColor,true);
     writeColor("MagicMonsterColor", MagicMonsterColor, true);
+    writeColor("WispWildColor", WispWildColor, true);
+    writeColor("WispPrimalColor", WispPrimalColor, true);
+    writeColor("WispVividColor", WispVividColor, true);
+    writeColor("WispSacredColor", WispSacredColor, true);
+    writeColor("WispBloodColor", WispBloodColor, true);
+    writeColor("WispOtherColor", WispOtherColor, true);
     writeColor("WaypointColor",     WaypointColor,     true);
     writeColor("CheckpointColor",   CheckpointColor,   true);
     writeColor("TransitionColor",   TransitionColor,   true);
@@ -286,6 +320,12 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowRareMonsters   = readBool("ShowRareMonsters", ShowRareMonsters);
             ShowUniqueMonsters = readBool("ShowUniqueMonsters", ShowUniqueMonsters);
             ShowMagicMonsters  = readBool("ShowMagicMonsters", ShowMagicMonsters);
+            ShowWisps          = readBool("ShowWisps", ShowWisps);
+            ShowWispNames      = readBool("ShowWispNames", ShowWispNames);
+            ShowWispsMinimap   = readBool("ShowWispsMinimap", ShowWispsMinimap);
+            ShowStrongboxes    = readBool("ShowStrongboxes", ShowStrongboxes);
+            ShowStrongboxNames = readBool("ShowStrongboxNames", ShowStrongboxNames);
+            ShowStrongboxHud   = readBool("ShowStrongboxHud", ShowStrongboxHud);
             ShowMapBossLine    = readBool("ShowMapBossLine", ShowMapBossLine);
             ShowRuneshapeHud       = readBool("ShowRuneshapeHud", ShowRuneshapeHud);
             ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);
@@ -371,6 +411,11 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("ExpBlastRadius", 25.0f, 250.0f, ExpBlastRadius);
             readFloat("ExpMinDivPriority", 0.0f, 50.0f, ExpMinDivPriority);
             readFloat("MonsterDotRadius", 2.0f, 14.0f, MonsterDotRadius);
+            readFloat("WispIconSize", 3.0f, 16.0f, WispIconSize);
+            readFloat("StrongboxHudScale", 0.6f, 2.5f, StrongboxHudScale);
+            readFloat("StrongboxHudAlpha", 0.05f, 1.0f, StrongboxHudAlpha);
+            readFloat("StrongboxHudPosX", 0.0f, 7680.0f, StrongboxHudPosX);
+            readFloat("StrongboxHudPosY", 0.0f, 4320.0f, StrongboxHudPosY);
 
             auto readColor = [&](const char* key, ImVec4& dst) {
                 const size_t pos = content.find(std::string("\"") + key + "\"");
@@ -402,6 +447,12 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readColor("RareMonsterColor",  RareMonsterColor);
             readColor("UniqueMonsterColor",UniqueMonsterColor);
             readColor("MagicMonsterColor", MagicMonsterColor);
+            readColor("WispWildColor", WispWildColor);
+            readColor("WispPrimalColor", WispPrimalColor);
+            readColor("WispVividColor", WispVividColor);
+            readColor("WispSacredColor", WispSacredColor);
+            readColor("WispBloodColor", WispBloodColor);
+            readColor("WispOtherColor", WispOtherColor);
             readColor("WaypointColor",     WaypointColor);
             readColor("CheckpointColor",   CheckpointColor);
             readColor("TransitionColor",   TransitionColor);

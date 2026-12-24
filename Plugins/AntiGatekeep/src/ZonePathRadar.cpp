@@ -12,8 +12,11 @@
 #include "lang_en.generated.h"   // once per DLL, after PluginSDK.h
 
 #include "ExpeditionPlanner.h"
+#include "IconTexture.h"
 #include "LevelingGuide.h"
 #include "Pathfinder.h"
+#include "Strongbox.h"
+#include "WispInfo.h"
 #include "ZonePathSettings.h"
 
 #include <imgui.h>
@@ -87,6 +90,9 @@ public:
         m_rituals.clear();
         m_abysses.clear();
         m_breaches.clear();
+        RequestWispScan(false);
+        m_wispAreas.clear();
+        m_boxAreas.clear();
         m_seenDeliShards.clear();
         m_expeditions.clear();
         m_runeshapes.clear();
@@ -145,6 +151,28 @@ public:
             ImGui::Checkbox(I18n::TrId("settings_show_unique_monsters"), &m_s.ShowUniqueMonsters);
             ImGui::Checkbox(I18n::TrId("settings_show_magic_monsters"),  &m_s.ShowMagicMonsters);
             ImGui::SliderFloat(I18n::TrId("settings_monster_dot_radius"), &m_s.MonsterDotRadius, 2.0f, 12.0f, "%.1f px");
+        }
+
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_wisp_radar"))) {
+            ImGui::Checkbox(I18n::TrId("settings_show_wisps"),      &m_s.ShowWisps);
+            ImGui::Checkbox(I18n::TrId("settings_show_wisp_names"), &m_s.ShowWispNames);
+            ImGui::Checkbox(I18n::TrId("settings_show_wisps_minimap"), &m_s.ShowWispsMinimap);
+            if (ImGui::Button(I18n::TrId("settings_wisps_forget"))) m_wispAreas.clear();
+            ImGui::SliderFloat(I18n::TrId("settings_wisp_icon_size"), &m_s.WispIconSize, 3.0f, 16.0f, "%.1f px");
+            ImGui::ColorEdit4(I18n::TrId("color_wisp_wild"), &m_s.WispWildColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_wisp_primal"), &m_s.WispPrimalColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_wisp_vivid"), &m_s.WispVividColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_wisp_sacred"), &m_s.WispSacredColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_wisp_blood"), &m_s.WispBloodColor.x);
+            ImGui::ColorEdit4(I18n::TrId("color_wisp_other"), &m_s.WispOtherColor.x);
+        }
+
+        if (ImGui::CollapsingHeader(I18n::TrId("sec_strongbox"))) {
+            ImGui::Checkbox(I18n::TrId("settings_show_strongboxes"),      &m_s.ShowStrongboxes);
+            ImGui::Checkbox(I18n::TrId("settings_show_strongbox_names"), &m_s.ShowStrongboxNames);
+            ImGui::Checkbox(I18n::TrId("settings_show_strongbox_hud"),   &m_s.ShowStrongboxHud);
+            ImGui::SliderFloat(I18n::TrId("settings_strongbox_scale"), &m_s.StrongboxHudScale, 0.6f, 2.0f, "%.2f");
+            ImGui::SliderFloat(I18n::TrId("settings_strongbox_alpha"), &m_s.StrongboxHudAlpha, 0.10f, 1.0f, "%.2f");
         }
 
         if (ImGui::CollapsingHeader(I18n::TrId("sec_runeshape"), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -413,12 +441,23 @@ public:
         DrawRuneshapeHud();
         CheckVendorWindowAndApplyRegex();
 
+        RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
+
         // Hide pathing lines in town/hideout.
         if (m_isTownOrHideout) return;
 
         // Exclude The Fortress (ChayulaLeague_Tower) from map dots/lines.
         if (ZonePath::WildcardMatch(m_areaId, "*ChayulaLeague*") ||
             ZonePath::WildcardMatch(m_areaId, "*Fortress*")) return;
+
+        if (m_s.ShowWisps || m_s.ShowStrongboxes) {
+            LoadWispIconsOnce();
+            if (m_s.ShowStrongboxes) UpdateStrongboxes();
+            UpdateWisps();
+            DrawStrongboxesOnMinimap();
+            DrawWispsOnMinimap();
+            DrawStrongboxHud();
+        }
 
         if (m_s.ShowExpeditionPlanner) {
             UpdateExpeditionPlanIfNeeded();
@@ -440,7 +479,7 @@ public:
         m_waypoints.clear();
         m_checkpoints.clear();
         if (m_s.DrawTransitions || m_s.DrawPathLines) {
-            PluginSDK::Snapshot part = ctx()->Game.GetSnapshot(PluginSDK::EntityType::AreaTransition);
+            PluginSDK::Snapshot part = ActiveSnapshot(PluginSDK::EntityType::AreaTransition);
             player = std::move(part.Player);
             m_transitions = std::move(part.Entities);
         } else {
@@ -478,7 +517,7 @@ public:
                 dst.push_back(std::move(e));
             };
             auto scanType = [&](PluginSDK::EntityType et) {
-                PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+                PluginSDK::Snapshot s = ActiveSnapshot(et);
                 for (auto& e : s.Entities) {
                     if (!e.IsValid) continue;
                     if (!rsIds.empty()) {
@@ -670,6 +709,8 @@ public:
         DrawEndgameLeagueMarkers(dl, t, static_cast<int>(player.GridPositionX),
                                  static_cast<int>(player.GridPositionY), playerZ, k);
         DrawMonsterRadar(dl, playerZ);
+        DrawStrongboxesOnMap(dl, playerZ);
+        DrawWisps(dl, playerZ);
         DrawRuneshapeMapTags(dl, playerZ);
         DrawExpeditionPlanOnMap(dl, playerZ);
     }
@@ -1330,7 +1371,7 @@ private:
 
     void DrawMonsterRadar(ImDrawList* dl, float playerZ) {
         if (!m_s.ShowRareMonsters && !m_s.ShowUniqueMonsters && !m_s.ShowMagicMonsters) return;
-        const PluginSDK::Snapshot snap = ctx()->Game.GetSnapshot(PluginSDK::EntityType::Monster);
+        const PluginSDK::Snapshot snap = ActiveSnapshot(PluginSDK::EntityType::Monster);
         if (snap.Entities.empty()) return;
 
         struct MobDot { float x, y, z; int rarity; };
@@ -1367,6 +1408,435 @@ private:
         drawList(uniqueDots, m_s.UniqueMonsterColor, m_s.MonsterDotRadius + 1.5f);
     }
 
+    struct WispDot {
+        float X = 0.f, Y = 0.f, Z = 0.f;
+        Wisp::Info Info;
+        std::chrono::steady_clock::time_point LastSeen{};
+        bool WasActive = false;   // its "active" state has been 1
+        bool Gone = false;        // that state ended: it went into a monster or a strongbox
+    };
+
+    // While wisps are shown the host is asked for the entities it calls Useless and leaves out by
+    // default: it files a wisp there, as nothing can target it.
+    void RequestWispScan(bool on) {
+        if (on == m_wispScanOn) return;
+        m_wispScanOn = on;
+        ctx()->Overlay.SetIncludeSleepingEntities(on);
+    }
+
+    // The entities of a type without those that only the wisp scan asks for.
+    PluginSDK::Snapshot ActiveSnapshot(PluginSDK::EntityType type) const {
+        PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(type);
+        std::erase_if(s.Entities, [](const PluginSDK::Entity& e) {
+            return e.IsSleeping || e.EntityState == PluginSDK::EntityState::Useless;
+        });
+        return s;
+    }
+
+    // The named states of an entity's state machine, e.g. a wisp's { "active", 1 }. Empty when the
+    // game's layout is not the expected one (state definitions 0xC0 apart, each starting with its name).
+    std::vector<std::pair<std::string, uint64_t>> ReadNamedStates(const PluginSDK::Entity& e) const {
+        std::vector<std::pair<std::string, uint64_t>> states;
+        if (!e.Components.HasStateMachine()) return states;
+        const auto sm = ctx()->Components.ReadStateMachine(e.Components.StateMachine);
+        if (!sm.Valid || !sm.StatesPtr || sm.StatesCount <= 0 || sm.StatesCount > 32) return states;
+        const auto& mem = ctx()->Memory;
+        uintptr_t defs = 0;
+        if (!mem.Read(sm.StatesPtr + 0x10, &defs, sizeof(defs)) || !defs) return states;
+        for (int i = 0; i < sm.StatesCount; ++i) {
+            // The game's std::string: 16 inline characters or a pointer, then length and capacity.
+            struct { char Text[16]; uint64_t Size; uint64_t Capacity; } raw{};
+            const uintptr_t at = defs + static_cast<uintptr_t>(i) * 0xC0;
+            if (!mem.Read(at, &raw, sizeof(raw)) || raw.Size == 0 || raw.Size > 64 || raw.Capacity < raw.Size) return {};
+            std::string name(static_cast<size_t>(raw.Size), '\0');
+            if (raw.Capacity < 16) {
+                if (raw.Size > 15) return {};
+                std::memcpy(name.data(), raw.Text, name.size());
+            } else {
+                uintptr_t text = 0;
+                std::memcpy(&text, raw.Text, sizeof(text));
+                if (!text || !mem.Read(text, name.data(), name.size())) return {};
+            }
+            for (char ch : name) {
+                if (ch < 0x20 || ch > 0x7E) return {};
+            }
+            uint64_t value = 0;
+            if (!ctx()->Sekhema.GetStateMachineValue(e.Components.StateMachine, i, value)) return {};
+            states.emplace_back(std::move(name), value);
+        }
+        return states;
+    }
+
+    struct BoxDot {
+        float X = 0.f, Y = 0.f, Z = 0.f;
+        const char* Name = "Strongbox";
+        int  Rarity = 0;
+        bool Opened = false;
+        Wisp::Info Spirit;   // IsWisp: the Azmeri spirit that went into it
+    };
+
+    // The ids of an entity's mods and buffs, where a spirit inside a strongbox may be named.
+    std::vector<std::string> ReadModAndBuffIds(const PluginSDK::Entity& e) const {
+        std::vector<std::string> ids;
+        for (auto& m : ctx()->Components.EnumerateMonsterMods(e.Components.OMP)) ids.push_back(std::move(m.Id));
+        if (e.Components.HasBuffs()) {
+            for (auto& b : ctx()->Components.EnumerateBuffs(e.Components.Buffs)) ids.push_back(std::move(b.Name));
+        }
+        return ids;
+    }
+
+    // Strongboxes stand still, so four reads a second are enough. Like the wisps they are only
+    // reported near the player and are remembered per area instance.
+    void UpdateStrongboxes() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - m_lastBoxScan < std::chrono::milliseconds(250)) return;
+        m_lastBoxScan = now;
+        const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(PluginSDK::EntityType::Chest);
+        auto& boxes = m_boxAreas[s.CurrentAreaHash.empty() ? m_areaId : s.CurrentAreaHash];
+        for (const auto& e : s.Entities) {
+            if (!e.IsValid || e.IsSleeping || !Strongbox::IsStrongbox(e.Path)) continue;
+            BoxDot& box = boxes[e.Id];
+            box.X = e.GridPositionX;
+            box.Y = e.GridPositionY;
+            box.Z = e.TerrainHeight;
+            box.Name = Strongbox::NameOf(e.Path);
+            box.Rarity = e.Rarity;
+            box.Opened = e.IsChestOpened || e.EntityState == PluginSDK::EntityState::Useless;
+            if (box.Opened || box.Spirit.IsWisp) continue;
+            for (const auto& id : ReadModAndBuffIds(e)) {
+                Wisp::Info spirit = Strongbox::SpiritFromId(id);
+                if (!spirit.IsWisp) continue;
+                box.Spirit = std::move(spirit);
+                break;
+            }
+        }
+        if (m_boxAreas.size() > 16) {
+            std::erase_if(m_boxAreas, [&](const auto& area) { return area.first != m_wispAreaKey; });
+        }
+    }
+
+    // A wisp that ended right beside a closed strongbox went into it.
+    void AssignSpiritToStrongbox(const WispDot& w) {
+        const auto area = m_boxAreas.find(m_wispAreaKey);
+        if (area == m_boxAreas.end()) return;
+        BoxDot* nearest = nullptr;
+        float best = 30.f;
+        for (auto& [id, box] : area->second) {
+            const float d = std::hypot(box.X - w.X, box.Y - w.Y);
+            if (box.Opened || d >= best) continue;
+            best = d;
+            nearest = &box;
+        }
+        if (nearest) nearest->Spirit = w.Info;
+    }
+
+    static ImVec4 RarityColor(int rarity) {
+        switch (rarity) {
+            case 1:  return ImVec4(0.53f, 0.60f, 1.00f, 1.f);
+            case 2:  return ImVec4(1.00f, 0.92f, 0.35f, 1.f);
+            case 3:  return ImVec4(1.00f, 0.55f, 0.20f, 1.f);
+            default: return ImVec4(0.88f, 0.88f, 0.88f, 1.f);
+        }
+    }
+
+    // A small chest in the box's rarity color, under the picture of the spirit inside it.
+    void DrawStrongboxIcon(ImDrawList* dl, const ImVec2& pt, float r, const BoxDot& box) const {
+        const ImU32 col = ImGui::ColorConvertFloat4ToU32(RarityColor(box.Rarity));
+        const ImVec2 a(pt.x - r * 1.3f, pt.y - r * 0.9f), b(pt.x + r * 1.3f, pt.y + r * 0.9f);
+        dl->AddRectFilled(ImVec2(a.x - 2.f, a.y - 2.f), ImVec2(b.x + 2.f, b.y + 2.f), IM_COL32(0, 0, 0, 220), 2.f);
+        dl->AddRectFilled(a, b, IM_COL32(88, 54, 28, 255), 1.5f);
+        dl->AddRect(a, b, col, 1.5f, ImDrawFlags_None, 1.6f);
+        dl->AddLine(ImVec2(a.x, pt.y - r * 0.2f), ImVec2(b.x, pt.y - r * 0.2f), col, 1.4f);
+        dl->AddCircleFilled(ImVec2(pt.x, pt.y), (std::max)(1.2f, r * 0.24f), col, 8);
+        if (box.Spirit.IsWisp) {
+            WispDot w;
+            w.Info = box.Spirit;
+            w.LastSeen = std::chrono::steady_clock::now();
+            DrawWispIcon(dl, ImVec2(pt.x, pt.y - r * 2.7f), r, w);
+        }
+    }
+
+    const std::unordered_map<uint32_t, BoxDot>* CurrentStrongboxes() const {
+        if (!m_s.ShowStrongboxes) return nullptr;
+        const auto area = m_boxAreas.find(m_wispAreaKey);
+        return area == m_boxAreas.end() ? nullptr : &area->second;
+    }
+
+    void DrawStrongboxesOnMap(ImDrawList* dl, float playerZ) const {
+        const auto* boxes = CurrentStrongboxes();
+        if (!boxes) return;
+        for (const auto& [id, box] : *boxes) {
+            float sx = 0.f, sy = 0.f;
+            if (box.Opened || !ctx()->Render.GridToLargeMap(box.X, box.Y, box.Z - playerZ, sx, sy)) continue;
+            const float r = m_s.WispIconSize;
+            DrawStrongboxIcon(dl, ImVec2(sx, sy), r, box);
+            if (!m_s.ShowStrongboxNames) continue;
+            const std::string spirit = box.Spirit.IsWisp ? box.Spirit.Name : std::string();
+            float y = sy + r * 0.9f + 5.f;
+            auto line = [&](const char* text, ImU32 col) {
+                const ImVec2 ts = ImGui::CalcTextSize(text);
+                const ImVec2 tp(sx - ts.x * 0.5f, y);
+                dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 1.f), ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 1.f),
+                                  IM_COL32(0, 0, 0, 220), 3.f);
+                dl->AddText(tp, col, text);
+                y += ts.y + 2.f;
+            };
+            line(box.Name, ImGui::ColorConvertFloat4ToU32(RarityColor(box.Rarity)));
+            if (!spirit.empty()) line(spirit.c_str(), ImGui::ColorConvertFloat4ToU32(WispColor(box.Spirit.Kind)));
+        }
+    }
+
+    void DrawStrongboxesOnMinimap() const {
+        const auto* boxes = CurrentStrongboxes();
+        if (!boxes) return;
+        const PluginSDK::MapTransform t = ctx()->Render.GetMiniMapTransform();
+        if (!t.IsVisible || m_miniMapHalf.x <= 0.f || m_miniMapHalf.y <= 0.f) return;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        if (!dl) return;
+        for (const auto& [id, box] : *boxes) {
+            float sx = 0.f, sy = 0.f;
+            if (box.Opened || !ctx()->Render.GridToMiniMap(box.X, box.Y, box.Z - m_wispPlayerZ, sx, sy)) continue;
+            if (std::abs(sx - t.CenterX) > m_miniMapHalf.x || std::abs(sy - t.CenterY) > m_miniMapHalf.y) continue;
+            DrawStrongboxIcon(dl, ImVec2(sx, sy), (std::max)(3.0f, m_s.WispIconSize * 0.6f), box);
+        }
+    }
+
+    // The closed strongboxes found so far: an arrow pointing the way it is on the map, the distance
+    // in grid cells, the box and the spirit inside it. Boxes with a spirit come first.
+    void DrawStrongboxHud() {
+        if (!m_s.ShowStrongboxes || !m_s.ShowStrongboxHud) return;
+        const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
+        struct Row { float Dist; const BoxDot* Box; };
+        std::vector<Row> rows;
+        if (const auto* boxes = CurrentStrongboxes()) {
+            for (const auto& [id, box] : *boxes) {
+                if (box.Opened) continue;
+                rows.push_back({ std::hypot(box.X - m_wispPlayerGrid.x, box.Y - m_wispPlayerGrid.y), &box });
+            }
+        }
+        if (rows.empty() && !interactive) return;
+        std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+            if (a.Box->Spirit.IsWisp != b.Box->Spirit.IsWisp) return a.Box->Spirit.IsWisp;
+            return a.Dist < b.Dist;
+        });
+        if (!m_s.LockLevelingHud) ctx()->Overlay.SetWantsOverlayInput(true);
+
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
+                                 ImGuiWindowFlags_NoSavedSettings;
+        if (!interactive) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        ImGui::SetNextWindowPos(ImVec2(m_s.StrongboxHudPosX, m_s.StrongboxHudPosY), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(m_s.StrongboxHudAlpha);
+        if (ImGui::Begin("##AntiGatekeepStrongboxHud", nullptr, flags)) {
+            if (interactive) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                m_s.StrongboxHudPosX = pos.x;
+                m_s.StrongboxHudPosY = pos.y;
+            }
+            ImGui::SetWindowFontScale(m_s.StrongboxHudScale);
+            ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Strongboxes (%d)", static_cast<int>(rows.size()));
+            for (const Row& row : rows) {
+                const float h = ImGui::GetTextLineHeight();
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const float dx = row.Box->X - m_wispPlayerGrid.x;
+                const float dy = row.Box->Y - m_wispPlayerGrid.y;
+                ImVec2 dir(dx - dy, -(dx + dy) * 0.8f);   // as the map is drawn
+                const float len = std::hypot(dir.x, dir.y);
+                const ImVec2 c(at.x + h * 0.5f, at.y + h * 0.5f);
+                if (len > 0.01f) {
+                    dir = ImVec2(dir.x / len, dir.y / len);
+                    const float r = h * 0.45f;
+                    ImGui::GetWindowDrawList()->AddTriangleFilled(
+                        ImVec2(c.x + dir.x * r, c.y + dir.y * r),
+                        ImVec2(c.x - dir.x * r - dir.y * r * 0.7f, c.y - dir.y * r + dir.x * r * 0.7f),
+                        ImVec2(c.x - dir.x * r + dir.y * r * 0.7f, c.y - dir.y * r - dir.x * r * 0.7f),
+                        IM_COL32(255, 255, 255, 230));
+                }
+                ImGui::Dummy(ImVec2(h, h));
+                ImGui::SameLine();
+                ImGui::Text("%4.0f", row.Dist);
+                ImGui::SameLine();
+                ImGui::TextColored(RarityColor(row.Box->Rarity), "%s", row.Box->Name);
+                if (row.Box->Spirit.IsWisp) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(WispColor(row.Box->Spirit.Kind), "+ %s", row.Box->Spirit.Name.c_str());
+                }
+            }
+        }
+        ImGui::End();
+    }
+
+    // Azmeri wisps move, so the entity types that hold them are read about 15 times a second. The
+    // host files them under Unidentified today; other types are probed in turn, one every quarter
+    // second, and join the fast scan only while they hold a wisp. Runs with the large map closed
+    // too, since a wisp is only reported while the player is near it: its last position is kept per
+    // area instance, so it also survives a portal to town and back. It is dropped once the wisp has
+    // gone into a monster or a strongbox: its "active" state ends, or it is no longer reported
+    // although the player is close to where it was.
+    void UpdateWisps() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - m_lastWispScan < std::chrono::milliseconds(66)) return;
+        m_lastWispScan = now;
+        int probe = -1;
+        if (now - m_lastWispProbe >= std::chrono::milliseconds(250)) {
+            m_lastWispProbe = now;
+            probe = m_wispProbeNext;
+            m_wispProbeNext = (m_wispProbeNext + 1) % kWispProbeTypes;
+        }
+
+        auto scan = [&](PluginSDK::EntityType et) {
+            bool any = false;
+            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            m_wispAreaKey = s.CurrentAreaHash.empty() ? m_areaId : s.CurrentAreaHash;
+            if (s.Player.IsValid) {
+                m_wispPlayerZ = s.Player.TerrainHeight;
+                m_wispPlayerGrid = ImVec2(s.Player.GridPositionX, s.Player.GridPositionY);
+            }
+            m_miniMapHalf = ImVec2(s.MiniMap.SizeX * 0.5f, s.MiniMap.SizeY * 0.5f);
+            for (const auto& e : s.Entities) {
+                if (!e.IsValid || e.IsSleeping) continue;
+                if (e.GridPositionX <= 0.f && e.GridPositionY <= 0.f) continue;
+                Wisp::Info info = Wisp::Identify(e.Path, et == PluginSDK::EntityType::AzmeriWisp);
+                if (!info.IsWisp) continue;
+                any = true;
+                WispDot& dot = m_wispAreas[m_wispAreaKey][e.Id];
+                dot.X = e.GridPositionX;
+                dot.Y = e.GridPositionY;
+                dot.Z = e.TerrainHeight;
+                dot.Info = std::move(info);
+                dot.LastSeen = now;
+                for (const auto& [name, value] : ReadNamedStates(e)) {
+                    if (name != "active") continue;
+                    if (value == 1) dot.WasActive = true;
+                    const bool gone = dot.WasActive && value != 1;
+                    if (gone && !dot.Gone) AssignSpiritToStrongbox(dot);
+                    dot.Gone = gone;
+                }
+            }
+            return any;
+        };
+        scan(PluginSDK::EntityType::Monster);
+        scan(PluginSDK::EntityType::AzmeriWisp);
+        scan(PluginSDK::EntityType::Unidentified);
+        const PluginSDK::EntityType probeTypes[kWispProbeTypes] = {
+            PluginSDK::EntityType::OtherImportant,
+            PluginSDK::EntityType::Renderable,
+            PluginSDK::EntityType::NPC
+        };
+        for (int i = 0; i < kWispProbeTypes; ++i) {
+            if (i == probe || m_wispProbeHit[i]) m_wispProbeHit[i] = scan(probeTypes[i]);
+        }
+
+        // A live wisp is reported well beyond this distance (seen at 128 cells).
+        constexpr float kSurelyReported = 80.f;
+        std::erase_if(m_wispAreas[m_wispAreaKey], [&](const auto& entry) {
+            const WispDot& w = entry.second;
+            const bool ended = now - w.LastSeen > std::chrono::seconds(2) &&
+                               std::hypot(w.X - m_wispPlayerGrid.x, w.Y - m_wispPlayerGrid.y) < kSurelyReported;
+            if (ended && !w.Gone) AssignSpiritToStrongbox(w);
+            return ended;
+        });
+
+        // Old maps are not returned to: keep the current one when many have piled up.
+        if (m_wispAreas.size() > 16) {
+            std::erase_if(m_wispAreas, [&](const auto& area) { return area.first != m_wispAreaKey; });
+        }
+    }
+
+    const ImVec4& WispColor(Wisp::Type type) const {
+        switch (type) {
+            case Wisp::Type::Wild:   return m_s.WispWildColor;
+            case Wisp::Type::Primal: return m_s.WispPrimalColor;
+            case Wisp::Type::Vivid:  return m_s.WispVividColor;
+            case Wisp::Type::Sacred: return m_s.WispSacredColor;
+            case Wisp::Type::Blood:  return m_s.WispBloodColor;
+            default:                 return m_s.WispOtherColor;
+        }
+    }
+
+    // The program ships the game's own wisp pictures (Resources/radar/azmeri), read once from
+    // <program>/Plugins/<this plugin>. Without them the wisps are drawn as plain flames.
+    void LoadWispIconsOnce() {
+        if (m_wispIconsTried || !ctx()->D3DDevice) return;
+        m_wispIconsTried = true;
+        const std::filesystem::path dir =
+            DirectoryPath().parent_path().parent_path() / "Resources" / "radar" / "azmeri";
+        const std::pair<Wisp::Type, const char*> files[] = {
+            { Wisp::Type::Wild,   "wisp_wild.png" },   { Wisp::Type::Primal, "wisp_primal.png" },
+            { Wisp::Type::Vivid,  "wisp_vivid.png" },  { Wisp::Type::Sacred, "wisp_sacred.png" },
+            { Wisp::Type::Blood,  "wisp_blood.png" },
+        };
+        for (const auto& [type, file] : files) {
+            m_wispIcons[static_cast<size_t>(type)] = IconTexture::Load(ctx()->D3DDevice, dir / file);
+        }
+    }
+
+    // A wisp at its position, or fainter at its last known one: its picture on a dark disc with a
+    // ring in its color, which keeps it readable at map size.
+    void DrawWispIcon(ImDrawList* dl, const ImVec2& pt, float r, const WispDot& w) const {
+        const bool live = std::chrono::steady_clock::now() - w.LastSeen < std::chrono::milliseconds(1500);
+        ImVec4 color = WispColor(w.Info.Kind);
+        if (!live) color.w *= 0.6f;
+        const ImU32 col = ImGui::ColorConvertFloat4ToU32(color);
+        if (ID3D11ShaderResourceView* icon = m_wispIcons[static_cast<size_t>(w.Info.Kind)]) {
+            const float disc = r * 1.5f;
+            const float half = r * 1.9f;
+            dl->AddCircleFilled(pt, disc, IM_COL32(0, 0, 0, live ? 200 : 130), 24);
+            dl->AddCircle(pt, disc, col, 24, 1.8f);
+            dl->AddImage(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(icon)),
+                         ImVec2(pt.x - half, pt.y - half), ImVec2(pt.x + half, pt.y + half),
+                         ImVec2(0.f, 0.f), ImVec2(1.f, 1.f), IM_COL32(255, 255, 255, live ? 255 : 150));
+            return;
+        }
+        auto flame = [&](float fr, ImU32 c) {
+            dl->AddTriangleFilled(ImVec2(pt.x, pt.y - fr * 2.1f), ImVec2(pt.x + fr * 0.88f, pt.y - fr * 0.47f),
+                                  ImVec2(pt.x - fr * 0.88f, pt.y - fr * 0.47f), c);
+            dl->AddCircleFilled(pt, fr, c, 16);
+        };
+        flame(r + 2.0f, IM_COL32(0, 0, 0, live ? 220 : 150));
+        flame(r, col);
+        if (live) dl->AddCircleFilled(pt, r * 0.4f, IM_COL32(255, 255, 255, 230), 10);
+    }
+
+    void DrawWisps(ImDrawList* dl, float playerZ) const {
+        if (!m_s.ShowWisps) return;
+        const auto area = m_wispAreas.find(m_wispAreaKey);
+        if (area == m_wispAreas.end()) return;
+        for (const auto& [id, w] : area->second) {
+            if (w.Gone) continue;
+            float sx = 0.f, sy = 0.f;
+            if (!ctx()->Render.GridToLargeMap(w.X, w.Y, w.Z - playerZ, sx, sy)) continue;
+            const ImVec2 pt(sx, sy);
+            const float r = m_s.WispIconSize;
+            DrawWispIcon(dl, pt, r, w);
+            if (m_s.ShowWispNames) {
+                const char* label = w.Info.Name.c_str();
+                const ImVec2 ts = ImGui::CalcTextSize(label);
+                const ImVec2 tp(pt.x - ts.x * 0.5f, pt.y + r * 1.9f + 4.f);
+                dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 2.f),
+                                  ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 2.f), IM_COL32(0, 0, 0, 220), 3.f);
+                dl->AddText(tp, ImGui::ColorConvertFloat4ToU32(WispColor(w.Info.Kind)), label);
+            }
+        }
+    }
+
+    // Corner minimap: icons only, no names, and only those inside its frame.
+    void DrawWispsOnMinimap() const {
+        if (!m_s.ShowWisps || !m_s.ShowWispsMinimap) return;
+        const auto area = m_wispAreas.find(m_wispAreaKey);
+        if (area == m_wispAreas.end()) return;
+        const PluginSDK::MapTransform t = ctx()->Render.GetMiniMapTransform();
+        if (!t.IsVisible || m_miniMapHalf.x <= 0.f || m_miniMapHalf.y <= 0.f) return;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        if (!dl) return;
+        for (const auto& [id, w] : area->second) {
+            if (w.Gone) continue;
+            float sx = 0.f, sy = 0.f;
+            if (!ctx()->Render.GridToMiniMap(w.X, w.Y, w.Z - m_wispPlayerZ, sx, sy)) continue;
+            if (std::abs(sx - t.CenterX) > m_miniMapHalf.x || std::abs(sy - t.CenterY) > m_miniMapHalf.y) continue;
+            DrawWispIcon(dl, ImVec2(sx, sy), (std::max)(3.0f, m_s.WispIconSize * 0.7f), w);
+        }
+    }
+
     void DumpCurrentZone() {
         const std::filesystem::path outPath = DirectoryPath() / "config" / "zone_dump.txt";
         std::error_code ec;
@@ -1383,6 +1853,7 @@ private:
         const std::string areaId = ctx()->Game.GetAreaId();
 
         out << "AreaId: " << areaId << "\n";
+        out << "WispAreaKey: " << m_wispAreaKey << "\n";
         out << "PlayerGrid: (" << px << ", " << py << ")\n\n";
 
         struct DumpRow { float dist; float x; float y; std::string name; };
@@ -1418,7 +1889,7 @@ private:
             PluginSDK::EntityType::Chest
         };
         for (auto et : dumpTypes) {
-            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            const PluginSDK::Snapshot s = ActiveSnapshot(et);
             for (const auto& e : s.Entities) {
                 if (!e.IsValid) continue;
                 const auto& wp = e.Path;
@@ -1461,7 +1932,7 @@ private:
             PluginSDK::EntityType::Unidentified
         };
         for (auto et : deliTypes) {
-            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            const PluginSDK::Snapshot s = ActiveSnapshot(et);
             for (const auto& e : s.Entities) {
                 if (!e.IsValid) continue;
                 const auto& wp = e.Path;
@@ -1501,6 +1972,96 @@ private:
                 << "dist=" << r.dist << " type=" << r.type << " sub=" << r.subtype
                 << " st=" << r.state << " rar=" << r.rarity << " sm=" << r.smCount
                 << " grid=(" << r.x << "," << r.y << ") " << r.path << "\n";
+        }
+
+        // Dump Azmeri wisps from every entity type, since the type they are filed under can vary.
+        struct WispRow { float dist; std::string text; };
+        std::vector<WispRow> wispRows;
+        for (int ti = static_cast<int>(PluginSDK::EntityType::Unidentified);
+             ti <= static_cast<int>(PluginSDK::EntityType::AzmeriWisp); ++ti) {
+            const auto et = static_cast<PluginSDK::EntityType>(ti);
+            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            for (const auto& e : s.Entities) {
+                std::string ap;
+                std::string lower;
+                for (wchar_t wc : e.Path) {
+                    const char ch = wc < 128 ? static_cast<char>(wc) : '?';
+                    ap.push_back(ch);
+                    lower.push_back(ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch);
+                }
+                if (et != PluginSDK::EntityType::AzmeriWisp &&
+                    lower.find("tormentedspirit") == std::string::npos &&
+                    lower.find("azmeri") == std::string::npos &&
+                    lower.find("wisp") == std::string::npos) continue;
+                const Wisp::Info info = Wisp::Identify(e.Path, et == PluginSDK::EntityType::AzmeriWisp);
+                const float d = std::hypot(e.GridPositionX - px, e.GridPositionY - py);
+                std::ostringstream row;
+                row << std::fixed << std::setprecision(1)
+                    << "dist=" << d << " type=" << ti << " sub=" << static_cast<int>(e.EntitySubtype)
+                    << " st=" << static_cast<int>(e.EntityState) << " rar=" << e.Rarity
+                    << " valid=" << e.IsValid << " sleep=" << e.IsSleeping
+                    << " hp=" << e.CurrentHP << "/" << e.MaxHP << " icon=" << e.Components.HasMinimapIcon()
+                    << " radar=" << (info.IsWisp ? info.Name : "-") << "/" << static_cast<int>(info.Kind)
+                    << " grid=(" << e.GridPositionX << "," << e.GridPositionY << ") " << ap << " id=" << e.Id << " states:";
+                for (const auto& [name, value] : ReadNamedStates(e)) row << " " << name << "=" << value;
+                wispRows.push_back({ d, row.str() });
+            }
+        }
+        std::sort(wispRows.begin(), wispRows.end(), [](const WispRow& a, const WispRow& b) { return a.dist < b.dist; });
+        out << "\n=== AZMERI WISP ENTITIES (" << wispRows.size() << ", nearest first) ===\n";
+        for (const auto& r : wispRows) out << r.text << "\n";
+
+        out << "\n=== WISPS ON THE RADAR ===\n";
+        if (const auto area = m_wispAreas.find(m_wispAreaKey); area != m_wispAreas.end()) {
+            for (const auto& [id, w] : area->second) {
+                out << w.Info.Name << " id=" << id << " grid=(" << w.X << "," << w.Y << ") unseen="
+                    << std::chrono::duration<float>(std::chrono::steady_clock::now() - w.LastSeen).count()
+                    << "s active=" << w.WasActive << " gone=" << w.Gone << "\n";
+            }
+        }
+
+        out << "\n=== STRONGBOXES ===\n";
+        for (const auto& e : ctx()->Game.GetSnapshot(PluginSDK::EntityType::Chest).Entities) {
+            if (!Strongbox::IsStrongbox(e.Path)) continue;
+            out << std::fixed << std::setprecision(1)
+                << "dist=" << std::hypot(e.GridPositionX - px, e.GridPositionY - py) << " id=" << e.Id
+                << " st=" << static_cast<int>(e.EntityState) << " rar=" << e.Rarity << " opened=" << e.IsChestOpened
+                << " sleep=" << e.IsSleeping << " grid=(" << e.GridPositionX << "," << e.GridPositionY << ") ";
+            for (wchar_t wc : e.Path) out << (wc < 128 ? static_cast<char>(wc) : '?');
+            if (const auto area = m_boxAreas.find(m_wispAreaKey); area != m_boxAreas.end()) {
+                if (const auto box = area->second.find(e.Id); box != area->second.end() && box->second.Spirit.IsWisp) {
+                    out << " spirit=" << box->second.Spirit.Name;
+                }
+            }
+            out << " states:";
+            for (const auto& [name, value] : ReadNamedStates(e)) out << " " << name << "=" << value;
+            out << " mods+buffs:";
+            for (const auto& id : ReadModAndBuffIds(e)) out << " " << id;
+            out << "\n";
+        }
+
+        // Every kind of entity near the player, whatever its name, to find objects no filter above knows.
+        struct NearRow { float dist; int count; std::string text; };
+        std::unordered_map<std::string, NearRow> nearRows;
+        for (const auto& e : ctx()->Game.GetSnapshot().Entities) {
+            const float d = std::hypot(e.GridPositionX - px, e.GridPositionY - py);
+            if (d > 200.f) continue;
+            std::ostringstream row;
+            row << "type=" << static_cast<int>(e.EntityType) << " st=" << static_cast<int>(e.EntityState)
+                << " valid=" << e.IsValid << " sleep=" << e.IsSleeping
+                << " icon=" << e.Components.HasMinimapIcon() << " ";
+            for (wchar_t wc : e.Path) row << (wc < 128 ? static_cast<char>(wc) : '?');
+            auto [it, added] = nearRows.try_emplace(row.str(), NearRow{ d, 0, row.str() });
+            ++it->second.count;
+            it->second.dist = (std::min)(it->second.dist, d);
+        }
+        std::vector<NearRow> nearSorted;
+        for (auto& [key, row] : nearRows) nearSorted.push_back(std::move(row));
+        std::sort(nearSorted.begin(), nearSorted.end(), [](const NearRow& a, const NearRow& b) { return a.dist < b.dist; });
+        out << "\n=== ALL ENTITIES WITHIN 200 (" << nearSorted.size() << " kinds, nearest first) ===\n";
+        for (size_t i = 0; i < nearSorted.size() && i < 1000; ++i) {
+            out << std::fixed << std::setprecision(1) << "dist=" << nearSorted[i].dist
+                << " count=" << nearSorted[i].count << " " << nearSorted[i].text << "\n";
         }
 
         const auto areaMods = ctx()->Game.GetAreaMods();
@@ -1577,7 +2138,7 @@ private:
             return;
         }
         m_lastAreaCheck = now;
-        const auto snap = ctx()->Game.GetSnapshot(PluginSDK::EntityType::AreaTransition);
+        const auto snap = ActiveSnapshot(PluginSDK::EntityType::AreaTransition);
         m_areaLevel = snap.CurrentAreaLevel;
         const bool wasTown = m_isTownOrHideout;
         m_isTownOrHideout = snap.IsTown || snap.IsHideout ||
@@ -2770,7 +3331,7 @@ private:
         };
 
         auto scanForExp = [&](PluginSDK::EntityType et) {
-            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
+            const PluginSDK::Snapshot s = ActiveSnapshot(et);
             for (const auto& e : s.Entities) addEntity(e);
         };
         scanForExp(PluginSDK::EntityType::OtherImportant);
@@ -2968,6 +3529,22 @@ private:
     std::vector<PluginSDK::Entity>        m_abysses;
     std::vector<PluginSDK::Entity>        m_breaches;
     std::vector<PluginSDK::Entity>        m_seenDeliShards;
+    static constexpr int                  kWispProbeTypes = 3;
+    // Area instance -> entity id -> last known wisp.
+    std::unordered_map<std::string, std::unordered_map<uint32_t, WispDot>> m_wispAreas;
+    std::string                           m_wispAreaKey;
+    std::unordered_map<std::string, std::unordered_map<uint32_t, BoxDot>> m_boxAreas;
+    std::chrono::steady_clock::time_point m_lastBoxScan{};
+    ID3D11ShaderResourceView*             m_wispIcons[static_cast<size_t>(Wisp::Type::Unknown) + 1] = {};
+    bool                                  m_wispIconsTried = false;
+    float                                 m_wispPlayerZ = 0.f;
+    ImVec2                                m_wispPlayerGrid{ 0.f, 0.f };
+    ImVec2                                m_miniMapHalf{ 0.f, 0.f };
+    int                                   m_wispProbeNext = 0;
+    bool                                  m_wispScanOn = false;
+    bool                                  m_wispProbeHit[kWispProbeTypes] = {};
+    std::chrono::steady_clock::time_point m_lastWispScan{};
+    std::chrono::steady_clock::time_point m_lastWispProbe{};
     std::vector<PluginSDK::Entity>        m_expeditions;
     std::vector<RuneshapeEntry>           m_runeshapes;
     std::unordered_map<uint64_t, RuneshapePos> m_runeshapeEntityPos;
