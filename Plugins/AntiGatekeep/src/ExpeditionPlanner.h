@@ -110,6 +110,29 @@ struct Result {
     std::vector<Bomb> Bombs;
 };
 
+struct Box {
+    float X0 = 0.f, Y0 = 0.f, X1 = 0.f, Y1 = 0.f;
+    bool Meets(const Box& o) const { return X0 < o.X1 && o.X0 < X1 && Y0 < o.Y1 && o.Y0 < Y1; }
+};
+
+// A place for a w x h tag beside the point (x, y) that covers none of `taken`: the nearest ring of
+// spots with a free one, above first. With none free it is the first spot.
+inline Box TagSpot(float x, float y, float w, float h, const std::vector<Box>& taken) {
+    static constexpr float kDirs[][2] = { { 0.f, -1.f }, { 1.f, -1.f }, { -1.f, -1.f }, { 1.f, 0.f },
+                                          { -1.f, 0.f }, { 1.f, 1.f }, { -1.f, 1.f }, { 0.f, 1.f } };
+    auto at = [&](const float* dir, float gap) {
+        const float cx = x + dir[0] * (w * 0.5f + gap), cy = y + dir[1] * (h * 0.5f + gap);
+        return Box{ cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f };
+    };
+    for (float gap = 6.f; gap <= 78.f; gap += 12.f) {
+        for (const auto& dir : kDirs) {
+            const Box box = at(dir, gap);
+            if (std::none_of(taken.begin(), taken.end(), [&](const Box& b) { return b.Meets(box); })) return box;
+        }
+    }
+    return at(kDirs[0], 6.f);
+}
+
 class Solver {
 public:
     static constexpr size_t kMaxNodes = 512;

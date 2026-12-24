@@ -695,8 +695,8 @@ public:
         DrawMonsterRadar(dl, playerZ);
         DrawStrongboxesOnMap(dl, playerZ);
         DrawWisps(dl, playerZ);
-        DrawRuneshapesOnMap(dl, playerZ);
         DrawExpeditionPlanOnMap(dl, playerZ);
+        DrawRuneshapesOnMap(dl, playerZ);   // over the route, so that no reward is covered
     }
 
     void SaveSettings() override {
@@ -3989,6 +3989,24 @@ private:
         return IM_COL32(55, 220, 255, 215);
     }
 
+    // Where the large map shows the reward numbers and prices.
+    std::vector<ExpPlan::Box> RuneshapeTagBoxes(float playerZ) const {
+        std::vector<ExpPlan::Box> boxes;
+        if (!m_s.ShowRuneshapeMapTags) return boxes;
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        const float r = 10.f * m_s.RuneshapeHudScale + 2.f;
+        const float line = ImGui::GetFontSize();
+        for (const auto& [rs, pos] : RuneshapeMarkers(rates)) {
+            float sx = 0.f, sy = 0.f;
+            if (!ctx()->Render.GridToLargeMap(pos.GridX, pos.GridY, pos.TerrainZ - playerZ, sx, sy)) continue;
+            boxes.push_back({ sx - r, sy - r, sx + r, sy + r });
+            if (rs->BestChaos <= 0.f) continue;
+            const float half = (ImGui::CalcTextSize(FormatRuneshapePrice(rs->BestChaos, rates).c_str()).x + line + 7.f) * 0.5f + 4.f;
+            boxes.push_back({ sx - half, sy + r, sx + half, sy + r + line + 8.f });
+        }
+        return boxes;
+    }
+
     void DrawExpeditionPlanOnMap(ImDrawList* dl, float playerZ) const {
         if (!m_s.ShowExpeditionPlanner || m_expStart.Id == 0) return;
         if (m_expBombs.empty() && m_expPlaced.empty()) return;
@@ -4002,6 +4020,8 @@ private:
             py = sy;
             return ok;
         };
+        struct Label { size_t Row; float X; float Y; };
+        std::vector<Label> labels;
         float sx = 0.f, sy = 0.f;
         for (const auto& p : m_expPlaced) {
             if (lineTo(p.X, p.Y, p.Z, IM_COL32(150, 150, 150, 200), sx, sy)) {
@@ -4021,12 +4041,23 @@ private:
                     dl->AddCircle(ImVec2(sx, sy), r, color, 32, next ? 2.5f : 1.3f);
                 }
             }
-            const std::string number = std::to_string(ExpBombNumber(i));
+            dl->AddCircleFilled(ImVec2(sx, sy), next ? 5.f : 3.5f, color, 12);
+            labels.push_back({ i, sx, sy });
+        }
+
+        // The numbers go beside their points in square tags, clear of the round reward numbers.
+        std::vector<ExpPlan::Box> taken = RuneshapeTagBoxes(playerZ);
+        for (const auto& l : labels) {
+            const ImU32 color = ExpBombColor(m_expBombs[l.Row]);
+            const bool next = l.Row == m_expDone;
+            const std::string number = "#" + std::to_string(ExpBombNumber(l.Row));
             const ImVec2 ts = ImGui::CalcTextSize(number.c_str());
-            const float badge = next ? 12.f : 9.5f;
-            dl->AddCircleFilled(ImVec2(sx, sy), badge, IM_COL32(10, 14, 24, 235), 20);
-            dl->AddCircle(ImVec2(sx, sy), badge, color, 20, next ? 2.5f : 1.5f);
-            dl->AddText(ImVec2(sx - ts.x * 0.5f, sy - ts.y * 0.5f), color, number.c_str());
+            const ExpPlan::Box box = ExpPlan::TagSpot(l.X, l.Y, ts.x + 8.f, ts.y + 4.f, taken);
+            taken.push_back(box);
+            dl->AddLine(ImVec2(l.X, l.Y), ImVec2((box.X0 + box.X1) * 0.5f, (box.Y0 + box.Y1) * 0.5f), color, 1.2f);
+            dl->AddRectFilled(ImVec2(box.X0, box.Y0), ImVec2(box.X1, box.Y1), IM_COL32(10, 14, 24, 235), 2.f);
+            dl->AddRect(ImVec2(box.X0, box.Y0), ImVec2(box.X1, box.Y1), color, 2.f, 0, next ? 2.5f : 1.3f);
+            dl->AddText(ImVec2(box.X0 + 4.f, box.Y0 + 2.f), color, number.c_str());
         }
     }
 
