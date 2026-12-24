@@ -3361,6 +3361,9 @@ private:
         m_expMarks.clear();
         m_expPlaced.clear();
         m_expPlacedKnown.clear();
+        m_expPlacedSeen.clear();
+        m_expSight = 0.f;
+        ForgetExplosivesLeft();
         m_expPlacedBefore.clear();
         m_expRemnants.clear();
         m_expMarksBefore.clear();
@@ -3479,17 +3482,35 @@ private:
                        std::hypot(entry.second.X - player.GridPositionX, entry.second.Y - player.GridPositionY) < 100.f;
             });
             // An explosive left behind is still there; one gone from beside the player is not.
+            const auto away = [&](const ExpPoint& p) {
+                return std::hypot(p.X - player.GridPositionX, p.Y - player.GridPositionY);
+            };
+            for (const uint32_t id : placedSeen) m_expSight = (std::max)(m_expSight, away(m_expPlacedKnown[id]));
+            const bool still = std::hypot(m_expPlayerX - player.GridPositionX, m_expPlayerY - player.GridPositionY) < 1.f;
             std::erase_if(m_expPlacedKnown, [&](const auto& entry) {
-                return !placedSeen.count(entry.first) &&
-                       std::hypot(entry.second.X - player.GridPositionX, entry.second.Y - player.GridPositionY) < 80.f;
+                if (placedSeen.count(entry.first)) return false;
+                return away(entry.second) < (std::max)(80.f, m_expSight - 15.f) || (still && m_expPlacedSeen.count(entry.first));
             });
+            m_expPlacedSeen = placedSeen;
             m_expPlayerX = player.GridPositionX;
             m_expPlayerY = player.GridPositionY;
         }
         // Entity ids count up, so the ids give the order of placing.
         std::vector<ExpPoint> placed;
-        for (const auto& [id, p] : m_expPlacedKnown) placed.push_back(p);
+        for (const auto& [id, p] : m_expPlacedKnown) {
+            if (!m_expUndone.count(id)) placed.push_back(p);
+        }
         std::sort(placed.begin(), placed.end(), [](const ExpPoint& a, const ExpPoint& b) { return a.Id < b.Id; });
+        // The game takes back the explosive placed last.
+        if (const int left = ReadExplosivesLeft(static_cast<int>(placed.size())); left >= 0) {
+            const int there = m_expCounter.Observe(left, static_cast<int>(placed.size()), m_expEstimate);
+            if (there >= 0) {
+                while (static_cast<int>(placed.size()) > there) {
+                    m_expUndone.insert(placed.back().Id);
+                    placed.pop_back();
+                }
+            }
+        }
         // Fewer explosives than before: they went off if a target they had caught is gone too, else
         // it was an undo.
         if (placed.size() < m_expPlacedBefore.size()) {
@@ -3502,12 +3523,65 @@ private:
             if (wentOff && m_expStart.Id != 0) {
                 m_expDetonated.insert(m_expStart.Id);
                 m_expPlacedKnown.clear();   // the rest of the chain goes with them
+                ForgetExplosivesLeft();
                 placed.clear();
             }
         }
         m_expPlacedBefore = placed;
         m_expMarksBefore = m_expMarks;
         m_expPlaced = std::move(placed);
+    }
+
+    void ForgetExplosivesLeft() {
+        m_expCounter.Reset();
+        m_expCounterAt = 0;
+        m_expCounterTries = 0;
+        m_expUndone.clear();
+    }
+
+    // "" or not a number: -1.
+    static int SmallNumber(const std::string& text) {
+        if (text.empty() || text.size() > 2 || text.find_first_not_of("0123456789") != std::string::npos) return -1;
+        return std::stoi(text);
+    }
+
+    // The number the game shows beside its undo button; -1 while it is not on screen or not found.
+    // No name of that control is known, so it is searched by its text and its place.
+    int ReadExplosivesLeft(int placed) {
+        if (m_expStart.Id == 0 || !ctx()->Ui.HasFindElements()) return -1;
+        const PluginSDK::ScreenSize screen = ctx()->Game.GetScreenSize();
+        if (screen.Height < 100.f) return -1;
+        const auto inPlace = [&](uintptr_t node) {
+            float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+            if (!ctx()->Ui.ComputeScreenRect(node, x, y, w, h)) return false;
+            // In heights of the screen, as the game scales its bars by that. Seen at 1920 wide; on a
+            // wider screen it keeps its distance from either the middle or the right edge.
+            const float mid = x + w * 0.5f, up = (screen.Height - (y + h * 0.5f)) / screen.Height;
+            const float right = (screen.Width - mid) / screen.Height, middle = (mid - screen.Width * 0.5f) / screen.Height;
+            return std::fabs(up - 0.128f) < 0.05f && (std::fabs(right - 0.589f) < 0.06f || std::fabs(middle - 0.303f) < 0.06f);
+        };
+        if (m_expCounterAt) {
+            const int left = ctx()->Ui.IsVisible(m_expCounterAt) ? SmallNumber(ctx()->Ui.GetStringId(m_expCounterAt)) : -1;
+            if (left >= 0 && inPlace(m_expCounterAt)) return left;
+            m_expCounterAt = 0;
+            m_expCounterTries = 0;
+        }
+        // A search reads much of the game's interface, so it runs seldom: the expected number every
+        // other time, all others in turn.
+        const auto now = std::chrono::steady_clock::now();
+        if (now - m_expCounterSearch < std::chrono::milliseconds(m_expCounterTries < 80 ? 1000 : 10000)) return -1;
+        m_expCounterSearch = now;
+        const int total = m_expCounter.Trusted() ? m_expCounter.Total() : m_expEstimate;
+        const int number = m_expCounterTries % 2 == 0 ? (std::max)(0, total - placed) : 1 + (m_expCounterTries / 2) % 40;
+        ++m_expCounterTries;
+        uintptr_t found = 0;
+        for (const uintptr_t node : ctx()->Ui.FindElements(0, std::to_string(number), PluginSDK::UiMatchKind::StringId, 20, true, 16)) {
+            if (!inPlace(node)) continue;
+            // The same text can sit in a control and in its child: the deeper one comes later.
+            found = node;
+        }
+        m_expCounterAt = found;
+        return found ? number : -1;
     }
 
     // Blast radius, distance and number of explosives after the map's own modifiers.
@@ -3545,6 +3619,8 @@ private:
         const int base = (grand ? m_s.ExpGrandCharges : m_s.ExpCharges) + flatCharges;
         m_expEffCharges = single ? 1
             : std::clamp(static_cast<int>(std::floor(scaled(static_cast<float>(base), m_expModChargePct) + 0.01f)), 1, 60);
+        m_expEstimate = m_expEffCharges;
+        if (m_expCounter.Trusted()) m_expEffCharges = m_expCounter.Total();
     }
 
     // The combination with the best runes. A reward worth "Expensive from" goes first, if wanted.
@@ -3628,6 +3704,7 @@ private:
             DropExpeditionRoute(m_expDetonated.empty() ? "no detonator seen yet" : "detonated");
             return;
         }
+        if (m_expStart.Id != before) ForgetExplosivesLeft();
         const bool grand = m_areaId.find("Expedition") != std::string::npos;
         ComputeExpeditionLimits(grand);
 
@@ -3727,6 +3804,11 @@ private:
                 change.OffRoute = false;
                 change.JustPlaced = true;
             }
+        }
+        // One taken back: the route steps back with it.
+        if (!elsewhere && m_expDone > 0 && placed + 1 == expected) {
+            --m_expDone;
+            change.OffRoute = false;
         }
         if (change.OffRoute) {
             m_expSolver.Cancel();
@@ -4035,6 +4117,7 @@ private:
             ImGui::SetWindowFontScale(m_s.RuneshapeHudScale);
             ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.00f, 1.00f), "Expedition route  %d/%d explosives",
                                static_cast<int>(m_expPlaced.size()), m_expEffCharges);
+            ImGui::TextDisabled("%s", m_expCounter.Trusted() ? "count read from the game" : "count estimated");
             if (!m_expStatus.empty()) ImGui::TextDisabled("%s", m_expStatus.c_str());
 
             int remnants = 0, targets = 0;
@@ -4639,6 +4722,12 @@ private:
     void DumpExpeditionPlan(std::ostream& out) {
         out << "\n=== EXPEDITION PLAN ===\nstatus=" << m_expStatus << " start=(" << m_expStart.X << "," << m_expStart.Y
             << ") charges=" << m_expEffCharges << " place=" << m_expEffPlaceDist << " radius=" << m_expEffBlastRadius << "\n";
+        out << "counter total=" << m_expCounter.Total() << " estimate=" << m_expEstimate << " tries=" << m_expCounterTries;
+        uintptr_t control = m_expCounterAt;
+        if (control) out << " text='" << ctx()->Ui.GetStringId(control) << "' ";
+        for (int k = 0; k < 8 && control; ++k, control = ctx()->Ui.Read(control).ParentAddress) out << "<" << ctx()->Ui.GetControlName(control);
+        out << " sight=" << m_expSight << "\n";
+        for (const uint32_t id : m_expUndone) out << "taken back id=" << id << "\n";
         for (const auto& p : m_expPlaced) out << "placed id=" << p.Id << " grid=(" << p.X << "," << p.Y << ")\n";
         for (size_t i = 0; i < m_expBombs.size(); ++i) {
             const auto& b = m_expBombs[i];
@@ -4758,6 +4847,14 @@ private:
     std::unordered_set<uint32_t>          m_expDetonated;
     std::vector<ExpPoint>                 m_expPlaced;
     std::unordered_map<uint32_t, ExpPoint> m_expPlacedKnown;           // also those too far away to be listed
+    std::unordered_set<uint32_t>          m_expPlacedSeen;             // listed in the scan before
+    std::unordered_set<uint32_t>          m_expUndone;                 // taken back, though maybe still listed
+    float                                 m_expSight = 0.f;            // farthest an explosive was listed from
+    ExpPlan::ChargeCounter                m_expCounter;
+    uintptr_t                             m_expCounterAt = 0;          // the control that shows the number
+    int                                   m_expCounterTries = 0;
+    int                                   m_expEstimate = 0;           // explosives by the settings and map mods
+    std::chrono::steady_clock::time_point m_expCounterSearch{};
     std::unordered_map<uint64_t, ExpPlan::Node> m_expRemnants;         // likewise
     std::vector<ExpPoint>                 m_expPlacedBefore;           // explosives and marks of the scan before
     std::unordered_map<uint32_t, ExpMark> m_expMarksBefore;

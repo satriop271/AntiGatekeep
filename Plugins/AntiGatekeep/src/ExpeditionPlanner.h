@@ -544,4 +544,43 @@ inline bool KeepRoute(const std::vector<Bomb>& route, const std::vector<Node>& n
     return found.Best().Score <= score * 1.1f;
 }
 
+// The game's own "explosives left" number, set against the explosives seen on the ground. It gives
+// the total, and tells an explosive taken back from one that is only out of sight.
+class ChargeCounter {
+public:
+    int  Total() const { return m_total; }          // 0 until the number is trusted
+    bool Trusted() const { return m_total > 0; }
+    void Reset() { *this = {}; }
+
+    // `placed`: explosives thought to be on the ground, `estimate`: the total worked out from the map.
+    // Returns how many of them can be there, or -1 for no change.
+    int Observe(int left, int placed, int estimate) {
+        if (left + placed == estimate) m_total = estimate;
+        if (!Trusted()) {
+            if (m_sum == left + placed && m_left != left) {
+                m_total = m_sum;                    // it went along with an explosive
+            } else if (m_sum != left + placed) {
+                m_sum = left + placed;
+                m_left = left;
+            }
+            return -1;
+        }
+        const int there = m_total - left;
+        if (there < 0) { Reset(); return -1; }
+        // The number and the explosive do not change in the same moment: wait for a second look.
+        const int off = there == placed ? 0 : there;
+        const bool again = there != placed && m_off == there && m_offSeen;
+        m_offSeen = there != placed;
+        m_off = off;
+        return again ? there : -1;
+    }
+
+private:
+    int  m_total = 0;
+    int  m_sum = -1;
+    int  m_left = -1;
+    int  m_off = 0;
+    bool m_offSeen = false;
+};
+
 } // namespace ExpPlan
