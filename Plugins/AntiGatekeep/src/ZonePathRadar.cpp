@@ -4097,6 +4097,7 @@ private:
         change.SinceLast = std::chrono::duration<float>(now - m_lastExpSolve).count();
         const ExpPlan::Replan decision = m_expReplanNow ? ExpPlan::Replan::Yes : ExpPlan::Decide(change);
         m_expNewTargets = change.HasRoute && change.Targets && decision == ExpPlan::Replan::No;
+        if (change.Settings || m_expReplanNow) m_expHeldDevice = 0;   // the player asks for other advice
         if (decision == ExpPlan::Replan::No) return;
         const auto count = [&](const char* what) {
             return std::string(what) + " (" + std::to_string(expected) + " to " + std::to_string(placed) + " explosives)";
@@ -4546,7 +4547,12 @@ private:
         };
         const auto& reward = rs->Rewards[advice->Reward];
         std::vector<std::string> lines{ "Suggested: " + priced(reward), AdviceReason(*advice) };
-        if (rs->Rewards.front().totalChaos > reward.totalChaos) lines.push_back("Highest price: " + priced(rs->Rewards.front()));
+        if (rs->Rewards.front().totalChaos > reward.totalChaos) {
+            lines.push_back("Highest price: " + priced(rs->Rewards.front()));
+            if (m_s.ExpPrioritizeExpensive && !advice->Expensive) {
+                lines.push_back("goes first from " + FormatRuneshapePrice(m_s.ExpMinDivPriority * rates.divineInChaos, rates));
+            }
+        }
         DrawSuggestion(dl, ImVec2(x, y), ImVec2(x + w, y + h), ctx()->Game.GetScreenSize().Width, lines, advice->OnRoute);
     }
 
@@ -4732,6 +4738,13 @@ private:
         ImGui::EndTabBar();
     }
 
+    // For the rune list, the numbers on the maps and the planner's suggestion alike.
+    void DrawPriceCurrency() {
+        const char* currItems[] = { "Auto (Div/Ex)", "Divine (d)", "Exalted (e)", "Chaos (c)" };
+        Ui::Row(I18n::Tr("settings_runeshape_currency"));
+        ImGui::Combo("##currency", &m_s.RuneshapeCurrency, currItems, 4);
+    }
+
     void DrawRuneListSettings() {
         Ui::Section(I18n::Tr("sec_rune_window"));
         Ui::Switch(I18n::TrId("settings_show_runeshape_hud"), &m_s.ShowRuneshapeHud);
@@ -4748,9 +4761,7 @@ private:
         Ui::Switch(I18n::TrId("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap);
 
         Ui::Section(I18n::Tr("sec_prices"));
-        const char* currItems[] = { "Auto (Div/Ex)", "Divine (d)", "Exalted (e)", "Chaos (c)" };
-        Ui::Row(I18n::Tr("settings_runeshape_currency"));
-        ImGui::Combo("##currency", &m_s.RuneshapeCurrency, currItems, 4);
+        DrawPriceCurrency();
         Ui::Slider(I18n::TrId("settings_runeshape_min_exalt"), &m_s.RuneshapeMinExalt, 0.0f, 100.0f, "%.0f Ex");
         const auto ps = ctx()->Prices.GetStatus();
         const float divEx = (ps.exaltedInChaos > 0.f) ? (ps.divineInChaos / ps.exaltedInChaos) : 0.f;
@@ -4985,7 +4996,12 @@ private:
         Ui::Switch(I18n::TrId("settings_exp_expensive"), &m_s.ExpPrioritizeExpensive);
         ImGui::BeginDisabled(!m_s.ExpPrioritizeExpensive);
         Ui::Slider(I18n::TrId("settings_exp_min_div"), &m_s.ExpMinDivPriority, 0.0f, 10.0f, "%.1f Div");
+        if (const auto rates = ctx()->Prices.GetRates(); rates.divineInChaos > 0.f && rates.exaltedInChaos > 0.f) {
+            const float chaos = m_s.ExpMinDivPriority * rates.divineInChaos;
+            ImGui::TextDisabled("= %.0f Exalted = %.0f Chaos", chaos / rates.exaltedInChaos, chaos);
+        }
         ImGui::EndDisabled();
+        DrawPriceCurrency();
         if (ImGui::Button(I18n::TrId("btn_exp_replan"))) m_expReplanNow = true;
         Ui::Hint(I18n::Tr("hint_exp_replan"));
         ImGui::SameLine();
