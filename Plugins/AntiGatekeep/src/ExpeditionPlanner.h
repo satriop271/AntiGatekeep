@@ -1,277 +1,504 @@
 // File: Plugins/AntiGatekeep/src/ExpeditionPlanner.h
 //
-// Lightweight Expedition explosive-chain route solver for AntiGatekeep (SDK v6).
-// Uses only official SDK entities + Runeshape rewards + optional Radar rune weights.
+// Route solver for an Expedition's explosives. It knows nothing of the game or the SDK: the plugin
+// hands it targets with weights and it answers with the points to place explosives at.
+//
+// The order of the explosives matters. A Remnant's glowing rune (the one in the gold border) is
+// passed on to everything a later explosive unearths, so it is worth more the earlier it is hit.
+// The search is a beam search over a fixed set of points; Step() does a slice of it, so that a
+// frame never waits for a whole route.
 
 #pragma once
 
 #include <algorithm>
+#include <bit>
+#include <bitset>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
+#include <functional>
+#include <iterator>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ExpPlan {
 
+// Rows of the game's Expedition2Runes table.
+inline constexpr const char* kRunes[] = {
+    "Fire", "Cold", "Lightning", "Tempest", "Momentum", "Bloodletting", "Stone", "Adaptive", "Arcane",
+    "Toxic", "Electrocuting", "Protective", "Cyclonic", "Vision", "Tidal", "Rebirth", "Prismatic", "Gasp",
+    "Moon", "Celestial", "Opulent", "Rage", "Wisdom", "Sky", "Earth", "Life", "Bond", "Ward", "Soul",
+    "Death", "Oath", "Time", "Power", "Bait",
+};
+inline constexpr int kRuneCount = static_cast<int>(sizeof(kRunes) / sizeof(kRunes[0]));
+inline constexpr int kFirstRareRune = 23;
+inline constexpr int kLastRareRune  = 32;
+inline constexpr int kOpulentRune   = 20;
+
+// The row of a rune by name, -1 when unknown. Texts vary a little ("Opulence" for "Opulent"), so
+// four equal letters are enough; no two rows share their first four.
+inline int RuneIndex(std::string_view name) {
+    auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    while (!name.empty() && name.front() == ' ') name.remove_prefix(1);
+    while (!name.empty() && name.back() == ' ') name.remove_suffix(1);
+    if (name.empty()) return -1;
+    for (int i = 0; i < kRuneCount; ++i) {
+        const std::string_view row = kRunes[i];
+        size_t same = 0;
+        while (same < row.size() && same < name.size() && lower(row[same]) == lower(name[same])) ++same;
+        if (same >= 4 || (same == row.size() && same == name.size())) return i;
+    }
+    return -1;
+}
+
+// "Cold, Time" as one bit per rune.
+inline uint64_t RuneMask(std::string_view names) {
+    uint64_t mask = 0;
+    while (!names.empty()) {
+        const size_t comma = names.find(',');
+        const int row = RuneIndex(names.substr(0, comma));
+        if (row >= 0) mask |= uint64_t{1} << row;
+        if (comma == std::string_view::npos) break;
+        names.remove_prefix(comma + 1);
+    }
+    return mask;
+}
+
+enum class Kind { Monster, Elite, Chest, ChestCurrency, ChestRare, Strongbox, Logbook, Relic, Remnant, Other };
+
 struct Node {
-    float       GridX       = 0.f;
-    float       GridY       = 0.f;
-    float       TerrainZ    = 0.f;
-    float       Score       = 0.f;
-    bool        IsRuneshape = false;
-    bool        IsChest     = false;
-    uint64_t    EntityId    = 0;
+    float       X = 0.f;
+    float       Y = 0.f;
+    float       Z = 0.f;
+    Kind        Type = Kind::Other;
+    float       Value = 0.f;       // for unearthing it at all; below 0 it is avoided
+    bool        Never = false;     // no planned blast may touch it
+    float       Receives = 0.f;    // share of the carried runes' transfer weights it adds
+    float       Size = 0.f;        // rune slots of a Remnant
+    uint64_t    Carries = 0;       // glowing runes it passes on to later explosives
+    uint64_t    EntityId = 0;
     std::string Label;
 };
 
-struct Bomb {
-    float       GridX         = 0.f;
-    float       GridY         = 0.f;
-    float       TerrainZ      = 0.f;
-    float       Gain          = 0.f;
-    int         HitCount      = 0;
-    bool        HitsRuneshape = false;
-    std::string TopLabel;
+struct Input {
+    float             StartX = 0.f;
+    float             StartY = 0.f;
+    int               Charges = 0;        // still to place
+    float             PlaceDist = 0.f;
+    float             BlastRadius = 0.f;
+    float             Margin = 0.f;       // planned blasts count as this much smaller: nobody hits a point exactly
+    std::vector<Node> Nodes;
+    int               Last = -1;          // row of a target to finish on, if it can be reached
+    std::vector<std::pair<float, float>> Placed;   // in order; the first is the first explosive
+    float             Transfer[64] = {};           // weight of each rune on what comes after it
+    std::function<bool(float, float)> CanPlace;    // empty = anywhere
 };
 
-struct Config {
-    int   Charges     = 5;
-    float PlaceDist   = 115.f;
-    float BlastRadius = 85.f;
+struct Bomb {
+    float               X = 0.f;
+    float               Y = 0.f;
+    float               Z = 0.f;
+    float               Gain = 0.f;
+    uint64_t            NewRunes = 0;    // glowing runes that start here
+    bool                HitsRemnant = false;
+    std::vector<size_t> Hits;            // rows of Input::Nodes
 };
 
 struct Result {
-    bool              HasDetonator = false;
-    float             DetGridX     = 0.f;
-    float             DetGridY     = 0.f;
-    float             DetTerrainZ  = 0.f;
-    float             DetWorldX    = 0.f;
-    float             DetWorldY    = 0.f;
-    float             DetWorldZ    = 0.f;
-    float             GridToWorld  = 250.f / 23.f;
-    float             TotalScore   = 0.f;
+    float             Score = 0.f;
     std::vector<Bomb> Bombs;
 };
 
-// Reads optional RuneshapeRuneWeights from <HostRoot>/Configs/radar/config.json.
-// Returns empty map if missing or unreadable.
-inline std::unordered_map<std::string, float> LoadRadarRuneWeights(const std::filesystem::path& pluginDir) {
-    std::unordered_map<std::string, float> weights;
-    const std::filesystem::path cfgPath = pluginDir.parent_path().parent_path() / "Configs" / "radar" / "config.json";
-    std::error_code ec;
-    if (!std::filesystem::exists(cfgPath, ec)) return weights;
-    std::ifstream in(cfgPath);
-    if (!in.is_open()) return weights;
-    const std::string content((std::istreambuf_iterator<char>(in)),
-                              std::istreambuf_iterator<char>());
-    const size_t keyPos = content.find("\"RuneshapeRuneWeights\"");
-    if (keyPos == std::string::npos) return weights;
-    const size_t openBr = content.find('{', keyPos);
-    if (openBr == std::string::npos) return weights;
-    const size_t closeBr = content.find('}', openBr);
-    if (closeBr == std::string::npos) return weights;
+struct Box {
+    float X0 = 0.f, Y0 = 0.f, X1 = 0.f, Y1 = 0.f;
+    bool Meets(const Box& o) const { return X0 < o.X1 && o.X0 < X1 && Y0 < o.Y1 && o.Y0 < Y1; }
+};
 
-    size_t i = openBr + 1;
-    while (i < closeBr) {
-        const size_t q1 = content.find('"', i);
-        if (q1 == std::string::npos || q1 >= closeBr) break;
-        const size_t q2 = content.find('"', q1 + 1);
-        if (q2 == std::string::npos || q2 >= closeBr) break;
-        const std::string rune = content.substr(q1 + 1, q2 - q1 - 1);
-        const size_t colon = content.find(':', q2 + 1);
-        if (colon == std::string::npos || colon >= closeBr) break;
-        char* endPtr = nullptr;
-        const float val = std::strtof(content.c_str() + colon + 1, &endPtr);
-        if (endPtr && endPtr != content.c_str() + colon + 1) {
-            weights[rune] = val;
-            i = static_cast<size_t>(endPtr - content.c_str());
-        } else {
-            i = colon + 1;
-        }
-    }
-    return weights;
-}
-
-inline Result SolveChain(float detX, float detY, float detZ,
-                         float detWX, float detWY, float detWZ,
-                         const std::vector<Node>& nodes,
-                         const Config& cfg) {
-    Result res;
-    res.HasDetonator = true;
-    res.DetGridX     = detX;
-    res.DetGridY     = detY;
-    res.DetTerrainZ  = detZ;
-    res.DetWorldX    = detWX;
-    res.DetWorldY    = detWY;
-    res.DetWorldZ    = detWZ;
-    if (detX > 1.f && detWX > 1.f) {
-        res.GridToWorld = detWX / detX;
-    }
-
-    const int charges = std::clamp(cfg.Charges, 1, 20);
-    const float placeDist   = (std::max)(20.f, cfg.PlaceDist);
-    const float blastRadius = (std::max)(15.f, cfg.BlastRadius);
-    const float placeSq     = placeDist * placeDist;
-    const float blastSq     = blastRadius * blastRadius;
-    const float lookSq      = (placeDist + blastRadius) * (placeDist + blastRadius);
-
-    if (nodes.empty()) return res;
-
-    std::vector<bool> hit(nodes.size(), false);
-    float curX = detX;
-    float curY = detY;
-    float curZ = detZ;
-
-    struct Cand {
-        float x = 0.f;
-        float y = 0.f;
-        float z = 0.f;
+// A place for a w x h tag beside the point (x, y) that covers none of `taken`: the nearest ring of
+// spots with a free one, above first. With none free it is the first spot.
+inline Box TagSpot(float x, float y, float w, float h, const std::vector<Box>& taken) {
+    static constexpr float kDirs[][2] = { { 0.f, -1.f }, { 1.f, -1.f }, { -1.f, -1.f }, { 1.f, 0.f },
+                                          { -1.f, 0.f }, { 1.f, 1.f }, { -1.f, 1.f }, { 0.f, 1.f } };
+    auto at = [&](const float* dir, float gap) {
+        const float cx = x + dir[0] * (w * 0.5f + gap), cy = y + dir[1] * (h * 0.5f + gap);
+        return Box{ cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f };
     };
-
-    std::vector<Cand> cands;
-    cands.reserve(128);
-
-    for (int step = 0; step < charges; ++step) {
-        cands.clear();
-
-        // Collect all unhit nodes reachable within placeDist + blastRadius.
-        std::vector<size_t> nearIdx;
-        size_t bestFarIdx = SIZE_MAX;
-        float  bestFarScore = -1.f;
-
-        for (size_t i = 0; i < nodes.size(); ++i) {
-            if (hit[i] || nodes[i].Score <= 0.f) continue;
-            const float dx = nodes[i].GridX - curX;
-            const float dy = nodes[i].GridY - curY;
-            const float d2 = dx * dx + dy * dy;
-            if (d2 <= placeSq) {
-                nearIdx.push_back(i);
-                cands.push_back({ nodes[i].GridX, nodes[i].GridY, nodes[i].TerrainZ });
-            } else if (d2 <= lookSq) {
-                // Clamp onto the placement circle edge toward this node so blastRadius can catch it.
-                const float d = std::sqrt(d2);
-                const float scale = (placeDist * 0.96f) / d;
-                cands.push_back({ curX + dx * scale, curY + dy * scale, nodes[i].TerrainZ });
-            }
-            if (nodes[i].Score > bestFarScore) {
-                bestFarScore = nodes[i].Score;
-                bestFarIdx   = i;
-            }
+    for (float gap = 6.f; gap <= 78.f; gap += 12.f) {
+        for (const auto& dir : kDirs) {
+            const Box box = at(dir, gap);
+            if (std::none_of(taken.begin(), taken.end(), [&](const Box& b) { return b.Meets(box); })) return box;
         }
+    }
+    return at(kDirs[0], 6.f);
+}
 
-        // Pairwise midpoints of nearby nodes so 1 bomb can catch clustered Runeshapes/chests.
-        const size_t maxPairs = (std::min)(nearIdx.size(), static_cast<size_t>(18));
-        for (size_t a = 0; a < maxPairs; ++a) {
-            const auto& na = nodes[nearIdx[a]];
-            for (size_t b = a + 1; b < maxPairs; ++b) {
-                const auto& nb = nodes[nearIdx[b]];
-                const float dx = na.GridX - nb.GridX;
-                const float dy = na.GridY - nb.GridY;
-                if (dx * dx + dy * dy <= 4.f * blastSq) {
-                    const float mx = 0.5f * (na.GridX + nb.GridX);
-                    const float my = 0.5f * (na.GridY + nb.GridY);
-                    const float cdx = mx - curX;
-                    const float cdy = my - curY;
-                    if (cdx * cdx + cdy * cdy <= placeSq) {
-                        cands.push_back({ mx, my, 0.5f * (na.TerrainZ + nb.TerrainZ) });
-                    }
-                }
-            }
+// The largest group of monsters: the Remnant with the most rune slots, so waves, or
+// without any Remnant the flag with the most flags around it. -1 when there is none in reach.
+inline int BiggestPack(const Input& in) {
+    const float reach = in.PlaceDist * static_cast<float>(in.Charges);
+    int best = -1;
+    float bestSize = 0.f;
+    bool remnant = false;
+    for (size_t i = 0; i < in.Nodes.size(); ++i) {
+        const Node& n = in.Nodes[i];
+        if (n.Value <= 0.f || std::hypot(n.X - in.StartX, n.Y - in.StartY) > reach) continue;
+        const bool isRemnant = n.Type == Kind::Remnant;
+        if (!isRemnant && (remnant || (n.Type != Kind::Monster && n.Type != Kind::Elite))) continue;
+        float size = 0.f;
+        for (const Node& o : in.Nodes) {
+            if (o.Type != Kind::Monster && o.Type != Kind::Elite) continue;
+            if (std::hypot(o.X - n.X, o.Y - n.Y) <= in.BlastRadius) size += 1.f;
         }
-
-        // Always add a bridge step toward the highest-value remaining node so the chain can reach distant Runeshapes.
-        if (bestFarIdx != SIZE_MAX) {
-            const auto& farN = nodes[bestFarIdx];
-            const float dx = farN.GridX - curX;
-            const float dy = farN.GridY - curY;
-            const float d  = std::sqrt(dx * dx + dy * dy);
-            if (d > placeDist) {
-                const float scale = (placeDist * 0.96f) / d;
-                cands.push_back({ curX + dx * scale, curY + dy * scale, farN.TerrainZ });
-            }
+        if (isRemnant) size += n.Size * 100.f;
+        if (best < 0 || (isRemnant && !remnant) || size > bestSize) {
+            best = static_cast<int>(i);
+            bestSize = size;
+            remnant = remnant || isRemnant;
         }
+    }
+    return best;
+}
 
-        if (cands.empty()) break;
+class Solver {
+public:
+    static constexpr size_t kMaxNodes = 512;
+    using Cover = std::bitset<kMaxNodes>;
 
-        float bestEval = -1.f;
-        size_t bestCandIdx = 0;
-        float bestImmediateGain = 0.f;
-        int   bestHitCount = 0;
-        bool  bestHitsRs = false;
-        std::string bestTopLabel;
+    bool Running() const { return m_running; }
+    const Input& In() const { return m_in; }
+    const Result& Best() const { return m_result; }
 
-        for (size_t c = 0; c < cands.size(); ++c) {
-            const auto& cand = cands[c];
-            float gain = 0.f;
-            int hits = 0;
-            bool hitsRs = false;
-            float topNodeScore = -1.f;
-            std::string topLbl;
-            float nextBest = 0.f;
+    void Cancel() { m_running = false; }
 
-            for (size_t i = 0; i < nodes.size(); ++i) {
-                if (hit[i] || nodes[i].Score <= 0.f) continue;
-                const float dx = nodes[i].GridX - cand.x;
-                const float dy = nodes[i].GridY - cand.y;
-                const float d2 = dx * dx + dy * dy;
-                if (d2 <= blastSq) {
-                    gain += nodes[i].Score;
-                    ++hits;
-                    if (nodes[i].IsRuneshape) hitsRs = true;
-                    if (nodes[i].Score > topNodeScore) {
-                        topNodeScore = nodes[i].Score;
-                        topLbl = nodes[i].Label;
-                    }
-                } else if (step + 1 < charges && d2 <= lookSq) {
-                    if (nodes[i].Score > nextBest) nextBest = nodes[i].Score;
-                }
+    void Begin(Input in) {
+        m_in = std::move(in);
+        if (m_in.Nodes.size() > kMaxNodes) m_in.Nodes.resize(kMaxNodes);
+        m_result = {};
+        m_points.clear();
+        m_arena.clear();
+        m_beam.clear();
+        m_next.clear();
+        m_depth = 0;
+        m_at = 0;
+        m_bestArena = -1;
+        m_running = m_in.Charges > 0 && !m_in.Nodes.empty() && m_in.PlaceDist > 1.f && m_in.BlastRadius > 1.f;
+        if (!m_running) return;
+
+        State start;
+        start.X = m_in.StartX;
+        start.Y = m_in.StartY;
+        for (const auto& [x, y] : m_in.Placed) {
+            const Cover fresh = CoverAt(x, y, m_in.BlastRadius) & ~start.Hit;
+            for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
+                if (fresh[i]) start.Runes |= m_in.Nodes[i].Carries;
             }
-
-            // Lookahead pulls chain toward high-value Runeshapes 1 hop ahead.
-            const float eval = gain + 0.30f * nextBest;
-            if (eval > bestEval) {
-                bestEval          = eval;
-                bestCandIdx       = c;
-                bestImmediateGain = gain;
-                bestHitCount      = hits;
-                bestHitsRs        = hitsRs;
-                bestTopLabel      = std::move(topLbl);
-            }
+            start.Hit |= fresh;
+            start.X = x;
+            start.Y = y;
         }
-
-        if (bestEval <= 0.f) break;
-
-        const auto& chosen = cands[bestCandIdx];
-        for (size_t i = 0; i < nodes.size(); ++i) {
-            if (hit[i]) continue;
-            const float dx = nodes[i].GridX - chosen.x;
-            const float dy = nodes[i].GridY - chosen.y;
-            if (dx * dx + dy * dy <= blastSq) {
-                hit[i] = true;
-            }
-        }
-
-        Bomb b;
-        b.GridX         = chosen.x;
-        b.GridY         = chosen.y;
-        b.TerrainZ      = chosen.z;
-        b.Gain          = bestImmediateGain;
-        b.HitCount      = bestHitCount;
-        b.HitsRuneshape = bestHitsRs;
-        b.TopLabel      = std::move(bestTopLabel);
-        res.TotalScore += bestImmediateGain;
-        res.Bombs.push_back(std::move(b));
-
-        curX = chosen.x;
-        curY = chosen.y;
-        curZ = chosen.z;
+        if (m_in.Last >= static_cast<int>(m_in.Nodes.size()) || (m_in.Last >= 0 && start.Hit[m_in.Last])) m_in.Last = -1;
+        BuildPoints(start);
+        m_start = start;
+        m_pass = 0;
+        m_beam.push_back(start);
+        m_running = !m_points.empty();
     }
 
-    return res;
-}
+    // Works for about `budget`; true once the route is ready.
+    bool Step(std::chrono::microseconds budget) {
+        const auto end = std::chrono::steady_clock::now() + budget;
+        while (m_running) {
+            if (m_at < m_beam.size()) {
+                Expand(m_beam[m_at++]);
+            } else {
+                FinishDepth();
+            }
+            if (m_running && std::chrono::steady_clock::now() >= end) return false;
+        }
+        return true;
+    }
+
+private:
+    static constexpr size_t kBeam = 150;
+    static constexpr size_t kPerState = 24;
+    static constexpr float  kLastBonus = 1500.f;
+    // The search runs once for each: how strongly far targets pull at the route. No one value is
+    // best on every map.
+    static constexpr float  kPulls[] = { 0.3f, 0.12f, 0.05f };
+
+    struct Point {
+        float            X = 0.f;
+        float            Y = 0.f;
+        float            Around = 0.f;   // value of the targets a few steps around it
+        Cover            Covers;
+        std::vector<uint16_t> Hits;
+    };
+    struct State {
+        float    X = 0.f;
+        float    Y = 0.f;
+        float    Score = 0.f;
+        float    Rank = 0.f;
+        uint64_t Runes = 0;
+        int      Arena = -1;
+        int      Point = -1;
+        Cover    Hit;
+    };
+    struct Link { int Point = -1; int Parent = -1; };
+
+    float PlannedRadius() const { return (std::max)(1.f, m_in.BlastRadius - m_in.Margin); }
+
+    Cover CoverAt(float x, float y, float radius) const {
+        Cover c;
+        const float r2 = radius * radius;
+        for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
+            const float dx = m_in.Nodes[i].X - x, dy = m_in.Nodes[i].Y - y;
+            if (dx * dx + dy * dy <= r2) c.set(i);
+        }
+        return c;
+    }
+
+    void AddPoint(float x, float y, std::unordered_map<uint64_t, std::vector<int>>& cells) {
+        if (m_in.CanPlace && !m_in.CanPlace(x, y)) return;
+        const Cover covers = CoverAt(x, y, PlannedRadius());
+        // Placed a little off, or measured a little short, the blast must still miss it.
+        const float clear = m_in.BlastRadius + m_in.Margin;
+        for (const Node& n : m_in.Nodes) {
+            if (n.Never && std::hypot(n.X - x, n.Y - y) <= clear) return;
+        }
+        // Two points of one 16-cell square that catch the same targets are as good as one.
+        constexpr float kCell = 16.f;
+        const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(std::floor(x / kCell))) << 32) |
+                             static_cast<uint32_t>(std::floor(y / kCell));
+        auto& cell = cells[key];
+        for (const int other : cell) {
+            if (m_points[other].Covers == covers) return;
+        }
+        cell.push_back(static_cast<int>(m_points.size()));
+        Point p;
+        p.X = x;
+        p.Y = y;
+        p.Covers = covers;
+        const float around = m_in.PlaceDist * 4.f;
+        for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
+            const Node& n = m_in.Nodes[i];
+            if (covers[i]) { p.Hits.push_back(static_cast<uint16_t>(i)); continue; }
+            const float d = std::hypot(n.X - x, n.Y - y);
+            if (n.Value > 0.f && d < around) p.Around += n.Value * (1.f - d / around);
+        }
+        m_points.push_back(std::move(p));
+    }
+
+    // Where an explosive may go: on each target, between and at the edge of each pair one blast can
+    // catch, and on a coarse lattice for the steps between groups.
+    void BuildPoints(const State& start) {
+        std::unordered_map<uint64_t, std::vector<int>> cells;
+        const float reach = m_in.PlaceDist * static_cast<float>(m_in.Charges) + PlannedRadius();
+        const float r = PlannedRadius() * 0.98f;
+        auto inReach = [&](const Node& n) { return std::hypot(n.X - start.X, n.Y - start.Y) <= reach; };
+
+        float minX = start.X, maxX = start.X, minY = start.Y, maxY = start.Y;
+        const auto& nodes = m_in.Nodes;
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (start.Hit[i] || nodes[i].Value <= 0.f || !inReach(nodes[i])) continue;
+            const Node& a = nodes[i];
+            minX = (std::min)(minX, a.X); maxX = (std::max)(maxX, a.X);
+            minY = (std::min)(minY, a.Y); maxY = (std::max)(maxY, a.Y);
+            AddPoint(a.X, a.Y, cells);
+            for (size_t j = i + 1; j < nodes.size(); ++j) {
+                const Node& b = nodes[j];
+                if (start.Hit[j] || b.Value <= 0.f) continue;
+                const float dx = b.X - a.X, dy = b.Y - a.Y;
+                const float d = std::hypot(dx, dy);
+                if (d > 2.f * r || d < 1.f) continue;
+                const float mx = a.X + dx * 0.5f, my = a.Y + dy * 0.5f;
+                const float h = std::sqrt((std::max)(0.f, r * r - d * d * 0.25f));
+                AddPoint(mx, my, cells);
+                AddPoint(mx - dy / d * h, my + dx / d * h, cells);
+                AddPoint(mx + dy / d * h, my - dx / d * h, cells);
+            }
+        }
+        if (m_points.empty()) return;
+        constexpr float kLattice = 24.f;
+        for (float y = minY - kLattice; y <= maxY + kLattice; y += kLattice) {
+            for (float x = minX - kLattice; x <= maxX + kLattice; x += kLattice) AddPoint(x, y, cells);
+        }
+    }
+
+    float CarriedWeight(uint64_t runes) const {
+        float sum = 0.f;
+        for (; runes; runes &= runes - 1) sum += m_in.Transfer[std::countr_zero(runes)];
+        return sum;
+    }
+
+    // What an explosive at `p` adds after the route of `s`. Runes that start in this blast count
+    // only for later ones.
+    float Gain(const State& s, const Point& p, float carried, uint64_t* runes) const {
+        float gain = 0.f;
+        for (const uint16_t i : p.Hits) {
+            if (s.Hit[i]) continue;
+            gain += m_in.Nodes[i].Value + m_in.Nodes[i].Receives * carried;
+            if (static_cast<int>(i) == m_in.Last) gain += kLastBonus;
+            if (runes) *runes |= m_in.Nodes[i].Carries;
+        }
+        return gain;
+    }
+
+    // How much is still waiting around a point, so that a route walks towards far groups.
+    float Pull(const State& s, int stepsLeft) const {
+        if (stepsLeft <= 0) return 0.f;
+        const float reach = m_in.PlaceDist * static_cast<float>(stepsLeft) + PlannedRadius();
+        const float carried = CarriedWeight(s.Runes);
+        float sum = 0.f;
+        for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
+            const Node& n = m_in.Nodes[i];
+            if (s.Hit[i] || n.Value <= 0.f) continue;
+            const float d = std::hypot(n.X - s.X, n.Y - s.Y);
+            if (d >= reach) continue;
+            const float last = static_cast<int>(i) == m_in.Last ? kLastBonus : 0.f;
+            sum += (n.Value + last + n.Receives * carried) * (1.f - d / reach);
+        }
+        return sum * kPulls[m_pass];
+    }
+
+    void Expand(const State& s) {
+        const float place = m_in.PlaceDist * 0.98f;
+        const float carried = CarriedWeight(s.Runes);
+        const int stepsLeft = m_in.Charges - m_depth - 1;
+        m_moves.clear();
+        for (size_t i = 0; i < m_points.size(); ++i) {
+            const Point& p = m_points[i];
+            const float dx = p.X - s.X, dy = p.Y - s.Y;
+            const float d2 = dx * dx + dy * dy;
+            if (d2 > place * place || d2 < 1.f) continue;
+            const float gain = Gain(s, p, carried, nullptr);
+            // An empty step is only worth a long way.
+            if (gain <= 0.f && d2 < place * place * 0.36f) continue;
+            m_moves.push_back({ gain, static_cast<int>(i) });
+        }
+        // The best by gain, and the empty or poor steps that lead towards the rest. This first
+        // choice takes what lies around a point without regard to what is hit already; Pull is exact.
+        if (stepsLeft > 0) {
+            for (auto& move : m_moves) move.first += kPulls[m_pass] * m_points[move.second].Around;
+        }
+        const size_t keep = (std::min)(kPerState, m_moves.size());
+        std::partial_sort(m_moves.begin(), m_moves.begin() + static_cast<std::ptrdiff_t>(keep), m_moves.end(),
+                          [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (size_t k = 0; k < keep; ++k) {
+            const Point& p = m_points[m_moves[k].second];
+            State n = s;
+            n.Score = s.Score + Gain(s, p, carried, &n.Runes);
+            n.X = p.X;
+            n.Y = p.Y;
+            n.Point = m_moves[k].second;
+            n.Hit |= p.Covers;
+            // A hair for shorter routes among equals.
+            n.Rank = n.Score + Pull(n, stepsLeft) - 0.0005f * std::hypot(p.X - s.X, p.Y - s.Y);
+            // A route that has reached its last target ends there.
+            if (m_in.Last >= 0 && !s.Hit[m_in.Last] && n.Hit[m_in.Last]) {
+                if (n.Score > m_result.Score + 0.01f) {
+                    m_result.Score = n.Score;
+                    m_arena.push_back({ n.Point, n.Arena });
+                    m_bestArena = static_cast<int>(m_arena.size()) - 1;
+                }
+                continue;
+            }
+            m_next.push_back(std::move(n));
+        }
+    }
+
+    void FinishDepth() {
+        std::sort(m_next.begin(), m_next.end(), [](const State& a, const State& b) { return a.Rank > b.Rank; });
+        std::vector<State> beam;
+        for (auto& n : m_next) {
+            if (beam.size() >= kBeam) break;
+            // The same targets in a like order from nearly the same place: one of them is enough.
+            const bool twin = std::any_of(beam.begin(), beam.end(), [&](const State& b) {
+                return b.Hit == n.Hit && std::fabs(b.X - n.X) < 12.f && std::fabs(b.Y - n.Y) < 12.f &&
+                       b.Score >= n.Score;
+            });
+            if (twin) continue;
+            m_arena.push_back({ n.Point, n.Arena });
+            n.Arena = static_cast<int>(m_arena.size()) - 1;
+            if (n.Score > m_result.Score + 0.01f) {
+                m_result.Score = n.Score;
+                m_bestArena = n.Arena;
+            }
+            beam.push_back(std::move(n));
+        }
+        m_beam = std::move(beam);
+        m_next.clear();
+        m_at = 0;
+        ++m_depth;
+        if (m_depth >= m_in.Charges || m_beam.empty()) {
+            if (++m_pass < std::size(kPulls)) {
+                m_beam.assign(1, m_start);
+                m_depth = 0;
+                return;
+            }
+            m_pass = 0;
+            BuildResult();
+            m_running = false;
+        }
+    }
+
+    void BuildResult() {
+        std::vector<int> route;
+        for (int a = m_bestArena; a >= 0; a = m_arena[a].Parent) route.push_back(m_arena[a].Point);
+        std::reverse(route.begin(), route.end());
+        State s;
+        for (const auto& [x, y] : m_in.Placed) {
+            const Cover fresh = CoverAt(x, y, m_in.BlastRadius) & ~s.Hit;
+            for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
+                if (fresh[i]) s.Runes |= m_in.Nodes[i].Carries;
+            }
+            s.Hit |= fresh;
+        }
+        for (const int row : route) {
+            const Point& p = m_points[row];
+            Bomb b;
+            b.X = p.X;
+            b.Y = p.Y;
+            uint64_t runes = s.Runes;
+            b.Gain = Gain(s, p, CarriedWeight(s.Runes), &runes);
+            b.NewRunes = runes & ~s.Runes;
+            float nearest = 1e9f;
+            for (const uint16_t i : p.Hits) {
+                const Node& n = m_in.Nodes[i];
+                const float d = std::hypot(n.X - p.X, n.Y - p.Y);
+                if (d < nearest) { nearest = d; b.Z = n.Z; }
+                if (s.Hit[i]) continue;
+                b.Hits.push_back(i);
+                if (n.Type == Kind::Remnant) b.HitsRemnant = true;
+            }
+            if (p.Hits.empty()) {
+                for (const Node& n : m_in.Nodes) {
+                    const float d = std::hypot(n.X - p.X, n.Y - p.Y);
+                    if (d < nearest) { nearest = d; b.Z = n.Z; }
+                }
+            }
+            s.Hit |= p.Covers;
+            s.Runes = runes;
+            m_result.Bombs.push_back(std::move(b));
+        }
+    }
+
+    Input              m_in;
+    Result             m_result;
+    std::vector<Point> m_points;
+    std::vector<Link>  m_arena;
+    std::vector<State> m_beam;
+    std::vector<State> m_next;
+    std::vector<std::pair<float, int>> m_moves;
+    State              m_start;
+    size_t             m_pass = 0;
+    int                m_depth = 0;
+    size_t             m_at = 0;
+    int                m_bestArena = -1;
+    bool               m_running = false;
+};
 
 } // namespace ExpPlan

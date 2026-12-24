@@ -5,6 +5,14 @@
 
 #pragma once
 
+#include "ExpeditionPlanner.h"
+#include "ExpeditionProfile.h"
+
+#include <array>
+#include <initializer_list>
+#include <iterator>
+#include <map>
+#include <utility>
 #include <imgui.h>
 
 #include <algorithm>
@@ -68,6 +76,9 @@ struct ZonePathSettings {
 
     bool  ShowRuneshapeHud       = true;
     bool  ShowRuneshapeMapTags   = true;
+    bool  ShowRuneshapeMinimap   = true;
+    bool  RuneshapeHudMinimized  = false;
+    int   RuneshapeMinimizeKey   = 0x77;   // Windows key code, F8; 0 = none
     bool  RuneshapeHideCompleted = false;
     int   RuneshapeCurrency      = 0;      // 0=Auto (Div/Ex), 1=Div, 2=Ex, 3=Chaos
     float RuneshapeMinExalt      = 0.0f;
@@ -80,9 +91,79 @@ struct ZonePathSettings {
     bool  ShowExpWorldRing       = true;
     bool  ExpAutoScaleMods       = true;
     int   ExpCharges             = 5;
-    float ExpPlaceDist           = 115.f;
-    float ExpBlastRadius         = 85.f;
+    int   ExpGrandCharges        = 15;
+    float ExpPlaceRange          = 107.5f;   // grid cells, before the map's modifiers
+    float ExpBlastSize           = 35.f;
+    float ExpTargetRadius        = 350.f;    // normal maps only
     float ExpMinDivPriority      = 0.5f;
+    bool  ExpPrioritizeExpensive = true;
+    bool  ExpBiggestLast         = false;
+    bool  ShowExpRuneWindow      = true;
+    bool  ShowExpGoldFrame       = true;
+    float ExpRuneWindowPosX      = 1340.f;
+    float ExpRuneWindowPosY      = 420.f;
+    float ExpWeightRemnant       = 60.f;     // 0 ignores a target, 100 always goes for it
+    float ExpWeightChest         = 40.f;
+    float ExpWeightChestCurrency = 45.f;
+    float ExpWeightChestRare     = 60.f;
+    float ExpWeightLogbook       = 40.f;
+    float ExpWeightStrongbox     = 60.f;
+    float ExpWeightElite         = 15.f;
+    float ExpWeightMonster       = 5.f;
+    float ExpWeightRelic         = 20.f;     // below 0 is avoided
+    float ExpWeightOther         = 30.f;
+    std::array<float, ExpPlan::kRuneCount> ExpRuneWeights     = DefaultRuneWeights();
+    std::array<float, ExpPlan::kRuneCount> ExpTransferWeights = DefaultTransferWeights();  // -1 = as the rune weight
+
+    std::map<std::string, float> ExpRelicMods;   // by the game's modifier id; -100 = never blast such a relic
+    bool        ExpWeightsKnown  = false;        // false until weights were saved or taken over once
+    std::string ExpProfileName;                  // PoeFixer's profile they came from
+
+    // Takes over the profile in use in PoeFixer's own Expedition planner.
+    bool ImportExpeditionProfile(const std::filesystem::path& directory) {
+        std::ifstream in(directory.parent_path().parent_path() / "Configs" / "radar" / "expedition.json");
+        if (!in.is_open()) return false;
+        const std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto profile = ExpProfile::Parse(json);
+        if (!profile) return false;
+        for (const auto& [name, weight] : profile->RuneWeights) {
+            if (const int r = ExpPlan::RuneIndex(name); r >= 0) ExpRuneWeights[r] = std::clamp(weight, 0.f, 100.f);
+        }
+        ExpTransferWeights.fill(-1.f);
+        for (const auto& [name, weight] : profile->TransferWeights) {
+            if (const int r = ExpPlan::RuneIndex(name); r >= 0) ExpTransferWeights[r] = std::clamp(weight, 0.f, 100.f);
+        }
+        const std::pair<const char*, float*> types[] = {
+            { "RewardChestCurrencyRare", &ExpWeightChestRare }, { "RewardChestCurrency", &ExpWeightChestCurrency },
+            { "Logbook", &ExpWeightLogbook }, { "Strongbox", &ExpWeightStrongbox } };
+        for (const auto& [name, target] : types) {
+            const auto it = profile->TypeWeights.find(name);
+            if (it != profile->TypeWeights.end()) *target = std::clamp(it->second, 0.f, 100.f);
+        }
+        ExpRelicMods.clear();
+        for (const auto& [mod, weight] : profile->RelicMods) ExpRelicMods[mod] = std::clamp(weight, -100.f, 100.f);
+        if (profile->PriceBoost) ExpPrioritizeExpensive = *profile->PriceBoost;
+        if (profile->PriceBoostMinDiv) ExpMinDivPriority = std::clamp(*profile->PriceBoostMinDiv, 0.f, 50.f);
+        if (profile->FinaleBias) ExpBiggestLast = *profile->FinaleBias > 0.f;
+        if (profile->NormalTargetRadius) ExpTargetRadius = std::clamp(*profile->NormalTargetRadius, 100.f, 1000.f);
+        ExpProfileName = profile->Name;
+        ExpWeightsKnown = true;
+        return true;
+    }
+
+    static std::array<float, ExpPlan::kRuneCount> DefaultRuneWeights() {
+        std::array<float, ExpPlan::kRuneCount> w{};
+        w.fill(30.f);
+        return w;
+    }
+    // A golden rune is worth more than anything else it could catch, the rare ones the most.
+    static std::array<float, ExpPlan::kRuneCount> DefaultTransferWeights() {
+        std::array<float, ExpPlan::kRuneCount> w{};
+        w.fill(40.f);
+        for (int r = ExpPlan::kFirstRareRune; r <= ExpPlan::kLastRareRune; ++r) w[r] = 70.f;
+        w[ExpPlan::kOpulentRune] = 100.f;
+        return w;
+    }
 
     bool  ShowLevelingHud      = true;
     bool  LockLevelingHud      = true;
@@ -193,6 +274,9 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowMapBossLine\": "  << (ShowMapBossLine  ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeHud\": "       << (ShowRuneshapeHud       ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeMapTags\": "   << (ShowRuneshapeMapTags   ? "true" : "false") << ",\n";
+    out << "  \"ShowRuneshapeMinimap\": "   << (ShowRuneshapeMinimap   ? "true" : "false") << ",\n";
+    out << "  \"RuneshapeHudMinimized\": "  << (RuneshapeHudMinimized  ? "true" : "false") << ",\n";
+    out << "  \"RuneshapeMinimizeKey\": "   << RuneshapeMinimizeKey << ",\n";
     out << "  \"RuneshapeHideCompleted\": " << (RuneshapeHideCompleted ? "true" : "false") << ",\n";
     out << "  \"RuneshapeCurrency\": "      << RuneshapeCurrency << ",\n";
     out << "  \"RuneshapeMinExalt\": "      << RuneshapeMinExalt << ",\n";
@@ -204,8 +288,33 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowExpWorldRing\": "       << (ShowExpWorldRing      ? "true" : "false") << ",\n";
     out << "  \"ExpAutoScaleMods\": "       << (ExpAutoScaleMods      ? "true" : "false") << ",\n";
     out << "  \"ExpCharges\": "             << ExpCharges << ",\n";
-    out << "  \"ExpPlaceDist\": "           << ExpPlaceDist << ",\n";
-    out << "  \"ExpBlastRadius\": "         << ExpBlastRadius << ",\n";
+    out << "  \"ExpGrandCharges\": "        << ExpGrandCharges << ",\n";
+    for (const auto& [key, value] : std::initializer_list<std::pair<const char*, float>>{
+             { "ExpPlaceRange", ExpPlaceRange }, { "ExpBlastSize", ExpBlastSize }, { "ExpTargetRadius", ExpTargetRadius },
+             { "ExpRuneWindowPosX", ExpRuneWindowPosX }, { "ExpRuneWindowPosY", ExpRuneWindowPosY },
+             { "ExpWeightRemnant", ExpWeightRemnant }, { "ExpWeightChest", ExpWeightChest },
+             { "ExpWeightChestCurrency", ExpWeightChestCurrency }, { "ExpWeightChestRare", ExpWeightChestRare },
+             { "ExpWeightLogbook", ExpWeightLogbook }, { "ExpWeightStrongbox", ExpWeightStrongbox }, { "ExpWeightElite", ExpWeightElite },
+             { "ExpWeightMonster", ExpWeightMonster }, { "ExpWeightRelic", ExpWeightRelic },
+             { "ExpWeightOther", ExpWeightOther } }) {
+        out << "  \"" << key << "\": " << value << ",\n";
+    }
+    for (const auto& [key, value] : std::initializer_list<std::pair<const char*, bool>>{
+             { "ExpPrioritizeExpensive", ExpPrioritizeExpensive }, { "ExpBiggestLast", ExpBiggestLast },
+             { "ShowExpRuneWindow", ShowExpRuneWindow }, { "ShowExpGoldFrame", ShowExpGoldFrame } }) {
+        out << "  \"" << key << "\": " << (value ? "true" : "false") << ",\n";
+    }
+    out << "  \"ExpRelicMods\": {";
+    for (auto it = ExpRelicMods.begin(); it != ExpRelicMods.end(); ++it) {
+        out << (it == ExpRelicMods.begin() ? "" : ", ") << "\"" << it->first << "\": " << it->second;
+    }
+    out << "},\n";
+    for (const auto& [key, list] : { std::pair{ "ExpRuneWeights", &ExpRuneWeights },
+                                     std::pair{ "ExpTransferWeights", &ExpTransferWeights } }) {
+        out << "  \"" << key << "\": [";
+        for (size_t i = 0; i < list->size(); ++i) out << (i ? ", " : "") << (*list)[i];
+        out << "],\n";
+    }
     out << "  \"ExpMinDivPriority\": "      << ExpMinDivPriority << ",\n";
     out << "  \"ShowMechanic\": "       << (ShowMechanic     ? "true" : "false") << ",\n";
     out << "  \"DrawMechanicLine\": "   << (DrawMechanicLine ? "true" : "false") << ",\n";
@@ -329,10 +438,16 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowMapBossLine    = readBool("ShowMapBossLine", ShowMapBossLine);
             ShowRuneshapeHud       = readBool("ShowRuneshapeHud", ShowRuneshapeHud);
             ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);
+            ShowRuneshapeMinimap   = readBool("ShowRuneshapeMinimap", ShowRuneshapeMinimap);
+            RuneshapeHudMinimized  = readBool("RuneshapeHudMinimized", RuneshapeHudMinimized);
             RuneshapeHideCompleted = readBool("RuneshapeHideCompleted", RuneshapeHideCompleted);
             ShowExpeditionPlanner  = readBool("ShowExpeditionPlanner", ShowExpeditionPlanner);
             ShowExpWorldRing       = readBool("ShowExpWorldRing", ShowExpWorldRing);
             ExpAutoScaleMods       = readBool("ExpAutoScaleMods", ExpAutoScaleMods);
+            ExpPrioritizeExpensive = readBool("ExpPrioritizeExpensive", ExpPrioritizeExpensive);
+            ExpBiggestLast         = readBool("ExpBiggestLast", ExpBiggestLast);
+            ShowExpRuneWindow      = readBool("ShowExpRuneWindow", ShowExpRuneWindow);
+            ShowExpGoldFrame       = readBool("ShowExpGoldFrame", ShowExpGoldFrame);
             ShowLevelingHud    = readBool("ShowLevelingHud", ShowLevelingHud);
             ShowMechanic       = readBool("ShowMechanic", ShowMechanic);
             DrawMechanicLine   = readBool("DrawMechanicLine", DrawMechanicLine);
@@ -397,6 +512,11 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
                 readFloat("RuneshapeCurrency", 0.0f, 3.0f, curF);
                 RuneshapeCurrency = static_cast<int>(curF);
             }
+            {
+                float keyF = static_cast<float>(RuneshapeMinimizeKey);
+                readFloat("RuneshapeMinimizeKey", 0.0f, 254.0f, keyF);
+                RuneshapeMinimizeKey = static_cast<int>(keyF);
+            }
             readFloat("RuneshapeMinExalt", 0.0f, 10000.0f, RuneshapeMinExalt);
             readFloat("RuneshapeHudScale", 0.6f, 2.5f, RuneshapeHudScale);
             readFloat("RuneshapeHudAlpha", 0.05f, 1.0f, RuneshapeHudAlpha);
@@ -404,11 +524,45 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("RuneshapeHudPosY", 0.0f, 4320.0f, RuneshapeHudPosY);
             {
                 float chF = static_cast<float>(ExpCharges);
-                readFloat("ExpCharges", 1.0f, 20.0f, chF);
+                readFloat("ExpCharges", 1.0f, 30.0f, chF);
                 ExpCharges = static_cast<int>(chF);
+                float grandF = static_cast<float>(ExpGrandCharges);
+                readFloat("ExpGrandCharges", 1.0f, 40.0f, grandF);
+                ExpGrandCharges = static_cast<int>(grandF);
             }
-            readFloat("ExpPlaceDist", 40.0f, 350.0f, ExpPlaceDist);
-            readFloat("ExpBlastRadius", 25.0f, 250.0f, ExpBlastRadius);
+            readFloat("ExpPlaceRange", 40.0f, 260.0f, ExpPlaceRange);
+            readFloat("ExpBlastSize", 10.0f, 120.0f, ExpBlastSize);
+            readFloat("ExpTargetRadius", 100.0f, 1000.0f, ExpTargetRadius);
+            readFloat("ExpRuneWindowPosX", 0.0f, 7680.0f, ExpRuneWindowPosX);
+            readFloat("ExpRuneWindowPosY", 0.0f, 4320.0f, ExpRuneWindowPosY);
+            readFloat("ExpWeightRemnant", 0.0f, 100.0f, ExpWeightRemnant);
+            readFloat("ExpWeightChest", 0.0f, 100.0f, ExpWeightChest);
+            readFloat("ExpWeightStrongbox", 0.0f, 100.0f, ExpWeightStrongbox);
+            readFloat("ExpWeightChestCurrency", 0.0f, 100.0f, ExpWeightChestCurrency);
+            readFloat("ExpWeightChestRare", 0.0f, 100.0f, ExpWeightChestRare);
+            readFloat("ExpWeightLogbook", 0.0f, 100.0f, ExpWeightLogbook);
+            if (const auto mods = ExpProfile::Value(content, "ExpRelicMods"); !mods.empty()) ExpRelicMods = ExpProfile::Numbers(mods);
+            ExpWeightsKnown = content.find("\"ExpRuneWeights\"") != std::string::npos;
+            readFloat("ExpWeightElite", 0.0f, 100.0f, ExpWeightElite);
+            readFloat("ExpWeightMonster", 0.0f, 100.0f, ExpWeightMonster);
+            readFloat("ExpWeightRelic", -100.0f, 100.0f, ExpWeightRelic);
+            readFloat("ExpWeightOther", 0.0f, 100.0f, ExpWeightOther);
+            auto readRunes = [&](const char* key, std::array<float, ExpPlan::kRuneCount>& dst) {
+                const size_t pos = content.find(std::string("\"") + key + "\"");
+                const size_t br = pos == std::string::npos ? pos : content.find('[', pos);
+                if (br == std::string::npos) return;
+                const char* p = content.c_str() + br + 1;
+                for (float& weight : dst) {
+                    char* end = nullptr;
+                    const float v = std::strtof(p, &end);
+                    if (end == p) return;
+                    weight = std::clamp(v, -1.f, 100.f);
+                    p = end;
+                    while (*p == ' ' || *p == ',') ++p;
+                }
+            };
+            readRunes("ExpRuneWeights", ExpRuneWeights);
+            readRunes("ExpTransferWeights", ExpTransferWeights);
             readFloat("ExpMinDivPriority", 0.0f, 50.0f, ExpMinDivPriority);
             readFloat("MonsterDotRadius", 2.0f, 14.0f, MonsterDotRadius);
             readFloat("WispIconSize", 3.0f, 16.0f, WispIconSize);

@@ -15,8 +15,10 @@
 #include "IconTexture.h"
 #include "LevelingGuide.h"
 #include "Pathfinder.h"
+#include "SettingsWidgets.h"
 #include "Strongbox.h"
 #include "WispInfo.h"
+#include "ExpeditionRelics.h"
 #include "ZonePathSettings.h"
 
 #include <imgui.h>
@@ -52,7 +54,7 @@ public:
             return;
         }
         m_s.Load(DirectoryPath());
-        m_radarRuneWeights = ExpPlan::LoadRadarRuneWeights(DirectoryPath());
+        if (!m_s.ExpWeightsKnown) m_s.ImportExpeditionProfile(DirectoryPath());
         m_guide.Load(DirectoryPath(), m_s.GuideFile);
         if (m_guide.Loaded()) m_s.GuideFile = m_guide.ActiveGuideFile();
         LoadTimerState();
@@ -91,14 +93,17 @@ public:
         m_abysses.clear();
         m_breaches.clear();
         RequestWispScan(false);
+        if (m_sleepingDumpPending) ctx()->Overlay.SetEntityScanFlags(0);
+        m_sleepingDumpPending = false;
         m_wispAreas.clear();
         m_boxAreas.clear();
         m_seenDeliShards.clear();
         m_expeditions.clear();
         m_runeshapes.clear();
-        m_runeshapeEntityPos.clear();
+        m_runeshapePos.clear();
+        m_runeshapeRewards.clear();
         m_expandedRuneshapes.clear();
-        m_expPlan = ExpPlan::Result{};
+        ClearExpedition();
         ctx()->Log.Info("ZonePathRadar disabled");
     }
 
@@ -107,307 +112,24 @@ public:
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
         }
 
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_map_lines"), ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox(I18n::TrId("settings_draw_paths"),       &m_s.DrawPathLines);
-            ImGui::Checkbox(I18n::TrId("settings_draw_labels"),      &m_s.DrawTargetLabels);
-            ImGui::Checkbox(I18n::TrId("settings_auto_heuristic"),   &m_s.UseAutoHeuristic);
-            ImGui::Checkbox(I18n::TrId("settings_draw_transitions"), &m_s.DrawTransitions);
-            ImGui::Checkbox(I18n::TrId("settings_draw_waypoints"),   &m_s.DrawWaypoints);
-            ImGui::Checkbox(I18n::TrId("settings_draw_checkpoints"), &m_s.DrawCheckpoints);
-            ImGui::Checkbox(I18n::TrId("settings_draw_walkable"),    &m_s.DrawWalkable);
-            ImGui::SliderFloat(I18n::TrId("settings_line_thickness"), &m_s.LineThickness, 1.0f, 8.0f, "%.1f");
-            ImGui::SliderFloat(I18n::TrId("settings_line_opacity"),   &m_s.LineAlpha,     0.05f, 1.0f, "%.2f");
-            ImGui::SliderFloat(I18n::TrId("settings_dot_radius"),     &m_s.DotRadius,     2.0f, 12.0f, "%.1f");
+        const Ui::Theme theme;
+        ImGui::PushID("AntiGatekeep");
+        DrawSettingsHeader();
+        if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
+            const auto tab = [](const char* label, auto&& draw) {
+                if (!ImGui::BeginTabItem(label)) return;
+                draw();
+                ImGui::EndTabItem();
+            };
+            tab(I18n::TrId("tab_map"),        [&] { DrawMapTab(); });
+            tab(I18n::TrId("tab_endgame"),    [&] { DrawEndgameTab(); });
+            tab(I18n::TrId("tab_radar"),      [&] { DrawRadarTab(); });
+            tab(I18n::TrId("tab_expedition"), [&] { DrawExpeditionTab(); });
+            tab(I18n::TrId("tab_campaign"),   [&] { DrawCampaignTab(); });
+            tab(I18n::TrId("tab_tools"),      [&] { DrawToolsTab(); });
+            ImGui::EndTabBar();
         }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_endgame"), ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox(I18n::TrId("settings_autohide_campaign_endgame"), &m_s.AutoHideCampaignInEndgame);
-            ImGui::Checkbox(I18n::TrId("settings_show_map_boss_line"),        &m_s.ShowMapBossLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_league_chest_dot"),     &m_s.ShowMechanic);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_league_chest_line"),    &m_s.DrawMechanicLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_ritual_dot"),           &m_s.ShowRitualDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_ritual_line"),          &m_s.ShowRitualLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_abyss_dot"),            &m_s.ShowAbyssDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_abyss_line"),           &m_s.ShowAbyssLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_breach_dot"),           &m_s.ShowBreachDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_breach_line"),          &m_s.ShowBreachLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_expedition_dot"),       &m_s.ShowExpeditionDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_expedition_line"),      &m_s.ShowExpeditionLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_vaal_temple_dot"),      &m_s.ShowVaalTempleDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_vaal_temple_line"),     &m_s.ShowVaalTempleLine);
-            ImGui::Checkbox(I18n::TrId("settings_show_stone_circle_dot"),     &m_s.ShowStoneCircleDot);
-            ImGui::SameLine();
-            ImGui::Checkbox(I18n::TrId("settings_show_stone_circle_line"),    &m_s.ShowStoneCircleLine);
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_monster_radar"))) {
-            ImGui::Checkbox(I18n::TrId("settings_show_rare_monsters"),   &m_s.ShowRareMonsters);
-            ImGui::Checkbox(I18n::TrId("settings_show_unique_monsters"), &m_s.ShowUniqueMonsters);
-            ImGui::Checkbox(I18n::TrId("settings_show_magic_monsters"),  &m_s.ShowMagicMonsters);
-            ImGui::SliderFloat(I18n::TrId("settings_monster_dot_radius"), &m_s.MonsterDotRadius, 2.0f, 12.0f, "%.1f px");
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_wisp_radar"))) {
-            ImGui::Checkbox(I18n::TrId("settings_show_wisps"),      &m_s.ShowWisps);
-            ImGui::Checkbox(I18n::TrId("settings_show_wisp_names"), &m_s.ShowWispNames);
-            ImGui::Checkbox(I18n::TrId("settings_show_wisps_minimap"), &m_s.ShowWispsMinimap);
-            if (ImGui::Button(I18n::TrId("settings_wisps_forget"))) m_wispAreas.clear();
-            ImGui::SliderFloat(I18n::TrId("settings_wisp_icon_size"), &m_s.WispIconSize, 3.0f, 16.0f, "%.1f px");
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_wild"), &m_s.WispWildColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_primal"), &m_s.WispPrimalColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_vivid"), &m_s.WispVividColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_sacred"), &m_s.WispSacredColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_blood"), &m_s.WispBloodColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_wisp_other"), &m_s.WispOtherColor.x);
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_strongbox"))) {
-            ImGui::Checkbox(I18n::TrId("settings_show_strongboxes"),      &m_s.ShowStrongboxes);
-            ImGui::Checkbox(I18n::TrId("settings_show_strongbox_names"), &m_s.ShowStrongboxNames);
-            ImGui::Checkbox(I18n::TrId("settings_show_strongbox_hud"),   &m_s.ShowStrongboxHud);
-            ImGui::SliderFloat(I18n::TrId("settings_strongbox_scale"), &m_s.StrongboxHudScale, 0.6f, 2.0f, "%.2f");
-            ImGui::SliderFloat(I18n::TrId("settings_strongbox_alpha"), &m_s.StrongboxHudAlpha, 0.10f, 1.0f, "%.2f");
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_runeshape"), ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox(I18n::TrId("settings_show_runeshape_hud"),  &m_s.ShowRuneshapeHud);
-            ImGui::Checkbox(I18n::TrId("settings_show_runeshape_map"),  &m_s.ShowRuneshapeMapTags);
-            ImGui::Checkbox(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
-            const char* currItems[] = { "Auto (Div/Ex)", "Divine (d)", "Exalted (e)", "Chaos (c)" };
-            ImGui::Combo(I18n::TrId("settings_runeshape_currency"), &m_s.RuneshapeCurrency, currItems, 4);
-            ImGui::SliderFloat(I18n::TrId("settings_runeshape_min_exalt"), &m_s.RuneshapeMinExalt, 0.0f, 100.0f, "%.0f Ex");
-            ImGui::SliderFloat(I18n::TrId("settings_runeshape_scale"),     &m_s.RuneshapeHudScale, 0.6f, 2.0f, "%.2f");
-            ImGui::SliderFloat(I18n::TrId("settings_runeshape_alpha"),     &m_s.RuneshapeHudAlpha, 0.10f, 1.0f, "%.2f");
-            const auto ps = ctx()->Prices.GetStatus();
-            const float divEx = (ps.exaltedInChaos > 0.f) ? (ps.divineInChaos / ps.exaltedInChaos) : 0.f;
-            ImGui::TextDisabled("Detected: %d | Prices: %s (%d items, 1d = %.1fc / %.0fe)",
-                static_cast<int>(m_runeshapes.size()),
-                ps.loaded ? "loaded" : "loading",
-                ps.totalItems, ps.divineInChaos, divEx);
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_exp_planner"))) {
-            bool expChanged = false;
-            expChanged |= ImGui::Checkbox(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
-            ImGui::Checkbox(I18n::TrId("settings_exp_world_ring"), &m_s.ShowExpWorldRing);
-            expChanged |= ImGui::Checkbox(I18n::TrId("settings_exp_auto_mods"), &m_s.ExpAutoScaleMods);
-            expChanged |= ImGui::SliderInt(I18n::TrId("settings_exp_charges"), &m_s.ExpCharges, 1, 15);
-            expChanged |= ImGui::SliderFloat(I18n::TrId("settings_exp_place_dist"), &m_s.ExpPlaceDist, 50.f, 260.f, "%.0f");
-            expChanged |= ImGui::SliderFloat(I18n::TrId("settings_exp_blast_radius"), &m_s.ExpBlastRadius, 35.f, 180.f, "%.0f");
-            expChanged |= ImGui::SliderFloat(I18n::TrId("settings_exp_min_div"), &m_s.ExpMinDivPriority, 0.0f, 10.0f, "%.1f Div");
-            if (expChanged) m_lastExpPlanTime = {};
-            ImGui::TextDisabled("Detonator: %s | Bombs: %d | Effective: %d ch, dist %.0f (%+d%%), rad %.0f (%+d%%)",
-                m_expDetSource.c_str(),
-                static_cast<int>(m_expPlan.Bombs.size()),
-                m_expEffCharges, m_expEffPlaceDist, m_expModPlacePct, m_expEffBlastRadius, m_expModRadiusPct);
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_colors"))) {
-            ImGui::ColorEdit4(I18n::TrId("color_next_zone"),    &m_s.NextZoneColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_required_obj"), &m_s.RequiredObjColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_optional_side"),&m_s.OptionalSideColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_completed"),    &m_s.CompletedColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_league_chest"), &m_s.MechanicColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_ritual"),       &m_s.RitualColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_abyss"),        &m_s.AbyssColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_breach"),       &m_s.BreachColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_expedition"),   &m_s.ExpeditionColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_vaal_temple"),  &m_s.VaalTempleColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_stone_circle"), &m_s.StoneCircleColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_rare_monster"),   &m_s.RareMonsterColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_unique_monster"), &m_s.UniqueMonsterColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_magic_monster"),  &m_s.MagicMonsterColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_waypoint"),     &m_s.WaypointColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_checkpoint"),   &m_s.CheckpointColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_transition"),   &m_s.TransitionColor.x);
-            ImGui::ColorEdit4(I18n::TrId("color_walkable"),     &m_s.WalkableColor.x);
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_campaign"))) {
-            ImGui::Checkbox(I18n::TrId("settings_show_leveling"),   &m_s.ShowLevelingHud);
-            ImGui::Checkbox(I18n::TrId("settings_lock_leveling"),   &m_s.LockLevelingHud);
-            ImGui::Checkbox(I18n::TrId("settings_show_optional"),   &m_s.ShowOptionalSteps);
-            ImGui::Checkbox(I18n::TrId("settings_hide_completed"),  &m_s.HideCompletedSteps);
-            ImGui::SliderFloat(I18n::TrId("settings_hud_alpha"),    &m_s.LevelingHudAlpha, 0.05f, 1.0f, "%.2f");
-            {
-                const auto guides = LevelingGuide::ListGuides(DirectoryPath());
-                if (!guides.empty()) {
-                    const std::string curLabel = LevelingGuide::DisplayNameForFile(m_s.GuideFile);
-                    if (ImGui::BeginCombo(I18n::TrId("settings_guide_file"), curLabel.c_str())) {
-                        for (const auto& gf : guides) {
-                            const bool selected = (gf == m_s.GuideFile);
-                            const std::string label = LevelingGuide::DisplayNameForFile(gf);
-                            if (ImGui::Selectable(label.c_str(), selected)) {
-                                if (m_guide.Loaded()) m_guide.SaveProgress(DirectoryPath());
-                                m_s.GuideFile = gf;
-                                m_s.Save(DirectoryPath());
-                                m_guide.Load(DirectoryPath(), m_s.GuideFile);
-                                m_manualZoneIdx = -1;
-                                m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
-                                m_forceRescan = true;
-                            }
-                            if (selected) ImGui::SetItemDefaultFocus();
-                        }
-                        ImGui::EndCombo();
-                    }
-                }
-            }
-            if (ImGui::Button(I18n::TrId("btn_reset_progress"))) {
-                m_guide.ResetProgress();
-                m_guide.SaveProgress(DirectoryPath());
-                m_manualZoneIdx = -1;
-                m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
-                m_statusMsg = I18n::Tr("status_progress_reset");
-            }
-            if (m_guide.Loaded()) {
-                const int cur = m_guide.ProgressIndex();
-                const int total = static_cast<int>(m_guide.Zones().size());
-                ImGui::SameLine();
-                if (ImGui::Button(I18n::TrId("btn_prev_step")) && cur > 0) {
-                    m_guide.SetProgressIndex(cur - 1);
-                    m_guideZoneIdx = m_guide.ProgressIndex();
-                    m_manualZoneIdx = -1;
-                    m_guide.SaveProgress(DirectoryPath());
-                    m_forceRescan = true;
-                }
-                ImGui::SameLine();
-                if (ImGui::Button(I18n::TrId("btn_next_step")) && cur + 1 < total) {
-                    m_guide.SetProgressIndex(cur + 1);
-                    m_guideZoneIdx = m_guide.ProgressIndex();
-                    m_manualZoneIdx = -1;
-                    m_guide.SaveProgress(DirectoryPath());
-                    m_forceRescan = true;
-                }
-
-                const auto& curZ = m_guide.Zones()[static_cast<size_t>(cur)];
-                const std::string preview = "#" + std::to_string(cur) + " Act " +
-                    std::to_string(curZ.Act) + " - " + curZ.Name;
-                if (ImGui::BeginCombo(I18n::TrId("settings_jump_zone"), preview.c_str())) {
-                    for (int i = 0; i < total; ++i) {
-                        const auto& z = m_guide.Zones()[static_cast<size_t>(i)];
-                        const std::string item = "#" + std::to_string(i) + " Act " +
-                            std::to_string(z.Act) + " - " + z.Name;
-                        const bool selected = (i == cur);
-                        if (ImGui::Selectable(item.c_str(), selected)) {
-                            m_guide.SetProgressIndex(i);
-                            m_guideZoneIdx = i;
-                            m_manualZoneIdx = -1;
-                            m_guide.SaveProgress(DirectoryPath());
-                            m_forceRescan = true;
-                        }
-                        if (selected) ImGui::SetItemDefaultFocus();
-                    }
-                    ImGui::EndCombo();
-                }
-
-                // Inline guide reader inside Settings so you can read & check steps while paused.
-                if (ImGui::BeginChild("##SettingsGuideReader", ImVec2(0.f, 170.f), ImGuiChildFlags_Borders)) {
-                    const std::string hdr = "Act " + std::to_string(curZ.Act) + " - " + curZ.Name;
-                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", hdr.c_str());
-                    ImGui::Separator();
-                    for (const auto& step : curZ.Steps) {
-                        if (step.Optional && !m_s.ShowOptionalSteps) continue;
-                        bool done = m_guide.IsCompleted(step.Id);
-                        if (done && m_s.HideCompletedSteps) continue;
-                        const CampaignCategory cat = m_guide.ClassifyStep(step);
-                        const ImVec4 col = ColorForCategory(cat);
-                        const std::string chkId = "##s_" + step.Id;
-                        if (ImGui::Checkbox(chkId.c_str(), &done)) {
-                            m_guide.SetCompleted(step.Id, done);
-                            m_guide.SaveProgress(DirectoryPath());
-                        }
-                        ImGui::SameLine();
-                        ImGui::PushStyleColor(ImGuiCol_Text, col);
-                        ImGui::TextWrapped("%s", step.Text.c_str());
-                        ImGui::PopStyleColor();
-                        if (!step.Reward.empty() && !done) {
-                            ImGui::Indent(26.f);
-                            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 0.95f), "+ %s", step.Reward.c_str());
-                            ImGui::Unindent(26.f);
-                        }
-                    }
-                }
-                ImGui::EndChild();
-            }
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_timer_alerts"))) {
-            ImGui::Checkbox(I18n::TrId("settings_show_timer"),        &m_s.ShowSpeedrunTimer);
-            ImGui::Checkbox(I18n::TrId("settings_pause_timer_focus"), &m_s.PauseTimerOutOfFocus);
-            ImGui::Checkbox(I18n::TrId("settings_show_exp_penalty"),  &m_s.ShowExpPenalty);
-            ImGui::Checkbox(I18n::TrId("settings_show_league_hud"),   &m_s.ShowLeagueHud);
-            ImGui::SliderFloat(I18n::TrId("settings_league_hud_scale"), &m_s.LeagueHudScale, 1.0f, 3.0f, "%.1fx");
-            if (ImGui::Button(I18n::TrId("btn_timer_toggle"))) {
-                m_timerRunning = !m_timerRunning;
-                m_timerLastTick = std::chrono::steady_clock::now();
-                SaveTimerState();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button(I18n::TrId("btn_timer_reset"))) {
-                ResetTimerState();
-                SaveTimerState();
-            }
-            {
-                std::string splits;
-                for (int a = 0; a < 4; ++a) {
-                    if (m_actSplits[a] > 0.0) {
-                        if (!splits.empty()) splits += " | ";
-                        splits += "A" + std::to_string(a + 1) + ": " + FormatDuration(m_actSplits[a], true);
-                    }
-                }
-                if (!splits.empty()) {
-                    ImGui::TextDisabled("Splits: %s", splits.c_str());
-                }
-            }
-        }
-
-        if (ImGui::CollapsingHeader(I18n::TrId("sec_vendor"))) {
-            ImGui::Checkbox(I18n::TrId("settings_vendor_regex_enable"), &m_s.VendorRegexEnabled);
-            char regexBuf[512]{};
-            const size_t copyLen = (std::min)(m_s.VendorRegex.size(), sizeof(regexBuf) - 1);
-            std::memcpy(regexBuf, m_s.VendorRegex.data(), copyLen);
-            if (ImGui::InputText(I18n::TrId("settings_vendor_regex_pattern"), regexBuf, sizeof(regexBuf))) {
-                m_s.VendorRegex = regexBuf;
-            }
-        }
-
-        ImGui::Separator();
-        if (ImGui::Button(I18n::TrId("btn_reload_targets"))) {
-            m_s.LoadRules(DirectoryPath());
-            m_forceRescan = true;
-            m_statusMsg = I18n::TrF("status_rules_reloaded", { { "count", std::to_string(m_s.Rules.size()) } });
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(I18n::TrId("btn_dump_zone"))) {
-            DumpCurrentZone();
-        }
-
-        const std::string summary = I18n::TrF("status_summary", {
-            { "area",    m_areaId.empty() ? "-" : m_areaId },
-            { "targets", std::to_string(m_targets.size()) },
-            { "rules",   std::to_string(m_s.Rules.size()) }
-        });
-        ImGui::TextUnformatted(summary.c_str());
-        const int activeIdx = (m_manualZoneIdx >= 0) ? m_manualZoneIdx : m_guideZoneIdx;
-        const std::string matchedName =
-            (activeIdx >= 0 && activeIdx < static_cast<int>(m_guide.Zones().size()))
-                ? ("Act " + std::to_string(m_guide.Zones()[static_cast<size_t>(activeIdx)].Act) +
-                   " - " + m_guide.Zones()[static_cast<size_t>(activeIdx)].Name)
-                : "none";
-        const std::string guideDiag = "Char: " + (m_charName.empty() ? "-" : m_charName) +
-            " (Lv " + std::to_string(m_playerLevel) + ") | Guide: " + std::to_string(m_guide.Zones().size()) +
-            " zones | Cursor: #" + std::to_string(m_guide.ProgressIndex()) +
-            " | Area: \"" + m_areaName + "\" (Lv " + std::to_string(m_areaLevel) + ") | Match: " + matchedName;
-        ImGui::TextUnformatted(guideDiag.c_str());
-        if (!m_statusMsg.empty()) {
-            ImGui::TextUnformatted(m_statusMsg.c_str());
-        }
+        ImGui::PopID();
     }
 
     void DrawUI() override {
@@ -425,6 +147,8 @@ public:
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
         }
 
+        AppendSleepingDumpWhenReady();
+
         const bool gridChanged = RefreshTerrainCaches();
         const bool roomsChanged = RefreshAreaRooms();
         if (gridChanged || roomsChanged || m_forceRescan) {
@@ -434,7 +158,7 @@ public:
 
         // Keep Leveling HUD, Status Mini-HUD, League HUD, and Runeshape HUD updated even when large map is closed.
         RefreshAreaNameIfNeeded(gridChanged);
-        RefreshRuneshapes();
+        RefreshRuneshapes(gridChanged);
         DrawLevelingHud();
         DrawStatusMiniHud();
         DrawLeagueRewardHud();
@@ -459,13 +183,15 @@ public:
             DrawStrongboxHud();
         }
 
+        DrawRuneshapesOnMinimap();
+
         if (m_s.ShowExpeditionPlanner) {
-            UpdateExpeditionPlanIfNeeded();
-            if (m_s.ShowExpWorldRing && !m_expPlan.Bombs.empty()) {
-                if (ImDrawList* bgDl = ImGui::GetBackgroundDrawList()) {
-                    DrawExpeditionWorldRings(bgDl);
-                }
+            UpdateExpeditionPlan();
+            if (ImDrawList* bgDl = ImGui::GetBackgroundDrawList()) {
+                if (m_s.ShowExpWorldRing) DrawExpeditionWorldRings(bgDl);
+                DrawExpeditionGoldFrame(bgDl);
             }
+            DrawExpeditionRuneWindow();
         }
 
         const PluginSDK::MapTransform t = ctx()->Render.GetLargeMapTransform();
@@ -492,15 +218,10 @@ public:
         m_abysses.clear();
         m_breaches.clear();
         m_expeditions.clear();
-        m_runeshapeEntityPos.clear();
         {
             const bool inAbyssDepths = ZonePath::WildcardMatch(m_areaId, "*Abyss*");
             std::vector<PluginSDK::Entity> rawAbyss;
             std::vector<PluginSDK::Entity> rawExpedition;
-            std::unordered_set<uint64_t> rsIds;
-            if (m_s.ShowRuneshapeMapTags && !m_runeshapes.empty()) {
-                for (const auto& rs : m_runeshapes) rsIds.insert(rs.Device.entityId);
-            }
             auto isExpeditionNpcPath = [](const std::wstring& p) {
                 return p.find(L"Expedition") != std::wstring::npos ||
                        p.find(L"Dannig") != std::wstring::npos ||
@@ -520,12 +241,6 @@ public:
                 PluginSDK::Snapshot s = ActiveSnapshot(et);
                 for (auto& e : s.Entities) {
                     if (!e.IsValid) continue;
-                    if (!rsIds.empty()) {
-                        const uint64_t eid = static_cast<uint64_t>(e.Id);
-                        if (rsIds.count(eid)) {
-                            m_runeshapeEntityPos[eid] = RuneshapePos{ e.GridPositionX, e.GridPositionY, e.TerrainHeight };
-                        }
-                    }
                     const auto& p = e.Path;
                     if (et == PluginSDK::EntityType::OtherImportant &&
                         (p.find(L"Waypoint") != std::wstring::npos || p.find(L"waypoint") != std::wstring::npos)) {
@@ -567,9 +282,6 @@ public:
             if (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) {
                 scanType(PluginSDK::EntityType::NPC);
                 scanType(PluginSDK::EntityType::ExpeditionMarker);
-            }
-            if (!rsIds.empty()) {
-                scanType(PluginSDK::EntityType::ExpeditionRemnant);
             }
             // Persist discovered colored Delirium shards for the whole map so they don't vanish
             // when you walk out of PoE 2's ~150-cell entity network bubble.
@@ -711,8 +423,8 @@ public:
         DrawMonsterRadar(dl, playerZ);
         DrawStrongboxesOnMap(dl, playerZ);
         DrawWisps(dl, playerZ);
-        DrawRuneshapeMapTags(dl, playerZ);
         DrawExpeditionPlanOnMap(dl, playerZ);
+        DrawRuneshapesOnMap(dl, playerZ);   // over the route, so that no reward is covered
     }
 
     void SaveSettings() override {
@@ -1837,6 +1549,57 @@ private:
         }
     }
 
+    // The host reads the sleeping entities only while a plugin asks for them, and that costs it a
+    // fuller entity walk. So the dump asks for them briefly and appends them once they have arrived.
+    void RequestSleepingDump() {
+        if (!ctx()->Overlay.HasEntityScanFlags()) {
+            std::ofstream out(DirectoryPath() / "config" / "zone_dump.txt", std::ios::app);
+            out << "\n=== SLEEPING ENTITIES: not supported by this PoeFixer version ===\n";
+            return;
+        }
+        ctx()->Overlay.SetEntityScanFlags(PluginSDK::EntityScan::IncludeSleeping);
+        m_sleepingDumpPending = true;
+        m_sleepingDumpAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    }
+
+    void AppendSleepingDumpWhenReady() {
+        if (!m_sleepingDumpPending || std::chrono::steady_clock::now() < m_sleepingDumpAt) return;
+        m_sleepingDumpPending = false;
+        const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot();
+        ctx()->Overlay.SetEntityScanFlags(0);
+        std::ofstream out(DirectoryPath() / "config" / "zone_dump.txt", std::ios::app);
+        if (!out.is_open()) return;
+
+        const float px = s.Player.GridPositionX, py = s.Player.GridPositionY;
+        struct KindRow { float nearest; float farthest; int count; std::string text; };
+        std::unordered_map<std::string, KindRow> kinds;
+        size_t sleeping = 0;
+        for (const auto& e : s.Entities) {
+            if (e.IsSleeping) ++sleeping;
+            const float d = std::hypot(e.GridPositionX - px, e.GridPositionY - py);
+            std::ostringstream row;
+            row << "sleep=" << e.IsSleeping << " type=" << static_cast<int>(e.EntityType)
+                << " st=" << static_cast<int>(e.EntityState) << " valid=" << e.IsValid
+                << " icon=" << e.Components.HasMinimapIcon() << " ";
+            for (wchar_t wc : e.Path) row << (wc < 128 ? static_cast<char>(wc) : '?');
+            auto [it, added] = kinds.try_emplace(row.str(), KindRow{ d, d, 0, row.str() });
+            ++it->second.count;
+            it->second.nearest = (std::min)(it->second.nearest, d);
+            it->second.farthest = (std::max)(it->second.farthest, d);
+        }
+        std::vector<KindRow> rows;
+        for (auto& [key, row] : kinds) rows.push_back(std::move(row));
+        std::sort(rows.begin(), rows.end(), [](const KindRow& a, const KindRow& b) { return a.farthest > b.farthest; });
+        out << "\n=== EVERY ENTITY, WITH SLEEPING ONES (" << s.Entities.size() << " entities, " << sleeping
+            << " sleeping, " << rows.size() << " kinds, farthest first) area=" << s.CurrentAreaHash
+            << " player=(" << px << "," << py << ") ===\n";
+        for (const auto& r : rows) {
+            out << std::fixed << std::setprecision(1) << "near=" << r.nearest << " far=" << r.farthest
+                << " count=" << r.count << " " << r.text << "\n";
+        }
+        out << "=== END OF SLEEPING ENTITIES ===\n";
+    }
+
     void DumpCurrentZone() {
         const std::filesystem::path outPath = DirectoryPath() / "config" / "zone_dump.txt";
         std::error_code ec;
@@ -1919,6 +1682,9 @@ private:
             out << std::fixed << std::setprecision(1)
                 << "dist=" << r.dist << " type=" << r.type << " grid=(" << r.x << "," << r.y << ") " << r.path << "\n";
         }
+
+        DumpRuneshapes(out);
+        DumpExpeditionPlan(out);
 
         // Dump Delirium / Affliction / Mirror / Breach entities for shard differentiation.
         struct DeliRow { float dist; float x; float y; int type; int subtype; int state; int rarity; int smCount; std::string path; };
@@ -2979,8 +2745,21 @@ private:
 
     struct RuneshapeEntry {
         PluginSDK::Runeshape Device;
-        std::vector<PluginSDK::RuneshapeReward> Rewards;
+        std::vector<PluginSDK::RuneshapeReward> Rewards;   // dearest first
         float BestChaos = 0.f;
+        int   Number = 0;   // the same in the list and on the maps
+    };
+
+    struct IconPath {
+        std::string Path;
+        std::chrono::steady_clock::time_point AskAt{};
+    };
+
+    // A picture read from disk; one that could not be read is tried again later, as the program
+    // may still be downloading it.
+    struct IconSlot {
+        ID3D11ShaderResourceView* View = nullptr;
+        std::chrono::steady_clock::time_point RetryAt{};
     };
 
     std::string FormatRuneshapePrice(float chaos, const PluginSDK::PriceRates& rates) const {
@@ -3002,61 +2781,179 @@ private:
         return buf;
     }
 
-    void RefreshRuneshapes() {
+    // The Expedition rune devices with their rewards and places, dearest first. Four reads a second
+    // are enough: a device stands still and its rewards seldom change.
+    void RefreshRuneshapes(bool areaChanged) {
+        if (areaChanged) {
+            m_runeshapes.clear();
+            m_runeshapePos.clear();
+            m_runeshapeRewards.clear();
+            m_expandedRuneshapes.clear();
+            ClearExpedition();
+        }
+        const bool wanted = m_s.ShowRuneshapeHud || m_s.ShowRuneshapeMapTags || m_s.ShowRuneshapeMinimap ||
+                            m_s.ShowExpeditionPlanner;
+        if (!wanted || m_isTownOrHideout) {
+            m_runeshapes.clear();
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (!areaChanged && now - m_lastRuneshapeScan < std::chrono::milliseconds(250)) return;
+        m_lastRuneshapeScan = now;
+
         m_runeshapes.clear();
-        if ((!m_s.ShowRuneshapeHud && !m_s.ShowRuneshapeMapTags) || m_isTownOrHideout) return;
         auto devs = ctx()->Runeshape.Runeshapes();
         if (devs.empty()) return;
         m_runeshapes.reserve(devs.size());
         for (auto& d : devs) {
             RuneshapeEntry entry;
             entry.Device = std::move(d);
-            entry.Rewards = ctx()->Runeshape.Rewards(entry.Device.entityId);
-            std::sort(entry.Rewards.begin(), entry.Rewards.end(),
-                      [](const PluginSDK::RuneshapeReward& a, const PluginSDK::RuneshapeReward& b) {
-                          return a.totalChaos > b.totalChaos;
-                      });
-            if (!entry.Rewards.empty()) {
-                entry.BestChaos = entry.Rewards.front().totalChaos;
-            }
+            // A finished device may no longer list its rewards: keep what it offered, and so its number.
+            auto& known = m_runeshapeRewards[entry.Device.entityId];
+            auto rewards = ctx()->Runeshape.Rewards(entry.Device.entityId);
+            if (!rewards.empty()) known = std::move(rewards);
+            entry.Rewards = known;
+            std::stable_sort(entry.Rewards.begin(), entry.Rewards.end(),
+                             [](const PluginSDK::RuneshapeReward& a, const PluginSDK::RuneshapeReward& b) {
+                                 return a.totalChaos > b.totalChaos;
+                             });
+            if (!entry.Rewards.empty()) entry.BestChaos = entry.Rewards.front().totalChaos;
             m_runeshapes.push_back(std::move(entry));
         }
         std::sort(m_runeshapes.begin(), m_runeshapes.end(),
                   [](const RuneshapeEntry& a, const RuneshapeEntry& b) {
-                      if (a.Device.completed != b.Device.completed) return !a.Device.completed;
-                      return a.BestChaos > b.BestChaos;
+                      if (a.BestChaos != b.BestChaos) return a.BestChaos > b.BestChaos;
+                      return a.Device.entityId < b.Device.entityId;
                   });
+        for (size_t i = 0; i < m_runeshapes.size(); ++i) m_runeshapes[i].Number = static_cast<int>(i) + 1;
+        LocateRuneshapes();
     }
 
+    // The host files the devices under ExpeditionMarker; the other types are read only while a
+    // device has no known place.
+    void LocateRuneshapes() {
+        const PluginSDK::EntityType types[] = {
+            PluginSDK::EntityType::ExpeditionMarker,
+            PluginSDK::EntityType::ExpeditionRemnant,
+            PluginSDK::EntityType::OtherImportant
+        };
+        for (const auto type : types) {
+            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(type);
+            m_miniMapHalf = ImVec2(s.MiniMap.SizeX * 0.5f, s.MiniMap.SizeY * 0.5f);
+            std::unordered_map<uint64_t, const PluginSDK::Entity*> byId;
+            for (const auto& e : s.Entities) {
+                if (e.IsValid) byId[static_cast<uint64_t>(e.Id)] = &e;
+            }
+            bool allKnown = true;
+            for (const auto& rs : m_runeshapes) {
+                const auto it = byId.find(rs.Device.entityId);
+                if (it != byId.end()) {
+                    m_runeshapePos[rs.Device.entityId] =
+                        RuneshapePos{ it->second->GridPositionX, it->second->GridPositionY, it->second->TerrainHeight };
+                } else if (!m_runeshapePos.count(rs.Device.entityId)) {
+                    allKnown = false;
+                }
+            }
+            if (allKnown) break;
+        }
+    }
+
+    // A picture by its path, which may be relative to the program's folder. At most one is read
+    // from disk per frame.
+    ID3D11ShaderResourceView* Icon(const std::string& utf8Path) {
+        if (utf8Path.empty() || !ctx()->D3DDevice) return nullptr;
+        const auto now = std::chrono::steady_clock::now();
+        auto it = m_icons.find(utf8Path);
+        if (it != m_icons.end() && (it->second.View || now < it->second.RetryAt)) return it->second.View;
+        const int frame = ImGui::GetFrameCount();
+        if (frame == m_iconFrame) return nullptr;
+        m_iconFrame = frame;
+        const std::filesystem::path root = DirectoryPath().parent_path().parent_path();
+        const std::filesystem::path file(std::u8string(utf8Path.begin(), utf8Path.end()));
+        IconSlot& slot = m_icons[utf8Path];
+        slot.View = IconTexture::Load(ctx()->D3DDevice, root / file);
+        slot.RetryAt = now + std::chrono::seconds(10);
+        return slot.View;
+    }
+
+    static ImTextureID IconId(ID3D11ShaderResourceView* view) {
+        return static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(view));
+    }
+
+    ID3D11ShaderResourceView* RewardIcon(const PluginSDK::RuneshapeReward& reward) {
+        return reward.priced ? Icon(RewardIconPath(reward.name)) : nullptr;
+    }
+
+    // The price list's picture of an item, asked again every few seconds until it has one.
+    const std::string& RewardIconPath(const std::string& name) {
+        IconPath& e = m_rewardIconPaths[name];
+        const auto now = std::chrono::steady_clock::now();
+        if (e.Path.empty() && now >= e.AskAt) {
+            e.AskAt = now + std::chrono::seconds(5);
+            e.Path = ctx()->Prices.LookupPrice(name).iconPath;
+        }
+        return e.Path;
+    }
+
+    static std::string RewardText(const PluginSDK::RuneshapeReward& reward) {
+        return (reward.count > 1 ? std::to_string(reward.count) + "x " : std::string()) + reward.name;
+    }
+
+    float RuneshapeMinChaos(const PluginSDK::PriceRates& rates) const {
+        return m_s.RuneshapeMinExalt > 0.f && rates.exaltedInChaos > 0.f
+            ? m_s.RuneshapeMinExalt * rates.exaltedInChaos : 0.f;
+    }
+
+    // Gold from 1 divine, green from 20 exalted, blue below, gray without a price.
+    static ImVec4 RuneshapeColor(const RuneshapeEntry& rs, const PluginSDK::PriceRates& rates) {
+        if (rs.BestChaos <= 0.f) return ImVec4(0.72f, 0.72f, 0.75f, 1.f);
+        if (rates.divineInChaos > 0.f && rs.BestChaos >= rates.divineInChaos) return ImVec4(1.00f, 0.84f, 0.15f, 1.f);
+        if (rates.exaltedInChaos > 0.f && rs.BestChaos >= 20.f * rates.exaltedInChaos) return ImVec4(0.35f, 0.95f, 0.45f, 1.f);
+        return ImVec4(0.45f, 0.85f, 1.00f, 1.f);
+    }
+
+    static void DrawRuneshapeBadge(ImDrawList* dl, const ImVec2& pt, float r, int number, const ImVec4& color) {
+        dl->AddCircleFilled(pt, r + 1.5f, ImGui::ColorConvertFloat4ToU32(ImVec4(0.f, 0.f, 0.f, 0.9f * color.w)), 24);
+        dl->AddCircleFilled(pt, r, ImGui::ColorConvertFloat4ToU32(color), 24);
+        const std::string text = std::to_string(number);
+        const float size = r * (text.size() > 1 ? 1.35f : 1.65f);
+        const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str());
+        dl->AddText(ImGui::GetFont(), size, ImVec2(pt.x - ts.x * 0.5f, pt.y - ts.y * 0.5f),
+                    ImGui::ColorConvertFloat4ToU32(ImVec4(0.05f, 0.05f, 0.08f, color.w)), text.c_str());
+    }
+
+    // Each device: its number, its rune, the picture, name and price of its best reward. The row
+    // under the mouse is found by position, so the rows never take a click from the game. Only the
+    // heading does, while the mouse is on it: a click there minimizes or restores the list.
     void DrawRuneshapeHud() {
+        m_hoveredRuneshape = 0;
         if (!m_s.ShowRuneshapeHud) return;
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
         if (m_runeshapes.empty() && !interactive) return;
-        if (!m_s.LockLevelingHud) {
-            ctx()->Overlay.SetWantsOverlayInput(true);
-        }
+        ToggleRuneshapesOnHotkey();
+        const ImVec2 mouse = ImGui::GetIO().MousePos;   // against the heading as last drawn
+        const bool onHeading = mouse.x >= m_runeHeadingMin.x && mouse.x < m_runeHeadingMax.x &&
+                               mouse.y >= m_runeHeadingMin.y && mouse.y < m_runeHeadingMax.y;
+        if (!m_s.LockLevelingHud || onHeading) ctx()->Overlay.SetWantsOverlayInput(true);
 
         const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
-        const float minChaos = (m_s.RuneshapeMinExalt > 0.f && rates.exaltedInChaos > 0.f)
-            ? (m_s.RuneshapeMinExalt * rates.exaltedInChaos)
-            : 0.f;
-
+        const float minChaos = RuneshapeMinChaos(rates);
         int activeCount = 0;
         float topChaos = 0.f;
+        std::vector<const RuneshapeEntry*> rows;
         for (const auto& rs : m_runeshapes) {
             if (!rs.Device.completed) {
                 ++activeCount;
-                if (rs.BestChaos > topChaos) topChaos = rs.BestChaos;
+                topChaos = (std::max)(topChaos, rs.BestChaos);
             }
+            if (m_s.RuneshapeHideCompleted && rs.Device.completed) continue;
+            if (rs.BestChaos < minChaos && !rs.Device.isUnique) continue;
+            rows.push_back(&rs);
         }
 
-        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                  ImGuiWindowFlags_NoSavedSettings;
-        if (!interactive) {
-            flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
-        }
-
+        if (!interactive) flags |= ImGuiWindowFlags_NoMove | (onHeading ? 0 : ImGuiWindowFlags_NoInputs);
         ImGui::SetNextWindowPos(ImVec2(m_s.RuneshapeHudPosX, m_s.RuneshapeHudPosY), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowBgAlpha(m_s.RuneshapeHudAlpha);
 
@@ -3065,109 +2962,42 @@ private:
                               hasDivHit ? ImVec4(1.00f, 0.82f, 0.18f, 0.95f)
                                         : ImVec4(0.35f, 0.78f, 1.00f, 0.80f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, hasDivHit ? 2.0f : 1.2f);
-
         if (ImGui::Begin("##AntiGatekeepRuneshapeHud", nullptr, flags)) {
             if (interactive) {
                 const ImVec2 pos = ImGui::GetWindowPos();
-                if (std::abs(pos.x - m_s.RuneshapeHudPosX) > 1.f || std::abs(pos.y - m_s.RuneshapeHudPosY) > 1.f) {
-                    m_s.RuneshapeHudPosX = pos.x;
-                    m_s.RuneshapeHudPosY = pos.y;
-                }
+                m_s.RuneshapeHudPosX = pos.x;
+                m_s.RuneshapeHudPosY = pos.y;
             }
             ImGui::SetWindowFontScale(m_s.RuneshapeHudScale);
-
+            DrawRuneshapeMinimizeButton(onHeading);
             if (m_runeshapes.empty()) {
-                ImGui::TextDisabled("Runeshape HUD (0 in area)");
+                ImGui::TextDisabled("Expedition runes (0 in area)");
             } else {
-                ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.00f, 1.00f), "Runeshapes (%d/%d)",
+                ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.00f, 1.00f), "Expedition runes (%d/%d)",
                                    activeCount, static_cast<int>(m_runeshapes.size()));
                 if (topChaos > 0.f) {
                     ImGui::SameLine();
                     ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.20f, 1.00f), "Best: %s",
                                        FormatRuneshapePrice(topChaos, rates).c_str());
                 }
+            }
+            const ImVec2 corner = ImGui::GetWindowPos();
+            m_runeHeadingMin = corner;
+            m_runeHeadingMax = ImVec2(corner.x + ImGui::GetWindowWidth(), ImGui::GetItemRectMax().y + 3.f);
+            if (onHeading && ImGui::IsWindowHovered() && ImGui::IsMouseReleased(0) &&
+                ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f) {
+                ToggleRuneshapesMinimized();
+            }
+            if (!m_runeshapes.empty() && !m_s.RuneshapeHudMinimized) {
                 ImGui::Separator();
-
-                for (size_t i = 0; i < m_runeshapes.size(); ++i) {
-                    const auto& rs = m_runeshapes[i];
-                    if (m_s.RuneshapeHideCompleted && rs.Device.completed) continue;
-                    if (minChaos > 0.f && rs.BestChaos < minChaos && !rs.Device.isUnique) continue;
-
-                    const ImVec4 dotCol = (rs.Device.color != 0)
-                        ? ImGui::ColorConvertU32ToFloat4(rs.Device.color)
-                        : ImVec4(0.35f, 0.85f, 1.00f, 1.00f);
-                    const float alpha = rs.Device.completed ? 0.40f : 1.00f;
-
-                    ImGui::PushID(static_cast<int>(i));
-                    ImGui::TextColored(ImVec4(dotCol.x, dotCol.y, dotCol.z, alpha), "*");
-                    ImGui::SameLine(0.f, 4.f);
-
-                    std::string rowText = rs.Device.anchorName.empty() ? "Unique" : rs.Device.anchorName;
-                    rowText += " (" + std::to_string(rs.Device.holeCount) + ")";
-                    if (rs.Device.isUnique) rowText += " [U]";
-
-                    std::string bestLabel;
-                    std::string propLabel;
-                    bool propRare = false;
-                    if (!rs.Rewards.empty()) {
-                        const auto& top = rs.Rewards.front();
-                        bestLabel = (top.count > 1 ? (std::to_string(top.count) + "x ") : "") + top.name;
-                        propLabel = top.propagatingRunes;
-                        propRare  = top.propagatingHasRare;
-                    } else {
-                        bestLabel = "No priced reward";
-                    }
-
-                    const std::string priceStr = FormatRuneshapePrice(rs.BestChaos, rates);
-                    const float bestDiv = (rates.divineInChaos > 0.f) ? (rs.BestChaos / rates.divineInChaos) : 0.f;
-                    const float bestEx  = (rates.exaltedInChaos > 0.f) ? (rs.BestChaos / rates.exaltedInChaos) : 0.f;
-                    ImVec4 priceCol = (bestDiv >= 1.0f)
-                        ? ImVec4(1.00f, 0.84f, 0.15f, alpha)
-                        : ((bestEx >= 20.0f) ? ImVec4(0.35f, 0.95f, 0.45f, alpha)
-                                             : ImVec4(0.90f, 0.90f, 0.90f, alpha));
-
-                    const bool expanded = m_expandedRuneshapes.count(rs.Device.entityId) > 0;
-                    const std::string line = rowText + " -> " + bestLabel;
-                    if (interactive) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.92f, 0.92f, 0.96f, alpha));
-                        if (ImGui::Selectable(line.c_str(), expanded, ImGuiSelectableFlags_None, ImVec2(0.f, 0.f))) {
-                            if (expanded) m_expandedRuneshapes.erase(rs.Device.entityId);
-                            else m_expandedRuneshapes.insert(rs.Device.entityId);
-                        }
-                        ImGui::PopStyleColor();
-                    } else {
-                        ImGui::TextColored(ImVec4(0.92f, 0.92f, 0.96f, alpha), "%s", line.c_str());
-                    }
-                    ImGui::SameLine();
-                    ImGui::TextColored(priceCol, "[%s]", priceStr.c_str());
-
-                    if (!propLabel.empty()) {
-                        ImGui::SameLine();
-                        ImGui::TextColored(propRare ? ImVec4(0.82f, 0.45f, 1.00f, alpha)
-                                                    : ImVec4(1.00f, 0.92f, 0.35f, alpha),
-                                           "{%s}", propLabel.c_str());
-                    }
-
-                    if (expanded && rs.Rewards.size() > 1) {
-                        ImGui::Indent(14.f);
-                        const size_t maxShow = (std::min)(rs.Rewards.size(), static_cast<size_t>(8));
-                        for (size_t rIdx = 0; rIdx < maxShow; ++rIdx) {
-                            const auto& rw = rs.Rewards[rIdx];
-                            const std::string rName = (rw.count > 1 ? (std::to_string(rw.count) + "x ") : "") + rw.name;
-                            ImGui::TextColored(ImVec4(0.80f, 0.82f, 0.88f, alpha), "  %s", rName.c_str());
-                            ImGui::SameLine();
-                            ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, alpha), "%s",
-                                               FormatRuneshapePrice(rw.totalChaos, rates).c_str());
-                            if (!rw.propagatingRunes.empty()) {
-                                ImGui::SameLine();
-                                ImGui::TextColored(rw.propagatingHasRare ? ImVec4(0.82f, 0.45f, 1.00f, alpha)
-                                                                         : ImVec4(1.00f, 0.92f, 0.35f, alpha),
-                                                   "{%s}", rw.propagatingRunes.c_str());
-                            }
-                        }
-                        ImGui::Unindent(14.f);
-                    }
-                    ImGui::PopID();
+                float nameWidth = 0.f, priceWidth = 0.f;
+                for (const RuneshapeEntry* rs : rows) {
+                    nameWidth = (std::max)(nameWidth, ImGui::CalcTextSize(RuneshapeRowName(*rs).c_str()).x);
+                    priceWidth = (std::max)(priceWidth,
+                        ImGui::CalcTextSize(FormatRuneshapePrice(rs->BestChaos, rates).c_str()).x);
+                }
+                for (const RuneshapeEntry* rs : rows) {
+                    DrawRuneshapeRow(*rs, rates, nameWidth, priceWidth, interactive);
                 }
             }
         }
@@ -3176,329 +3006,1504 @@ private:
         ImGui::PopStyleColor();
     }
 
-    void DrawRuneshapeMapTags(ImDrawList* dl, float playerZ) const {
-        if (!m_s.ShowRuneshapeMapTags || m_runeshapes.empty() || m_runeshapeEntityPos.empty()) return;
-        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
-        const float minChaos = (m_s.RuneshapeMinExalt > 0.f && rates.exaltedInChaos > 0.f)
-            ? (m_s.RuneshapeMinExalt * rates.exaltedInChaos)
-            : 0.f;
-        const ImU32 bgCol = IM_COL32(10, 10, 18, 225);
+    void ToggleRuneshapesMinimized() {
+        m_s.RuneshapeHudMinimized = !m_s.RuneshapeHudMinimized;
+        m_s.Save(DirectoryPath());
+    }
 
-        for (const auto& rs : m_runeshapes) {
-            if (rs.Device.completed) continue;
-            if (minChaos > 0.f && rs.BestChaos < minChaos && !rs.Device.isUnique) continue;
-            const auto it = m_runeshapeEntityPos.find(rs.Device.entityId);
-            if (it == m_runeshapeEntityPos.end()) continue;
+    // The settings tab is waiting for a new key; closing the tab ends that.
+    bool CapturingRuneshapeKey() const {
+        return m_runeKeyCapture &&
+               std::chrono::steady_clock::now() - m_runeKeyCaptureDrawn < std::chrono::milliseconds(500);
+    }
 
-            float sx = 0.f, sy = 0.f;
-            if (!ctx()->Render.GridToLargeMap(it->second.GridX, it->second.GridY,
-                                              it->second.TerrainZ - playerZ, sx, sy)) continue;
+    // One toggle per press, and only while the game is in front.
+    void ToggleRuneshapesOnHotkey() {
+        if (m_s.RuneshapeMinimizeKey == 0 || CapturingRuneshapeKey()) return;
+        const bool down = (GetAsyncKeyState(m_s.RuneshapeMinimizeKey) & 0x8000) != 0;
+        if (down && !m_runeKeyWasDown && ctx()->Game.IsForeground()) ToggleRuneshapesMinimized();
+        m_runeKeyWasDown = down;
+    }
 
-            std::string tag = rs.Device.anchorName.empty() ? "RS" : rs.Device.anchorName;
-            if (!rs.Rewards.empty()) {
-                const auto& top = rs.Rewards.front();
-                tag = (top.count > 1 ? (std::to_string(top.count) + "x ") : "") + top.name +
-                      " (" + FormatRuneshapePrice(rs.BestChaos, rates) + ")";
+    static std::string KeyName(int vk) {
+        if (vk == 0) return "-";
+        UINT scan = MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC_EX);
+        LONG lp = static_cast<LONG>((scan & 0xFF) << 16);
+        const bool navigation = vk >= VK_PRIOR && vk <= VK_DOWN;
+        if ((scan & 0xFF00) != 0 || navigation || vk == VK_INSERT || vk == VK_DELETE || vk == VK_DIVIDE) lp |= 1 << 24;
+        wchar_t wide[64]{};
+        char name[192]{};
+        if (scan == 0 || GetKeyNameTextW(lp, wide, 64) <= 0 ||
+            WideCharToMultiByte(CP_UTF8, 0, wide, -1, name, sizeof(name), nullptr, nullptr) <= 0) {
+            return "Key " + std::to_string(vk);
+        }
+        return name;
+    }
+
+    // A button naming the key; click it, then press the new one. Esc keeps the old key. Mouse
+    // buttons and the bare Shift, Ctrl, Alt and Windows keys are not taken.
+    void DrawRuneshapeHotkeySetting() {
+        const auto now = std::chrono::steady_clock::now();
+        if (!CapturingRuneshapeKey()) m_runeKeyCapture = false;
+        const std::string label = (m_runeKeyCapture ? std::string(I18n::Tr("settings_press_key"))
+                                                    : KeyName(m_s.RuneshapeMinimizeKey)) + "###runeshape_key";
+        if (ImGui::Button(label.c_str())) m_runeKeyCapture = true;
+        if (m_runeKeyCapture) {
+            m_runeKeyCaptureDrawn = now;
+            for (int vk = VK_BACK; vk < 0xFF; ++vk) {
+                if ((vk >= VK_SHIFT && vk <= VK_MENU) || (vk >= VK_LSHIFT && vk <= VK_RMENU) ||
+                    vk == VK_LWIN || vk == VK_RWIN) continue;
+                if ((GetAsyncKeyState(vk) & 0x8000) == 0) continue;
+                if (vk != VK_ESCAPE) {
+                    m_s.RuneshapeMinimizeKey = vk;
+                    m_runeKeyWasDown = true;   // this press is not a toggle yet
+                    m_s.Save(DirectoryPath());
+                }
+                m_runeKeyCapture = false;
+                break;
             }
-            const float bestDiv = (rates.divineInChaos > 0.f) ? (rs.BestChaos / rates.divineInChaos) : 0.f;
-            const ImU32 txtCol = (bestDiv >= 1.0f) ? IM_COL32(255, 215, 40, 255)
-                                                   : IM_COL32(115, 230, 255, 255);
-            const ImVec2 ts = ImGui::CalcTextSize(tag.c_str());
-            const ImVec2 tp(sx - ts.x * 0.5f, sy - ts.y - m_s.DotRadius - 6.f);
-            dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 2.f),
-                              ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 2.f), bgCol, 3.f);
-            dl->AddRect(ImVec2(tp.x - 4.f, tp.y - 2.f),
-                        ImVec2(tp.x + ts.x + 4.f, tp.y + ts.y + 2.f), txtCol, 3.f, 0, 1.0f);
-            dl->AddText(tp, txtCol, tag.c_str());
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(m_s.RuneshapeMinimizeKey == 0 || m_runeKeyCapture);
+        if (ImGui::Button(I18n::TrId("settings_clear_key"))) {
+            m_s.RuneshapeMinimizeKey = 0;
+            m_s.Save(DirectoryPath());
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextUnformatted(I18n::Tr("settings_runeshape_minimize_key"));
+    }
+
+    // A small box before the heading: minus while the list is open, plus while it is minimized.
+    void DrawRuneshapeMinimizeButton(bool lit) const {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float h = ImGui::GetFontSize();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const ImVec2 c(at.x + h * 0.5f, at.y + h * 0.5f);
+        const float arm = h * 0.25f;
+        const ImU32 col = lit ? IM_COL32(255, 255, 255, 255) : IM_COL32(170, 200, 220, 255);
+        dl->AddRectFilled(at, ImVec2(at.x + h, at.y + h), lit ? IM_COL32(90, 130, 160, 200) : IM_COL32(60, 75, 90, 160), 3.f);
+        dl->AddLine(ImVec2(c.x - arm, c.y), ImVec2(c.x + arm, c.y), col, 2.f);
+        if (m_s.RuneshapeHudMinimized) dl->AddLine(ImVec2(c.x, c.y - arm), ImVec2(c.x, c.y + arm), col, 2.f);
+        ImGui::Dummy(ImVec2(h, h));
+        ImGui::SameLine();
+    }
+
+    static std::string RuneshapeRowName(const RuneshapeEntry& rs) {
+        std::string name = rs.Rewards.empty() ? "No reward known" : RewardText(rs.Rewards.front());
+        if (rs.Device.isUnique) name += " [U]";
+        return name;
+    }
+
+    // A picture in a square cell of a row, left empty when there is none; moves x to the next cell.
+    static void RowIcon(ImDrawList* dl, float& x, float y, float h, ID3D11ShaderResourceView* icon, float alpha) {
+        if (icon) {
+            dl->AddImage(IconId(icon), ImVec2(x, y), ImVec2(x + h, y + h), ImVec2(0.f, 0.f), ImVec2(1.f, 1.f),
+                         ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)));
+        }
+        x += h + 5.f;
+    }
+
+    void DrawRuneshapeRow(const RuneshapeEntry& rs, const PluginSDK::PriceRates& rates, float nameWidth,
+                          float priceWidth, bool interactive) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float font = ImGui::GetFontSize();
+        const float h = std::floor(font * 1.35f);
+        const float alpha = rs.Device.completed ? 0.40f : 1.f;
+        const float textY = (h - font) * 0.5f;
+        const std::string runes = rs.Rewards.empty() ? std::string() : rs.Rewards.front().propagatingRunes;
+        const bool rare = !rs.Rewards.empty() && rs.Rewards.front().propagatingHasRare;
+
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        float width = 3.f * (h + 5.f) + nameWidth + 12.f + priceWidth;
+        if (!runes.empty()) width += 10.f + ImGui::CalcTextSize(runes.c_str()).x;
+        ImGui::Dummy(ImVec2(width, h));
+
+        const float left = ImGui::GetWindowPos().x, right = left + ImGui::GetWindowWidth();
+        const float gap = ImGui::GetStyle().ItemSpacing.y * 0.5f;
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const bool hovered = mouse.x >= left && mouse.x < right && mouse.y >= at.y - gap && mouse.y < at.y + h + gap;
+        if (hovered) {
+            m_hoveredRuneshape = rs.Device.entityId;
+            m_hoveredRowMin = ImVec2(left, at.y);
+            m_hoveredRowMax = ImVec2(right, at.y + h);
+            dl->AddRectFilled(ImVec2(left + 2.f, at.y - gap), ImVec2(right - 2.f, at.y + h + gap),
+                              IM_COL32(255, 255, 255, 38), 3.f);
+        }
+
+        ImVec4 color = RuneshapeColor(rs, rates);
+        color.w = alpha;
+        const ImU32 colorU32 = ImGui::ColorConvertFloat4ToU32(color);
+        float x = at.x;
+        DrawRuneshapeBadge(dl, ImVec2(x + h * 0.5f, at.y + h * 0.5f), h * 0.44f, rs.Number, color);
+        if (m_s.ShowExpeditionPlanner && ExpeditionRouteHits(rs.Device.entityId)) {
+            dl->AddCircle(ImVec2(x + h * 0.5f, at.y + h * 0.5f), h * 0.54f, IM_COL32(255, 205, 50, 255), 24, 2.f);
+        }
+        x += h + 5.f;
+        RowIcon(dl, x, at.y, h, RuneIcon(rs.Device), alpha);
+        RowIcon(dl, x, at.y, h, rs.Rewards.empty() ? nullptr : RewardIcon(rs.Rewards.front()), alpha);
+        dl->AddText(ImVec2(x, at.y + textY), ImGui::ColorConvertFloat4ToU32(ImVec4(0.92f, 0.92f, 0.96f, alpha)),
+                    RuneshapeRowName(rs).c_str());
+        x += nameWidth + 12.f;
+        const std::string price = FormatRuneshapePrice(rs.BestChaos, rates);
+        dl->AddText(ImVec2(x + priceWidth - ImGui::CalcTextSize(price.c_str()).x, at.y + textY), colorU32, price.c_str());
+        x += priceWidth + 10.f;
+        if (!runes.empty()) {
+            dl->AddText(ImVec2(x, at.y + textY),
+                        ImGui::ColorConvertFloat4ToU32(rare ? ImVec4(0.82f, 0.45f, 1.00f, alpha)
+                                                            : ImVec4(1.00f, 0.92f, 0.35f, alpha)), runes.c_str());
+        }
+
+        // With the menu open a click, not a drag of the window, opens the device's other rewards.
+        const bool expanded = m_expandedRuneshapes.count(rs.Device.entityId) > 0;
+        if (interactive && hovered && ImGui::IsWindowHovered() && ImGui::IsMouseReleased(0) &&
+            ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f) {
+            if (expanded) m_expandedRuneshapes.erase(rs.Device.entityId);
+            else m_expandedRuneshapes.insert(rs.Device.entityId);
+        }
+        if (!expanded) return;
+        for (size_t i = 1; i < rs.Rewards.size() && i < 8; ++i) {
+            const auto& reward = rs.Rewards[i];
+            const ImVec2 sub = ImGui::GetCursorScreenPos();
+            const std::string text = RewardText(reward);
+            const float textW = ImGui::CalcTextSize(text.c_str()).x;
+            const std::string other = FormatRuneshapePrice(reward.totalChaos, rates);
+            const float otherW = ImGui::CalcTextSize(other.c_str()).x;
+            const float nameX = sub.x + 3.f * (h + 5.f);
+            const float priceX = nameX + (std::max)(textW, nameWidth) + 12.f + (std::max)(0.f, priceWidth - otherW);
+            ImGui::Dummy(ImVec2(priceX + otherW - sub.x, font));
+            float iconX = sub.x + 2.f * (h + 5.f);
+            RowIcon(dl, iconX, sub.y, font, RewardIcon(reward), alpha);
+            dl->AddText(ImVec2(nameX, sub.y), ImGui::ColorConvertFloat4ToU32(ImVec4(0.75f, 0.77f, 0.83f, alpha)), text.c_str());
+            dl->AddText(ImVec2(priceX, sub.y), ImGui::ColorConvertFloat4ToU32(ImVec4(0.95f, 0.85f, 0.35f, alpha)), other.c_str());
         }
     }
 
-    void UpdateExpeditionPlanIfNeeded() {
+    // The game's picture of the device's own rune, which ships with the program.
+    ID3D11ShaderResourceView* RuneIcon(const PluginSDK::Runeshape& device) {
+        return RuneIconByRow(device.anchorRuneIdx);
+    }
+
+    ID3D11ShaderResourceView* RuneIconByRow(int row) {
+        if (row < 0 || row >= ExpPlan::kRuneCount) return nullptr;
+        return Icon(std::string("Resources/runeshape/runes/") + ExpPlan::kRunes[row] + ".png");
+    }
+
+    // The devices to mark on a map with their places, dearest last, so that the dearer cover the
+    // cheaper; the one under the mouse in the list comes after them all.
+    std::vector<std::pair<const RuneshapeEntry*, RuneshapePos>> RuneshapeMarkers(const PluginSDK::PriceRates& rates) const {
+        std::vector<std::pair<const RuneshapeEntry*, RuneshapePos>> out;
+        const float minChaos = RuneshapeMinChaos(rates);
+        for (const auto& rs : m_runeshapes) {
+            const bool hovered = rs.Device.entityId == m_hoveredRuneshape;
+            if (!hovered && (rs.Device.completed || (rs.BestChaos < minChaos && !rs.Device.isUnique))) continue;
+            const auto it = m_runeshapePos.find(rs.Device.entityId);
+            if (it != m_runeshapePos.end()) out.emplace_back(&rs, it->second);
+        }
+        std::reverse(out.begin(), out.end());
+        std::stable_partition(out.begin(), out.end(),
+            [&](const auto& m) { return m.first->Device.entityId != m_hoveredRuneshape; });
+        return out;
+    }
+
+    // A line from the row under the mouse to its marker, with a pulsing ring around the marker.
+    void PointAtRuneshape(ImDrawList* dl, const ImVec2& pt, float r, ImU32 color) const {
+        const bool toRight = pt.x > (m_hoveredRowMin.x + m_hoveredRowMax.x) * 0.5f;
+        const ImVec2 from(toRight ? m_hoveredRowMax.x : m_hoveredRowMin.x, (m_hoveredRowMin.y + m_hoveredRowMax.y) * 0.5f);
+        dl->AddLine(from, pt, IM_COL32(0, 0, 0, 190), 4.5f);
+        dl->AddLine(from, pt, color, 2.f);
+        const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 6.f);
+        dl->AddCircle(pt, r + 5.f + 5.f * pulse, IM_COL32(0, 0, 0, 200), 32, 5.f);
+        dl->AddCircle(pt, r + 5.f + 5.f * pulse, color, 32, 2.5f);
+    }
+
+    // Number, picture and price of each best reward; the name too for the row under the mouse.
+    void DrawRuneshapesOnMap(ImDrawList* dl, float playerZ) {
+        if (!m_s.ShowRuneshapeMapTags && !m_hoveredRuneshape) return;
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        for (const auto& [rs, pos] : RuneshapeMarkers(rates)) {
+            const bool hovered = rs->Device.entityId == m_hoveredRuneshape;
+            if (!hovered && !m_s.ShowRuneshapeMapTags) continue;
+            float sx = 0.f, sy = 0.f;
+            if (!ctx()->Render.GridToLargeMap(pos.GridX, pos.GridY, pos.TerrainZ - playerZ, sx, sy)) continue;
+            const ImVec4 color = RuneshapeColor(*rs, rates);
+            const ImU32 col = ImGui::ColorConvertFloat4ToU32(color);
+            const float r = (hovered ? 13.f : 10.f) * m_s.RuneshapeHudScale;
+            if (hovered) PointAtRuneshape(dl, ImVec2(sx, sy), r, col);
+            DrawRuneshapeBadge(dl, ImVec2(sx, sy), r, rs->Number, color);
+
+            if (!hovered && rs->BestChaos <= 0.f) continue;
+            std::string text = FormatRuneshapePrice(rs->BestChaos, rates);
+            if (hovered) text = RuneshapeRowName(*rs) + "  " + text;
+            ID3D11ShaderResourceView* icon = rs->Rewards.empty() ? nullptr : RewardIcon(rs->Rewards.front());
+            const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
+            const float iconW = icon ? ts.y + 7.f : 0.f;
+            const ImVec2 tp(sx - (ts.x + iconW) * 0.5f, sy + r + 6.f);
+            dl->AddRectFilled(ImVec2(tp.x - 4.f, tp.y - 2.f), ImVec2(tp.x + iconW + ts.x + 4.f, tp.y + ts.y + 2.f),
+                              IM_COL32(10, 10, 18, 225), 3.f);
+            if (icon) {
+                dl->AddImage(IconId(icon), ImVec2(tp.x, tp.y - 1.f), ImVec2(tp.x + ts.y + 2.f, tp.y + ts.y + 1.f));
+            }
+            dl->AddText(ImVec2(tp.x + iconW, tp.y), col, text.c_str());
+        }
+    }
+
+    // Corner minimap: number and price inside its frame. The row under the mouse is pointed at even
+    // when its device lies outside, from the edge of the frame on that side.
+    void DrawRuneshapesOnMinimap() const {
+        if ((!m_s.ShowRuneshapeMinimap && !m_hoveredRuneshape) || m_runeshapes.empty()) return;
+        const PluginSDK::MapTransform t = ctx()->Render.GetMiniMapTransform();
+        if (!t.IsVisible || m_miniMapHalf.x <= 0.f || m_miniMapHalf.y <= 0.f) return;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
+        if (!dl || !player.IsValid) return;
+        const bool largeMapOpen = ctx()->Render.GetLargeMapTransform().IsVisible;
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        const float scale = m_s.RuneshapeHudScale;
+        for (const auto& [rs, pos] : RuneshapeMarkers(rates)) {
+            const bool hovered = rs->Device.entityId == m_hoveredRuneshape;
+            if (!hovered && !m_s.ShowRuneshapeMinimap) continue;
+            float sx = 0.f, sy = 0.f;
+            if (!ctx()->Render.GridToMiniMap(pos.GridX, pos.GridY, pos.TerrainZ - player.TerrainHeight, sx, sy)) continue;
+            const float r = (hovered ? 10.f : 7.5f) * scale;
+            const float dx = sx - t.CenterX, dy = sy - t.CenterY;
+            const float over = (std::max)(std::abs(dx) / m_miniMapHalf.x, std::abs(dy) / m_miniMapHalf.y);
+            if (over > 1.f) {
+                if (!hovered) continue;
+                sx = t.CenterX + dx / over;
+                sy = t.CenterY + dy / over;
+            }
+            const ImVec4 color = RuneshapeColor(*rs, rates);
+            const ImU32 col = ImGui::ColorConvertFloat4ToU32(color);
+            if (hovered && !largeMapOpen) PointAtRuneshape(dl, ImVec2(sx, sy), r, col);
+            DrawRuneshapeBadge(dl, ImVec2(sx, sy), r, rs->Number, color);
+            if (rs->BestChaos <= 0.f) continue;
+            const std::string price = FormatRuneshapePrice(rs->BestChaos, rates);
+            const float size = ImGui::GetFontSize() * 0.8f * scale;
+            const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, price.c_str());
+            const ImVec2 tp(sx - ts.x * 0.5f, sy + r + 2.f);
+            dl->AddRectFilled(ImVec2(tp.x - 2.f, tp.y), ImVec2(tp.x + ts.x + 2.f, tp.y + ts.y),
+                              IM_COL32(10, 10, 18, 200), 2.f);
+            dl->AddText(ImGui::GetFont(), size, tp, col, price.c_str());
+        }
+    }
+
+    // Every rune device the host knows, with its place and what each reward's price and picture are.
+    void DumpRuneshapes(std::ostream& out) {
+        const auto devices = ctx()->Runeshape.Runeshapes();
+        out << "\n=== RUNE DEVICES (" << devices.size() << ") ===\n";
+        for (const auto& d : devices) {
+            out << "id=" << d.entityId << " rune=" << d.anchorName << " runeIdx=" << d.anchorRuneIdx
+                << " holes=" << d.holeCount << " unique=" << d.isUnique << " completed=" << d.completed;
+            const auto pos = m_runeshapePos.find(d.entityId);
+            if (pos != m_runeshapePos.end()) out << " grid=(" << pos->second.GridX << "," << pos->second.GridY << ")\n";
+            else out << " grid=unknown\n";
+            for (const auto& reward : ctx()->Runeshape.Rewards(d.entityId)) {
+                out << "    " << reward.count << "x " << reward.name << " chaos=" << reward.totalChaos
+                    << " priced=" << reward.priced << " runes=" << reward.propagatingRunes
+                    << " icon=" << ctx()->Prices.LookupPrice(reward.name).iconPath << "\n";
+            }
+        }
+    }
+
+    // ---- Expedition planner -------------------------------------------------------------------
+
+    struct ExpMark {
+        ExpPlan::Kind Kind = ExpPlan::Kind::Monster;
+        float         X = 0.f;
+        float         Y = 0.f;
+        float         Z = 0.f;
+        std::string   Model;   // the marker's model file, which tells its kind
+        std::vector<std::string> Mods;   // of a relic
+    };
+
+    struct ExpPoint {
+        uint32_t Id = 0;
+        float    X = 0.f;
+        float    Y = 0.f;
+        float    Z = 0.f;
+        float    WorldX = 0.f;
+        float    WorldY = 0.f;
+    };
+
+    // The combination the route counts on for a Remnant.
+    struct ExpRecipe {
+        int      Reward = -1;     // row of RuneshapeEntry::Rewards
+        uint64_t Runes = 0;       // its glowing runes
+        float    Value = 0.f;     // rune weights
+        bool     Expensive = false;
+    };
+
+    static std::string AsciiLower(const std::string& text) {
+        std::string out = text;
+        for (char& c : out) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return out;
+    }
+
+    static std::string AsciiLower(const std::wstring& text) {
+        std::string out;
+        out.reserve(text.size());
+        for (const wchar_t c : text) out.push_back(c < 128 ? static_cast<char>(c) : '?');
+        return AsciiLower(out);
+    }
+
+    float ExpTransferWeight(int rune) const {
+        return m_s.ExpTransferWeights[rune] < 0.f ? m_s.ExpRuneWeights[rune] : m_s.ExpTransferWeights[rune];
+    }
+
+    // 0 ignores a target; 100 always goes for it.
+    static float ExpTargetValue(float weight) { return weight >= 100.f ? 1000.f : weight; }
+
+    void ClearExpedition() {
+        m_expMarks.clear();
+        m_expPlaced.clear();
+        m_expPlacedBefore.clear();
+        m_expMarksBefore.clear();
+        m_expDetonators.clear();
+        m_expDetonated.clear();
+        m_expRecipes.clear();
+        m_expStart = {};
+        m_expSolver.Cancel();
+        m_expBombs.clear();
+        m_expNodes.clear();
+        m_expDone = 0;
+        m_expPlacedAtPlan = 0;
+        m_expSignature = 0;
+        m_expOutdated = false;
+        m_expStatus = "";
+        m_lastExpPlanTime = {};
+    }
+
+    // Every marker looks the same by path; its model tells a chest from a monster flag. An unknown
+    // model counts as a monster flag, by far the commonest.
+    static ExpPlan::Kind ExpKindOfModel(const std::string& model) {
+        auto has = [&](const char* word) { return model.find(word) != std::string::npos; };
+        if (has("strongbox")) return ExpPlan::Kind::Strongbox;
+        if (has("logbook")) return ExpPlan::Kind::Logbook;
+        if (has("currency")) return has("rare") ? ExpPlan::Kind::ChestRare : ExpPlan::Kind::ChestCurrency;
+        if (has("chest") || has("waystone") || has("sealed")) return ExpPlan::Kind::Chest;
+        if (has("elite")) return ExpPlan::Kind::Elite;
+        if (has("boss") || has("cave") || has("entrance")) return ExpPlan::Kind::Other;
+        return ExpPlan::Kind::Monster;
+    }
+
+    // Reads markers, detonators and placed explosives twice a second. Places are remembered, as the
+    // game drops far objects; one that is gone while the player stands near it is forgotten.
+    void ScanExpedition() {
+        const PluginSDK::EntityType types[] = {
+            PluginSDK::EntityType::ExpeditionMarker,
+            PluginSDK::EntityType::ExpeditionRemnant,
+            PluginSDK::EntityType::Chest,
+            PluginSDK::EntityType::OtherImportant,
+            PluginSDK::EntityType::Renderable,
+            PluginSDK::EntityType::Unidentified,
+        };
+        std::unordered_set<uint32_t> seen;
+        std::vector<ExpPoint> placed;
+        PluginSDK::Entity player;
+        int modelReads = 40;
+        for (const auto type : types) {
+            // The last three hold thousands of objects: only where there is an Expedition.
+            if (type == PluginSDK::EntityType::OtherImportant && m_expMarks.empty() && m_runeshapes.empty()) return;
+            const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(type);
+            if (s.Player.IsValid) player = s.Player;
+            for (const auto& e : s.Entities) {
+                if (!e.IsValid) continue;
+                const bool marker = e.EntityType == PluginSDK::EntityType::ExpeditionMarker ||
+                                    e.EntityType == PluginSDK::EntityType::ExpeditionRemnant;
+                if (!marker && e.Path.find(L"xpedition") == std::wstring::npos) continue;
+                const std::string path = AsciiLower(e.Path);
+                auto has = [&](const char* word) { return path.find(word) != std::string::npos; };
+                if (has("expeditiondetonator")) {
+                    m_expDetonators[e.Id] = { e.Id, e.GridPositionX, e.GridPositionY, e.TerrainHeight, e.WorldX, e.WorldY };
+                    continue;
+                }
+                if (has("expeditionexplosive")) {
+                    if (!e.IsSleeping && !has("fuse") && !has("indicator")) {
+                        placed.push_back({ e.Id, e.GridPositionX, e.GridPositionY, e.TerrainHeight, e.WorldX, e.WorldY });
+                    }
+                    continue;
+                }
+                if (has("expedition2encounter") || has("indicator")) continue;   // Remnants come from the rune list
+
+                ExpPlan::Kind kind = ExpPlan::Kind::Monster;
+                std::string model;
+                std::vector<std::string> mods;
+                const auto known = m_expMarks.find(e.Id);
+                if (e.EntityType == PluginSDK::EntityType::ExpeditionRemnant || has("expeditionrelic")) {
+                    kind = ExpPlan::Kind::Relic;
+                    if (known != m_expMarks.end()) mods = known->second.Mods;
+                    if (mods.empty() && e.Components.OMP) {
+                        for (const auto& mod : ctx()->Components.EnumerateMonsterMods(e.Components.OMP)) {
+                            mods.push_back(mod.Id);
+                            m_s.ExpRelicMods.try_emplace(mod.Id, 0.f);   // gives it a slider
+                        }
+                    }
+                } else if (has("subareaentrance")) {
+                    kind = ExpPlan::Kind::Other;
+                } else if (marker) {
+                    if (known != m_expMarks.end() && !known->second.Model.empty()) {
+                        kind = known->second.Kind;
+                        model = known->second.Model;
+                    } else if (e.Components.HasAnimated() && modelReads > 0) {
+                        --modelReads;
+                        const auto animated = ctx()->Components.ReadAnimated(e.Components.Animated);
+                        if (animated.Valid) model = AsciiLower(animated.Path);
+                        kind = ExpKindOfModel(model);
+                    }
+                } else if (type == PluginSDK::EntityType::Chest && !has("shatterable")) {
+                    if (e.IsChestOpened) continue;
+                    kind = ExpKindOfModel(path);
+                    if (kind == ExpPlan::Kind::Monster || kind == ExpPlan::Kind::Other) kind = ExpPlan::Kind::Chest;
+                } else {
+                    continue;
+                }
+                seen.insert(e.Id);
+                m_expMarks[e.Id] = { kind, e.GridPositionX, e.GridPositionY, e.TerrainHeight, std::move(model), std::move(mods) };
+            }
+        }
+        if (player.IsValid) {
+            std::erase_if(m_expMarks, [&](const auto& entry) {
+                return !seen.count(entry.first) &&
+                       std::hypot(entry.second.X - player.GridPositionX, entry.second.Y - player.GridPositionY) < 100.f;
+            });
+            m_expPlayerX = player.GridPositionX;
+            m_expPlayerY = player.GridPositionY;
+        }
+        // Entity ids count up, so the ids give the order of placing.
+        std::sort(placed.begin(), placed.end(), [](const ExpPoint& a, const ExpPoint& b) { return a.Id < b.Id; });
+        // Fewer explosives than before: they went off if a target they had caught is gone too, else
+        // it was an undo.
+        if (placed.size() < m_expPlacedBefore.size()) {
+            const bool wentOff = std::any_of(m_expMarksBefore.begin(), m_expMarksBefore.end(), [&](const auto& mark) {
+                return !m_expMarks.count(mark.first) &&
+                       std::any_of(m_expPlacedBefore.begin(), m_expPlacedBefore.end(), [&](const ExpPoint& p) {
+                           return std::hypot(p.X - mark.second.X, p.Y - mark.second.Y) <= m_expEffBlastRadius;
+                       });
+            });
+            if (wentOff && m_expStart.Id != 0) m_expDetonated.insert(m_expStart.Id);
+        }
+        m_expPlacedBefore = placed;
+        m_expMarksBefore = m_expMarks;
+        m_expPlaced = std::move(placed);
+    }
+
+    // Blast radius, distance and number of explosives after the map's own modifiers.
+    void ComputeExpeditionLimits(bool grand) {
+        m_expModRadiusPct = 0;
+        m_expModPlacePct  = 0;
+        m_expModChargePct = 0;
+        int flatCharges = 0;
+        bool single = false;
+        if (m_s.ExpAutoScaleMods) {
+            for (const auto& m : ctx()->Game.GetAreaMods()) {
+                const std::string id  = AsciiLower(m.statId);
+                const std::string txt = AsciiLower(m.text);
+                auto either = [&](const char* inId, const char* inText) {
+                    return id.find(inId) != std::string::npos || txt.find(inText) != std::string::npos;
+                };
+                if (!either("expedition_expl", "explosive")) continue;
+                if (txt.find("number of explosives is one") != std::string::npos ||
+                    txt.find("huge explosive") != std::string::npos) {
+                    single = true;
+                } else if (either("radius", "explosive radius")) {
+                    m_expModRadiusPct += m.value;
+                } else if (either("placement", "placement range") || either("explosives_range", "placement distance")) {
+                    m_expModPlacePct += m.value;
+                } else if (either("expedition_explosives", "number of expedition explosives") ||
+                           either("number_of_explosive", "additional explosive")) {
+                    if (id.find("+%") != std::string::npos || txt.find('%') != std::string::npos) m_expModChargePct += m.value;
+                    else flatCharges += m.value;
+                }
+            }
+        }
+        auto scaled = [](float base, int pct) { return base * (1.f + static_cast<float>(pct) / 100.f); };
+        m_expEffBlastRadius = (std::max)(10.f, scaled(m_s.ExpBlastSize, m_expModRadiusPct));
+        m_expEffPlaceDist   = (std::max)(20.f, scaled(m_s.ExpPlaceRange, m_expModPlacePct));
+        const int base = (grand ? m_s.ExpGrandCharges : m_s.ExpCharges) + flatCharges;
+        m_expEffCharges = single ? 1
+            : std::clamp(static_cast<int>(std::floor(scaled(static_cast<float>(base), m_expModChargePct) + 0.01f)), 1, 60);
+    }
+
+    // The combination with the best runes. A reward worth "Expensive from" goes first, if wanted.
+    ExpRecipe ChooseExpeditionRecipe(const RuneshapeEntry& rs, float divineInChaos) const {
+        ExpRecipe best;
+        const bool dear = m_s.ExpPrioritizeExpensive && divineInChaos > 0.f && !rs.Rewards.empty() &&
+                          rs.BestChaos >= m_s.ExpMinDivPriority * divineInChaos && rs.BestChaos > 0.f;
+        float bestRank = -1e9f;
+        for (size_t i = 0; i < rs.Rewards.size(); ++i) {
+            const uint64_t runes = ExpPlan::RuneMask(rs.Rewards[i].propagatingRunes);
+            float own = 0.f, transfer = 0.f;
+            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                if (!(runes >> r & 1)) continue;
+                own += m_s.ExpRuneWeights[r];
+                transfer += ExpTransferWeight(r);
+            }
+            // Rewards come dearest first, so equal runes keep the dearer one.
+            if (own + 2.f * transfer > bestRank) {
+                bestRank = own + 2.f * transfer;
+                best = { static_cast<int>(i), runes, own, dear };
+            }
+            if (dear) break;
+        }
+        const int anchor = rs.Device.anchorRuneIdx;
+        if (anchor >= 0 && anchor < ExpPlan::kRuneCount && !(best.Runes >> anchor & 1)) {
+            best.Value += m_s.ExpRuneWeights[anchor];
+        }
+        return best;
+    }
+
+    void UpdateExpeditionPlan() {
         const auto now = std::chrono::steady_clock::now();
-        if (m_lastExpPlanTime.time_since_epoch().count() != 0 &&
-            (now - m_lastExpPlanTime) < std::chrono::milliseconds(500)) {
+        if (now - m_lastExpPlanTime >= std::chrono::milliseconds(500)) {
+            m_lastExpPlanTime = now;
+            ScanExpedition();
+            PrepareExpeditionPlan();
+        }
+        if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(1500))) {
+            m_expBombs = m_expSolver.Best().Bombs;
+            m_expNodes = m_expSolver.In().Nodes;
+            m_expDone = 0;
+            m_expPlacedAtPlan = m_expSolver.In().Placed.size();
+            m_expOutdated = false;
+            m_expStatus = m_expBombs.empty() ? "nothing in reach" : "";
+        }
+    }
+
+    void DropExpeditionRoute(const char* status) {
+        m_expSolver.Cancel();
+        m_expBombs.clear();
+        m_expNodes.clear();
+        m_expDone = 0;
+        m_expPlacedAtPlan = m_expPlaced.size();
+        m_expSignature = 0;
+        m_expOutdated = false;
+        m_expStatus = status;
+    }
+
+    void PrepareExpeditionPlan() {
+        // The nearest detonator that has not gone off.
+        const uint32_t before = m_expStart.Id;
+        m_expStart = {};
+        float nearest = 1e9f;
+        for (const auto& [id, d] : m_expDetonators) {
+            if (m_expDetonated.count(id)) continue;
+            const float dist = std::hypot(d.X - m_expPlayerX, d.Y - m_expPlayerY);
+            if (dist < nearest) { nearest = dist; m_expStart = d; }
+        }
+        if (m_expStart.Id == 0) {
+            DropExpeditionRoute(m_expDetonated.empty() ? "no detonator seen yet" : "detonated");
             return;
         }
-        m_lastExpPlanTime = now;
-        m_expPlan = ExpPlan::Result{};
-        m_expDetSource = "none";
+        const bool grand = m_areaId.find("Expedition") != std::string::npos;
+        ComputeExpeditionLimits(grand);
 
-        // Locate Detonator (prio 3) -> Expedition NPC (prio 2) -> ExpeditionMarker (prio 1).
-        int detPrio = 0;
-        PluginSDK::Entity detEnt;
-        std::vector<ExpPlan::Node> nodes;
-        std::unordered_set<uint64_t> seenIds;
+        ExpPlan::Input in;
+        in.StartX      = m_expStart.X;
+        in.StartY      = m_expStart.Y;
+        in.PlaceDist   = m_expEffPlaceDist;
+        in.BlastRadius = m_expEffBlastRadius;
+        in.Margin      = m_expEffBlastRadius * 0.1f;
+        in.Charges     = m_expEffCharges - static_cast<int>(m_expPlaced.size());
+        for (const auto& p : m_expPlaced) in.Placed.push_back({ p.X, p.Y });
+        for (int r = 0; r < ExpPlan::kRuneCount; ++r) in.Transfer[r] = ExpTransferWeight(r);
 
-        // Index active Runeshapes by entityId so they get full reward + rune-weight scoring.
-        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
-        std::unordered_map<uint64_t, const RuneshapeEntry*> rsById;
+        auto inRange = [&](float x, float y) {
+            return grand || std::hypot(x - in.StartX, y - in.StartY) <= m_s.ExpTargetRadius;
+        };
+        const float divine = ctx()->Prices.GetRates().divineInChaos;
+        m_expRecipes.clear();
         for (const auto& rs : m_runeshapes) {
-            if (!rs.Device.completed) rsById[rs.Device.entityId] = &rs;
+            const auto pos = m_runeshapePos.find(rs.Device.entityId);
+            if (rs.Device.completed || pos == m_runeshapePos.end() || !inRange(pos->second.GridX, pos->second.GridY)) continue;
+            const ExpRecipe recipe = ChooseExpeditionRecipe(rs, divine);
+            m_expRecipes[rs.Device.entityId] = recipe;
+            ExpPlan::Node n;
+            n.X = pos->second.GridX;
+            n.Y = pos->second.GridY;
+            n.Z = pos->second.TerrainZ;
+            n.Type = ExpPlan::Kind::Remnant;
+            n.Value = ExpTargetValue(m_s.ExpWeightRemnant) + recipe.Value + (recipe.Expensive ? 2000.f : 0.f);
+            // A Remnant with more slots brings more waves, so it gains more from what is carried to it.
+            const float slots = static_cast<float>((std::max)(1, rs.Device.holeCount));
+            n.Receives = std::clamp(slots / 4.f, 0.5f, 3.f);
+            n.Size = slots;
+            n.Carries = recipe.Runes;
+            n.EntityId = rs.Device.entityId;
+            in.Nodes.push_back(std::move(n));
         }
-
-        auto addEntity = [&](const PluginSDK::Entity& e) {
-            if (!e.IsValid) return;
-            const uint64_t eid = static_cast<uint64_t>(e.Id);
-            const auto& p = e.Path;
-
-            if (p.find(L"Detonator") != std::wstring::npos ||
-                p.find(L"detonator") != std::wstring::npos ||
-                (p.find(L"Expedition") != std::wstring::npos && p.find(L"Explosive") != std::wstring::npos)) {
-                if (detPrio < 3) {
-                    detEnt = e;
-                    detPrio = 3;
-                    m_expDetSource = "detonator";
-                }
-                return;
-            }
-            if (e.EntityType == PluginSDK::EntityType::NPC &&
-                (p.find(L"Expedition") != std::wstring::npos ||
-                 p.find(L"Dannig") != std::wstring::npos ||
-                 p.find(L"Tujen") != std::wstring::npos ||
-                 p.find(L"Gwennen") != std::wstring::npos ||
-                 p.find(L"Rog") != std::wstring::npos)) {
-                if (detPrio < 2) {
-                    detEnt = e;
-                    detPrio = 2;
-                    m_expDetSource = "npc";
-                }
-                return;
-            }
-            if (detPrio < 1 && p.find(L"ExpeditionMarker") != std::wstring::npos &&
-                p.find(L"Chest") == std::wstring::npos && p.find(L"Crack") == std::wstring::npos) {
-                detEnt = e;
-                detPrio = 1;
-                m_expDetSource = "marker";
-            }
-
-            if (seenIds.count(eid)) return;
-
-            const auto rsIt = rsById.find(eid);
-            if (rsIt != rsById.end()) {
-                seenIds.insert(eid);
-                const auto& rs = *rsIt->second;
-                const float bestDiv = (rates.divineInChaos > 0.f) ? (rs.BestChaos / rates.divineInChaos) : 0.f;
-                float runeW = static_cast<float>(rs.Device.comboWeight);
-                if (runeW <= 0.f && !rs.Device.anchorName.empty()) {
-                    const auto wIt = m_radarRuneWeights.find(rs.Device.anchorName);
-                    if (wIt != m_radarRuneWeights.end()) runeW = wIt->second;
-                }
-                float score = 40.f + runeW + bestDiv * 250.f + static_cast<float>(rs.Device.holeCount) * 8.f;
-                if (m_s.ExpMinDivPriority > 0.f && bestDiv >= m_s.ExpMinDivPriority) {
-                    score += 500.f;
-                }
-                ExpPlan::Node n;
-                n.GridX       = e.GridPositionX;
-                n.GridY       = e.GridPositionY;
-                n.TerrainZ    = e.TerrainHeight;
-                n.Score       = score;
-                n.IsRuneshape = true;
-                n.EntityId    = eid;
-                n.Label       = rs.Rewards.empty() ? rs.Device.anchorName : rs.Rewards.front().name;
-                nodes.push_back(std::move(n));
-                return;
-            }
-
-            if (e.EntityType == PluginSDK::EntityType::Chest &&
-                !e.IsChestOpened &&
-                (e.EntitySubtype == PluginSDK::EntitySubtype::ExpeditionChest ||
-                 p.find(L"Expedition") != std::wstring::npos)) {
-                seenIds.insert(eid);
-                ExpPlan::Node n;
-                n.GridX    = e.GridPositionX;
-                n.GridY    = e.GridPositionY;
-                n.TerrainZ = e.TerrainHeight;
-                n.Score    = 25.f;
-                n.IsChest  = true;
-                n.EntityId = eid;
-                n.Label    = "Chest";
-                nodes.push_back(std::move(n));
-                return;
-            }
-
-            if (e.EntityType == PluginSDK::EntityType::ExpeditionRemnant ||
-                e.EntityType == PluginSDK::EntityType::ExpeditionMarker) {
-                seenIds.insert(eid);
-                ExpPlan::Node n;
-                n.GridX    = e.GridPositionX;
-                n.GridY    = e.GridPositionY;
-                n.TerrainZ = e.TerrainHeight;
-                n.Score    = (e.EntityType == PluginSDK::EntityType::ExpeditionRemnant) ? 18.f : 8.f;
-                n.EntityId = eid;
-                n.Label    = (e.EntityType == PluginSDK::EntityType::ExpeditionRemnant) ? "Remnant" : "Marker";
-                nodes.push_back(std::move(n));
-            }
-        };
-
-        auto scanForExp = [&](PluginSDK::EntityType et) {
-            const PluginSDK::Snapshot s = ActiveSnapshot(et);
-            for (const auto& e : s.Entities) addEntity(e);
-        };
-        scanForExp(PluginSDK::EntityType::OtherImportant);
-        scanForExp(PluginSDK::EntityType::NPC);
-        scanForExp(PluginSDK::EntityType::Renderable);
-        scanForExp(PluginSDK::EntityType::Unidentified);
-        scanForExp(PluginSDK::EntityType::ExpeditionRemnant);
-        scanForExp(PluginSDK::EntityType::ExpeditionMarker);
-        scanForExp(PluginSDK::EntityType::Chest);
-
-        if (nodes.empty()) return;
-
-        float detGX = detEnt.GridPositionX, detGY = detEnt.GridPositionY, detTZ = detEnt.TerrainHeight;
-        float detWX = detEnt.WorldX, detWY = detEnt.WorldY, detWZ = detEnt.WorldZ;
-        if (detPrio == 0) {
-            // Fallback anchor: nearest Expedition node to player so chain still renders.
-            const PluginSDK::Entity pl = ctx()->Entities.GetPlayer();
-            size_t nearI = 0;
-            float bestD2 = 1e30f;
-            for (size_t i = 0; i < nodes.size(); ++i) {
-                const float dx = nodes[i].GridX - (pl.IsValid ? pl.GridPositionX : 0.f);
-                const float dy = nodes[i].GridY - (pl.IsValid ? pl.GridPositionY : 0.f);
-                const float d2 = dx * dx + dy * dy;
-                if (d2 < bestD2) { bestD2 = d2; nearI = i; }
-            }
-            detGX = nodes[nearI].GridX;
-            detGY = nodes[nearI].GridY;
-            detTZ = nodes[nearI].TerrainZ;
-            const float scale = (pl.IsValid && pl.GridPositionX > 1.f && pl.WorldX > 1.f)
-                ? (pl.WorldX / pl.GridPositionX) : (250.f / 23.f);
-            detWX = detGX * scale;
-            detWY = detGY * scale;
-            detWZ = detTZ;
-            m_expDetSource = "fallback";
-        }
-
-        // Auto-scale base sliders using live map modifiers from ctx()->Game.GetAreaMods().
-        m_expModRadiusPct   = 0;
-        m_expModPlacePct    = 0;
-        int flatCharges     = 0;
-        int pctCharges      = 0;
-        bool singleHugeBomb = false;
-        if (m_s.ExpAutoScaleMods) {
-            auto toLower = [](std::string s) {
-                for (char& c : s) {
-                    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-                }
-                return s;
-            };
-            const auto mods = ctx()->Game.GetAreaMods();
-            for (const auto& m : mods) {
-                const std::string id  = toLower(m.statId);
-                const std::string txt = toLower(m.text);
-                const bool isExpMod = (id.find("expedition") != std::string::npos ||
-                                       id.find("explosive") != std::string::npos ||
-                                       txt.find("explosive") != std::string::npos);
-                if (!isExpMod) continue;
-
-                if (id.find("one_explosive") != std::string::npos ||
-                    id.find("single_explosive") != std::string::npos ||
-                    txt.find("one huge explosive") != std::string::npos ||
-                    txt.find("single huge explosive") != std::string::npos) {
-                    singleHugeBomb = true;
-                }
-                if (id.find("radius") != std::string::npos ||
-                    txt.find("explosive radius") != std::string::npos ||
-                    txt.find("blast radius") != std::string::npos) {
-                    m_expModRadiusPct += m.value;
-                } else if (id.find("placement") != std::string::npos ||
-                           (id.find("explosive") != std::string::npos && id.find("range") != std::string::npos) ||
-                           txt.find("placement range") != std::string::npos ||
-                           txt.find("placement distance") != std::string::npos) {
-                    m_expModPlacePct += m.value;
-                } else if (id.find("number_of_explosive") != std::string::npos ||
-                           id.find("explosive_count") != std::string::npos ||
-                           id.find("additional_explosive") != std::string::npos ||
-                           txt.find("number of explosive") != std::string::npos ||
-                           txt.find("additional explosive") != std::string::npos) {
-                    if (id.find("+%") != std::string::npos || txt.find('%') != std::string::npos) {
-                        pctCharges += m.value;
-                    } else {
-                        flatCharges += m.value;
+        for (const auto& [id, mark] : m_expMarks) {
+            if (!inRange(mark.X, mark.Y)) continue;
+            ExpPlan::Node n;
+            n.X = mark.X;
+            n.Y = mark.Y;
+            n.Z = mark.Z;
+            n.Type = mark.Kind;
+            n.EntityId = id;
+            switch (mark.Kind) {
+                case ExpPlan::Kind::Chest:     n.Value = ExpTargetValue(m_s.ExpWeightChest); break;
+                case ExpPlan::Kind::Strongbox: n.Value = ExpTargetValue(m_s.ExpWeightStrongbox); break;
+                case ExpPlan::Kind::ChestCurrency: n.Value = ExpTargetValue(m_s.ExpWeightChestCurrency); break;
+                case ExpPlan::Kind::ChestRare: n.Value = ExpTargetValue(m_s.ExpWeightChestRare); break;
+                case ExpPlan::Kind::Logbook:   n.Value = ExpTargetValue(m_s.ExpWeightLogbook); break;
+                case ExpPlan::Kind::Relic: {
+                    n.Value = m_s.ExpWeightRelic;
+                    for (const auto& mod : mark.Mods) {
+                        const auto weight = m_s.ExpRelicMods.find(mod);
+                        if (weight == m_s.ExpRelicMods.end()) continue;
+                        n.Value += weight->second;
+                        n.Never = n.Never || weight->second <= -100.f;
                     }
+                    if (m_s.ExpWeightRelic <= -100.f) n.Never = true;
+                    break;
                 }
+                case ExpPlan::Kind::Other:     n.Value = ExpTargetValue(m_s.ExpWeightOther); break;
+                case ExpPlan::Kind::Elite:     n.Value = ExpTargetValue(m_s.ExpWeightElite); n.Receives = 0.2f; break;
+                default:                       n.Value = ExpTargetValue(m_s.ExpWeightMonster); n.Receives = 0.1f; break;
             }
+            if (n.Value == 0.f && !n.Never) continue;
+            // The same marker can be listed awake and asleep under two ids.
+            const bool twin = std::any_of(in.Nodes.begin(), in.Nodes.end(), [&](const ExpPlan::Node& o) {
+                return std::fabs(o.X - n.X) < 1.f && std::fabs(o.Y - n.Y) < 1.f;
+            });
+            if (!twin) in.Nodes.push_back(std::move(n));
+        }
+        std::sort(in.Nodes.begin(), in.Nodes.end(),
+                  [](const ExpPlan::Node& a, const ExpPlan::Node& b) { return a.EntityId < b.EntityId; });
+
+        // An explosive on the marked point moves the route on instead of starting it over.
+        bool moved = m_expStart.Id != before;
+        const size_t placed = m_expPlaced.size();
+        const size_t expected = m_expPlacedAtPlan + m_expDone;
+        if (!moved && placed == expected + 1 && m_expDone < m_expBombs.size()) {
+            const auto& next = m_expBombs[m_expDone];
+            const ExpPoint& last = m_expPlaced.back();
+            const bool catchesAll = std::all_of(next.Hits.begin(), next.Hits.end(), [&](size_t row) {
+                return std::hypot(m_expNodes[row].X - last.X, m_expNodes[row].Y - last.Y) <= m_expEffBlastRadius;
+            });
+            if (catchesAll && std::hypot(last.X - next.X, last.Y - next.Y) <= m_expEffBlastRadius * 0.3f) {
+                ++m_expDone;
+            } else {
+                moved = true;
+            }
+        } else if (placed != expected) {
+            moved = true;
+        }
+        if (moved) {
+            m_expBombs.clear();   // it no longer fits what is on the ground
+            m_expDone = 0;
+            m_expPlacedAtPlan = placed;
         }
 
-        m_expEffBlastRadius = (std::max)(25.f, m_s.ExpBlastRadius * (1.f + static_cast<float>(m_expModRadiusPct) / 100.f));
-        m_expEffPlaceDist   = (std::max)(35.f, m_s.ExpPlaceDist   * (1.f + static_cast<float>(m_expModPlacePct)  / 100.f));
-        if (singleHugeBomb) {
-            m_expEffCharges = 1;
-        } else {
-            const float scaled = static_cast<float>(m_s.ExpCharges + flatCharges) * (1.f + static_cast<float>(pctCharges) / 100.f);
-            m_expEffCharges = std::clamp(static_cast<int>(std::lround(scaled)), 1, 20);
+        // Anything else the route depends on: new targets, weights, prices, limits.
+        uint64_t sig = 1469598103934665603ull;
+        auto mix = [&sig](uint64_t v) { sig = (sig ^ v) * 1099511628211ull; };
+        for (const auto& n : in.Nodes) {
+            mix(n.EntityId);
+            mix(static_cast<uint64_t>(static_cast<int64_t>(n.Value * 8.f)));
+            mix(static_cast<uint64_t>(n.Receives * 64.f));
+            mix(n.Carries);
+            mix(n.Never);
         }
+        for (int r = 0; r < ExpPlan::kRuneCount; ++r) mix(static_cast<uint64_t>(in.Transfer[r] * 8.f));
+        mix(static_cast<uint64_t>(in.PlaceDist * 8.f));
+        mix(static_cast<uint64_t>(in.BlastRadius * 8.f));
+        mix(static_cast<uint64_t>(m_expEffCharges));
+        mix(m_expStart.Id);
+        mix(m_s.ExpBiggestLast);
 
-        ExpPlan::Config cfg;
-        cfg.Charges     = m_expEffCharges;
-        cfg.PlaceDist   = m_expEffPlaceDist;
-        cfg.BlastRadius = m_expEffBlastRadius;
-        m_expPlan = ExpPlan::SolveChain(detGX, detGY, detTZ, detWX, detWY, detWZ, nodes, cfg);
+        if (!moved && sig == m_expSignature) return;
+        m_expSignature = sig;
+        m_expOutdated = !m_expBombs.empty();
+        if (in.Charges <= 0) {
+            DropExpeditionRoute("all explosives placed");
+            m_expSignature = sig;
+            return;
+        }
+        if (m_s.ExpBiggestLast) in.Last = ExpPlan::BiggestPack(in);
+        if (m_walkable.Valid()) {
+            in.CanPlace = [this](float x, float y) {
+                return ZonePath::IsCellWalkable(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(),
+                                                m_walkable.SizeBytes(), static_cast<int>(x), static_cast<int>(y));
+            };
+        }
+        m_expStatus = "computing route...";
+        m_expSolver.Begin(std::move(in));
+        if (!m_expSolver.Running()) {
+            DropExpeditionRoute("nothing in reach");
+            m_expSignature = sig;
+        }
+    }
+
+    // The number a route point has in the whole chain, placed explosives included.
+    int ExpBombNumber(size_t i) const { return static_cast<int>(m_expPlacedAtPlan + i) + 1; }
+
+    static ImU32 ExpBombColor(const ExpPlan::Bomb& b) {
+        if (b.NewRunes) return IM_COL32(255, 210, 60, 240);        // a golden rune starts here
+        if (b.HitsRemnant) return IM_COL32(200, 130, 255, 235);
+        return IM_COL32(55, 220, 255, 215);
+    }
+
+    // Where the large map shows the reward numbers and prices.
+    std::vector<ExpPlan::Box> RuneshapeTagBoxes(float playerZ) const {
+        std::vector<ExpPlan::Box> boxes;
+        if (!m_s.ShowRuneshapeMapTags) return boxes;
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        const float r = 10.f * m_s.RuneshapeHudScale + 2.f;
+        const float line = ImGui::GetFontSize();
+        for (const auto& [rs, pos] : RuneshapeMarkers(rates)) {
+            float sx = 0.f, sy = 0.f;
+            if (!ctx()->Render.GridToLargeMap(pos.GridX, pos.GridY, pos.TerrainZ - playerZ, sx, sy)) continue;
+            boxes.push_back({ sx - r, sy - r, sx + r, sy + r });
+            if (rs->BestChaos <= 0.f) continue;
+            const float half = (ImGui::CalcTextSize(FormatRuneshapePrice(rs->BestChaos, rates).c_str()).x + line + 7.f) * 0.5f + 4.f;
+            boxes.push_back({ sx - half, sy + r, sx + half, sy + r + line + 8.f });
+        }
+        return boxes;
     }
 
     void DrawExpeditionPlanOnMap(ImDrawList* dl, float playerZ) const {
-        if (!m_s.ShowExpeditionPlanner || !m_expPlan.HasDetonator || m_expPlan.Bombs.empty()) return;
-
-        float prevSx = 0.f, prevSy = 0.f;
-        bool hasPrev = ctx()->Render.GridToLargeMap(m_expPlan.DetGridX, m_expPlan.DetGridY,
-                                                    m_expPlan.DetTerrainZ - playerZ, prevSx, prevSy);
-        const ImU32 chainCol = IM_COL32(55, 225, 255, 220);
-        const ImU32 bgCol    = IM_COL32(10, 14, 24, 230);
-
-        for (size_t i = 0; i < m_expPlan.Bombs.size(); ++i) {
-            const auto& b = m_expPlan.Bombs[i];
-            float sx = 0.f, sy = 0.f;
-            if (!ctx()->Render.GridToLargeMap(b.GridX, b.GridY, b.TerrainZ - playerZ, sx, sy)) {
-                hasPrev = false;
-                continue;
+        if (!m_s.ShowExpeditionPlanner || m_expStart.Id == 0) return;
+        if (m_expBombs.empty() && m_expPlaced.empty()) return;
+        float px = 0.f, py = 0.f;
+        bool hasPrev = ctx()->Render.GridToLargeMap(m_expStart.X, m_expStart.Y, m_expStart.Z - playerZ, px, py);
+        auto lineTo = [&](float x, float y, float z, ImU32 color, float& sx, float& sy) {
+            const bool ok = ctx()->Render.GridToLargeMap(x, y, z - playerZ, sx, sy);
+            if (ok && hasPrev) dl->AddLine(ImVec2(px, py), ImVec2(sx, sy), color, 2.2f);
+            hasPrev = ok;
+            px = sx;
+            py = sy;
+            return ok;
+        };
+        struct Label { size_t Row; float X; float Y; };
+        std::vector<Label> labels;
+        float sx = 0.f, sy = 0.f;
+        for (const auto& p : m_expPlaced) {
+            if (lineTo(p.X, p.Y, p.Z, IM_COL32(150, 150, 150, 200), sx, sy)) {
+                dl->AddCircleFilled(ImVec2(sx, sy), 4.f, IM_COL32(150, 150, 150, 230), 12);
             }
-            if (hasPrev) {
-                dl->AddLine(ImVec2(prevSx, prevSy), ImVec2(sx, sy), chainCol, 2.2f);
-            }
-            // Compute screen-space blast radius at current map zoom using effective radius.
+        }
+        for (size_t i = m_expDone; i < m_expBombs.size(); ++i) {
+            const auto& b = m_expBombs[i];
+            const ImU32 color = ExpBombColor(b);
+            const bool next = i == m_expDone;
+            if (!lineTo(b.X, b.Y, b.Z, IM_COL32(55, 225, 255, 200), sx, sy)) continue;
             float rx = 0.f, ry = 0.f;
-            float screenRad = 18.f;
-            if (ctx()->Render.GridToLargeMap(b.GridX + m_expEffBlastRadius, b.GridY, b.TerrainZ - playerZ, rx, ry)) {
-                const float d = std::hypot(rx - sx, ry - sy);
-                if (d > 4.f && d < 400.f) screenRad = d;
+            if (ctx()->Render.GridToLargeMap(b.X + m_expEffBlastRadius, b.Y, b.Z - playerZ, rx, ry)) {
+                const float r = std::hypot(rx - sx, ry - sy);
+                if (r > 4.f && r < 600.f) {
+                    dl->AddCircleFilled(ImVec2(sx, sy), r, (color & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, next ? 60 : 28), 32);
+                    dl->AddCircle(ImVec2(sx, sy), r, color, 32, next ? 2.5f : 1.3f);
+                }
             }
+            dl->AddCircleFilled(ImVec2(sx, sy), next ? 5.f : 3.5f, color, 12);
+            labels.push_back({ i, sx, sy });
+        }
 
-            const ImU32 fillCol = b.HitsRuneshape ? IM_COL32(255, 210, 45, 42) : IM_COL32(55, 210, 255, 32);
-            const ImU32 ringCol = b.HitsRuneshape ? IM_COL32(255, 215, 50, 220) : IM_COL32(55, 220, 255, 185);
-            dl->AddCircleFilled(ImVec2(sx, sy), screenRad, fillCol, 32);
-            dl->AddCircle(ImVec2(sx, sy), screenRad, ringCol, 32, b.HitsRuneshape ? 2.0f : 1.3f);
-
-            const std::string num = std::to_string(i + 1);
-            const ImVec2 ts = ImGui::CalcTextSize(num.c_str());
-            dl->AddCircleFilled(ImVec2(sx, sy), 9.5f, bgCol, 16);
-            dl->AddCircle(ImVec2(sx, sy), 9.5f, ringCol, 16, 1.5f);
-            dl->AddText(ImVec2(sx - ts.x * 0.5f, sy - ts.y * 0.5f), ringCol, num.c_str());
-
-            prevSx = sx;
-            prevSy = sy;
-            hasPrev = true;
+        // The numbers go beside their points in square tags, clear of the round reward numbers.
+        std::vector<ExpPlan::Box> taken = RuneshapeTagBoxes(playerZ);
+        for (const auto& l : labels) {
+            const ImU32 color = ExpBombColor(m_expBombs[l.Row]);
+            const bool next = l.Row == m_expDone;
+            const std::string number = "#" + std::to_string(ExpBombNumber(l.Row));
+            const ImVec2 ts = ImGui::CalcTextSize(number.c_str());
+            const ExpPlan::Box box = ExpPlan::TagSpot(l.X, l.Y, ts.x + 8.f, ts.y + 4.f, taken);
+            taken.push_back(box);
+            dl->AddLine(ImVec2(l.X, l.Y), ImVec2((box.X0 + box.X1) * 0.5f, (box.Y0 + box.Y1) * 0.5f), color, 1.2f);
+            dl->AddRectFilled(ImVec2(box.X0, box.Y0), ImVec2(box.X1, box.Y1), IM_COL32(10, 14, 24, 235), 2.f);
+            dl->AddRect(ImVec2(box.X0, box.Y0), ImVec2(box.X1, box.Y1), color, 2.f, 0, next ? 2.5f : 1.3f);
+            dl->AddText(ImVec2(box.X0 + 4.f, box.Y0 + 2.f), color, number.c_str());
         }
     }
 
+    // The blast on the ground at its real size: whole for the next explosive, the number alone after it.
     void DrawExpeditionWorldRings(ImDrawList* dl) const {
-        if (!m_expPlan.HasDetonator || m_expPlan.Bombs.empty()) return;
-        const ImU32 bgCol = IM_COL32(10, 14, 24, 210);
-        for (size_t i = 0; i < m_expPlan.Bombs.size(); ++i) {
-            const auto& b = m_expPlan.Bombs[i];
-            const float wx = m_expPlan.DetWorldX + (b.GridX - m_expPlan.DetGridX) * m_expPlan.GridToWorld;
-            const float wy = m_expPlan.DetWorldY + (b.GridY - m_expPlan.DetGridY) * m_expPlan.GridToWorld;
-            const float wz = b.TerrainZ;
+        constexpr float kGridToWorld = 250.f / 23.f;
+        const PluginSDK::ScreenSize screen = ctx()->Game.GetScreenSize();
+        for (size_t i = m_expDone; i < m_expBombs.size(); ++i) {
+            const auto& b = m_expBombs[i];
+            const float wx = m_expStart.WorldX + (b.X - m_expStart.X) * kGridToWorld;
+            const float wy = m_expStart.WorldY + (b.Y - m_expStart.Y) * kGridToWorld;
             float sx = 0.f, sy = 0.f;
-            if (!ctx()->Render.WorldToScreen(wx, wy, wz, sx, sy)) continue;
-            if (sx < -40.f || sy < -40.f || sx > 4000.f || sy > 2500.f) continue;
-
-            const ImU32 col = b.HitsRuneshape ? IM_COL32(255, 215, 50, 235) : IM_COL32(55, 225, 255, 225);
-            dl->AddCircle(ImVec2(sx, sy), 18.f, col, 24, 2.2f);
-            const std::string lbl = "#" + std::to_string(i + 1);
-            const ImVec2 ts = ImGui::CalcTextSize(lbl.c_str());
-            dl->AddRectFilled(ImVec2(sx - ts.x * 0.5f - 4.f, sy - ts.y * 0.5f - 2.f),
-                              ImVec2(sx + ts.x * 0.5f + 4.f, sy + ts.y * 0.5f + 2.f), bgCol, 3.f);
-            dl->AddText(ImVec2(sx - ts.x * 0.5f, sy - ts.y * 0.5f), col, lbl.c_str());
+            if (!ctx()->Render.WorldToScreen(wx, wy, b.Z, sx, sy)) continue;
+            const float margin = screen.Width * 0.5f;
+            if (sx < -margin || sy < -margin || sx > screen.Width + margin || sy > screen.Height + margin) continue;
+            const ImU32 color = ExpBombColor(b);
+            const bool next = i == m_expDone;
+            if (next) {
+                ImVec2 ring[48];
+                int count = 0;
+                for (int k = 0; k < 48; ++k) {
+                    const float a = 6.2831853f * static_cast<float>(k) / 48.f;
+                    const float r = m_expEffBlastRadius * kGridToWorld;
+                    float x = 0.f, y = 0.f;
+                    if (ctx()->Render.WorldToScreen(wx + std::cos(a) * r, wy + std::sin(a) * r, b.Z, x, y)) ring[count++] = ImVec2(x, y);
+                }
+                if (count == 48) dl->AddPolyline(ring, count, color, ImDrawFlags_Closed, 3.f);
+                dl->AddCircleFilled(ImVec2(sx, sy), 5.f, color, 16);
+            }
+            const std::string label = "#" + std::to_string(ExpBombNumber(i));
+            const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
+            const ImVec2 at(sx - ts.x * 0.5f, sy - ts.y * 0.5f - (next ? 18.f : 0.f));
+            dl->AddRectFilled(ImVec2(at.x - 4.f, at.y - 2.f), ImVec2(at.x + ts.x + 4.f, at.y + ts.y + 2.f),
+                              IM_COL32(10, 14, 24, 210), 3.f);
+            dl->AddText(at, color, label.c_str());
         }
+    }
+
+    // The runes the monsters will get on the planned route: where each starts and how many Remnants
+    // come after it.
+    void DrawExpeditionRuneWindow() {
+        if (!m_s.ShowExpRuneWindow || m_expStart.Id == 0) return;
+        const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
+                                 ImGuiWindowFlags_NoSavedSettings;
+        if (!interactive) flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs;
+        ImGui::SetNextWindowPos(ImVec2(m_s.ExpRuneWindowPosX, m_s.ExpRuneWindowPosY), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(m_s.RuneshapeHudAlpha);
+        if (ImGui::Begin("##AntiGatekeepExpeditionPlan", nullptr, flags)) {
+            if (interactive) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                m_s.ExpRuneWindowPosX = pos.x;
+                m_s.ExpRuneWindowPosY = pos.y;
+            }
+            ImGui::SetWindowFontScale(m_s.RuneshapeHudScale);
+            ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.00f, 1.00f), "Expedition route  %d/%d explosives",
+                               static_cast<int>(m_expPlaced.size()), m_expEffCharges);
+            if (m_expOutdated) ImGui::TextColored(ImVec4(1.f, 0.7f, 0.3f, 1.f), "plan outdated");
+            if (!m_expStatus.empty()) ImGui::TextDisabled("%s", m_expStatus.c_str());
+
+            int remnants = 0, targets = 0;
+            for (size_t i = m_expDone; i < m_expBombs.size(); ++i) {
+                for (const size_t row : m_expBombs[i].Hits) {
+                    if (m_expNodes[row].Type == ExpPlan::Kind::Remnant) ++remnants;
+                    else ++targets;
+                }
+            }
+            if (!m_expBombs.empty()) ImGui::Text("%d Remnants, %d other targets ahead", remnants, targets);
+
+            const float h = std::floor(ImGui::GetFontSize() * 1.35f);
+            for (size_t i = 0; i < m_expBombs.size(); ++i) {
+                if (!m_expBombs[i].NewRunes) continue;
+                int later = 0;
+                for (size_t k = i + 1; k < m_expBombs.size(); ++k) {
+                    for (const size_t row : m_expBombs[k].Hits) later += m_expNodes[row].Type == ExpPlan::Kind::Remnant;
+                }
+                for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                    if (!(m_expBombs[i].NewRunes >> r & 1)) continue;
+                    const ImVec2 at = ImGui::GetCursorScreenPos();
+                    char text[96];
+                    std::snprintf(text, sizeof(text), "#%d  %s  +%d Remnants", ExpBombNumber(i), ExpPlan::kRunes[r], later);
+                    ImGui::Dummy(ImVec2(h + 6.f + ImGui::CalcTextSize(text).x, h));
+                    float x = at.x;
+                    RowIcon(ImGui::GetWindowDrawList(), x, at.y, h, RuneIconByRow(r), 1.f);
+                    ImGui::GetWindowDrawList()->AddRect(at, ImVec2(at.x + h, at.y + h), IM_COL32(255, 210, 60, 255), 3.f, 0, 1.5f);
+                    ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + h + 6.f, at.y + (h - ImGui::GetFontSize()) * 0.5f),
+                                                        i < m_expDone ? IM_COL32(150, 150, 150, 255) : IM_COL32(255, 225, 130, 255),
+                                                        text);
+                }
+            }
+        }
+        ImGui::End();
+    }
+
+    bool ExpeditionRouteHits(uint64_t remnant) const {
+        return std::any_of(m_expBombs.begin(), m_expBombs.end(), [&](const ExpPlan::Bomb& b) {
+            return std::any_of(b.Hits.begin(), b.Hits.end(), [&](size_t row) {
+                return m_expNodes[row].Type == ExpPlan::Kind::Remnant && m_expNodes[row].EntityId == remnant;
+            });
+        });
+    }
+
+    // A gold frame in the game's own "Runeshape Combinations" list around the combination the route
+    // counts on. The list belongs to the Remnant the player stands at.
+    void DrawExpeditionGoldFrame(ImDrawList* dl) {
+        if (!m_s.ShowExpGoldFrame || !ctx()->Ui.HasFindElements()) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - m_lastExpFrameRead >= std::chrono::milliseconds(250)) {
+            m_lastExpFrameRead = now;
+            m_expFrameRow = 0;
+            const RuneshapeEntry* at = nullptr;
+            float nearest = 90.f;
+            const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
+            for (const auto& rs : m_runeshapes) {
+                const auto pos = m_runeshapePos.find(rs.Device.entityId);
+                if (rs.Device.completed || !player.IsValid || pos == m_runeshapePos.end()) continue;
+                const float d = std::hypot(pos->second.GridX - player.GridPositionX, pos->second.GridY - player.GridPositionY);
+                if (d < nearest) { nearest = d; at = &rs; }
+            }
+            const auto recipe = at ? m_expRecipes.find(at->Device.entityId) : m_expRecipes.end();
+            if (recipe != m_expRecipes.end() && ExpeditionRouteHits(at->Device.entityId) &&
+                recipe->second.Reward >= 0 && recipe->second.Reward < static_cast<int>(at->Rewards.size())) {
+                std::string title = ctx()->Lang.GameString("AreaRewardRunicInscriptions");
+                if (title.empty()) title = "Runeshape Combinations";
+                const auto titles = ctx()->Ui.FindElements(0, title, PluginSDK::UiMatchKind::StringId, 14, true, 1);
+                if (!titles.empty()) {
+                    const auto& reward = at->Rewards[recipe->second.Reward];
+                    const std::string label = std::to_string((std::max)(1, reward.count)) + "x " + reward.name;
+                    const auto rows = ctx()->Ui.FindElements(0, label, PluginSDK::UiMatchKind::StringId, 20, true, 1);
+                    if (!rows.empty()) m_expFrameRow = ctx()->Ui.Read(rows.front()).ParentAddress;
+                }
+            }
+        }
+        float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+        if (!m_expFrameRow || !ctx()->Ui.IsVisible(m_expFrameRow) ||
+            !ctx()->Ui.ComputeScreenRect(m_expFrameRow, x, y, w, h) || w < 10.f || h < 5.f) return;
+        dl->AddRect(ImVec2(x - 2.f, y - 2.f), ImVec2(x + w + 2.f, y + h + 2.f), IM_COL32(255, 205, 50, 255), 4.f, 0, 3.f);
+    }
+
+    // ---- The settings page ------------------------------------------------------------------
+
+    void DrawSettingsHeader() const {
+        ImGui::TextColored(Ui::kGold, "AntiGatekeep");
+        ImGui::SameLine();
+        const std::string where = m_areaName.empty() ? std::string(I18n::Tr("header_no_area"))
+            : m_areaName + " (Lv " + std::to_string(m_areaLevel) + ")";
+        ImGui::TextDisabled("%s", where.c_str());
+        if (!m_statusMsg.empty()) ImGui::TextColored(Ui::kGood, "%s", m_statusMsg.c_str());
+    }
+
+    void DrawMapTab() {
+        Ui::Section(I18n::Tr("sec_map_lines"));
+        if (Ui::BeginGrid("##map_switches")) {
+            const auto cell = [](const char* label, bool* value) {
+                ImGui::TableNextColumn();
+                Ui::Switch(label, value);
+            };
+            cell(I18n::TrId("settings_draw_paths"),     &m_s.DrawPathLines);
+            cell(I18n::TrId("settings_draw_labels"),    &m_s.DrawTargetLabels);
+            cell(I18n::TrId("settings_auto_heuristic"), &m_s.UseAutoHeuristic);
+            ImGui::EndTable();
+        }
+        Ui::Slider(I18n::TrId("settings_line_thickness"), &m_s.LineThickness, 1.0f, 8.0f, "%.1f");
+        Ui::Slider(I18n::TrId("settings_line_opacity"),   &m_s.LineAlpha,     0.05f, 1.0f, "%.2f");
+        Ui::Slider(I18n::TrId("settings_dot_radius"),     &m_s.DotRadius,     2.0f, 12.0f, "%.1f");
+
+        Ui::Section(I18n::Tr("sec_map_marks"));
+        MarkRow(I18n::TrId("settings_draw_transitions"), &m_s.DrawTransitions, &m_s.TransitionColor);
+        MarkRow(I18n::TrId("settings_draw_waypoints"),   &m_s.DrawWaypoints,   &m_s.WaypointColor);
+        MarkRow(I18n::TrId("settings_draw_checkpoints"), &m_s.DrawCheckpoints, &m_s.CheckpointColor);
+        MarkRow(I18n::TrId("settings_draw_walkable"),    &m_s.DrawWalkable,    &m_s.WalkableColor);
+
+        Ui::Section(I18n::Tr("sec_route_colors"));
+        if (Ui::BeginGrid("##route_colors")) {
+            const auto cell = [](const char* label, ImVec4* color) {
+                ImGui::TableNextColumn();
+                Ui::Swatch(label, color);
+            };
+            cell(I18n::TrId("color_next_zone"),     &m_s.NextZoneColor);
+            cell(I18n::TrId("color_required_obj"),  &m_s.RequiredObjColor);
+            cell(I18n::TrId("color_optional_side"), &m_s.OptionalSideColor);
+            cell(I18n::TrId("color_completed"),     &m_s.CompletedColor);
+            ImGui::EndTable();
+        }
+    }
+
+    // A color square, then the switch of what it colors.
+    static void MarkRow(const char* label, bool* shown, ImVec4* color) {
+        Ui::Swatch(label, color, false);
+        ImGui::SameLine();
+        Ui::Switch(label, shown);
+    }
+
+    void DrawEndgameTab() {
+        Ui::Section(I18n::Tr("sec_endgame"));
+        Ui::Switch(I18n::TrId("settings_autohide_campaign_endgame"), &m_s.AutoHideCampaignInEndgame);
+        Ui::Switch(I18n::TrId("settings_show_map_boss_line"),        &m_s.ShowMapBossLine);
+
+        Ui::Section(I18n::Tr("sec_mechanics"));
+        if (ImGui::BeginTable("##mechanics", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
+            ImGui::TableSetupColumn("##color", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn(I18n::Tr("col_mechanic"), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(I18n::Tr("col_dot"),  ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6.f);
+            ImGui::TableSetupColumn(I18n::Tr("col_line"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6.f);
+            ImGui::TableHeadersRow();
+            const auto row = [](const char* label, ImVec4* color, bool* dot, bool* line) {
+                ImGui::PushID(label);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                Ui::Swatch(label, color, false);
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(label, Ui::TextEnd(label));
+                ImGui::TableNextColumn();
+                Ui::Switch("##dot", dot);
+                ImGui::TableNextColumn();
+                Ui::Switch("##line", line);
+                ImGui::PopID();
+            };
+            row(I18n::TrId("color_league_chest"), &m_s.MechanicColor,    &m_s.ShowMechanic,       &m_s.DrawMechanicLine);
+            row(I18n::TrId("color_ritual"),       &m_s.RitualColor,      &m_s.ShowRitualDot,      &m_s.ShowRitualLine);
+            row(I18n::TrId("color_abyss"),        &m_s.AbyssColor,       &m_s.ShowAbyssDot,       &m_s.ShowAbyssLine);
+            row(I18n::TrId("color_breach"),       &m_s.BreachColor,      &m_s.ShowBreachDot,      &m_s.ShowBreachLine);
+            row(I18n::TrId("color_expedition"),   &m_s.ExpeditionColor,  &m_s.ShowExpeditionDot,  &m_s.ShowExpeditionLine);
+            row(I18n::TrId("color_vaal_temple"),  &m_s.VaalTempleColor,  &m_s.ShowVaalTempleDot,  &m_s.ShowVaalTempleLine);
+            row(I18n::TrId("color_stone_circle"), &m_s.StoneCircleColor, &m_s.ShowStoneCircleDot, &m_s.ShowStoneCircleLine);
+            ImGui::EndTable();
+        }
+    }
+
+    void DrawRadarTab() {
+        Ui::Section(I18n::Tr("sec_monster_radar"));
+        MarkRow(I18n::TrId("color_rare_monster"),   &m_s.ShowRareMonsters,   &m_s.RareMonsterColor);
+        MarkRow(I18n::TrId("color_unique_monster"), &m_s.ShowUniqueMonsters, &m_s.UniqueMonsterColor);
+        MarkRow(I18n::TrId("color_magic_monster"),  &m_s.ShowMagicMonsters,  &m_s.MagicMonsterColor);
+        ImGui::BeginDisabled(!m_s.ShowRareMonsters && !m_s.ShowUniqueMonsters && !m_s.ShowMagicMonsters);
+        Ui::Slider(I18n::TrId("settings_monster_dot_radius"), &m_s.MonsterDotRadius, 2.0f, 12.0f, "%.1f px");
+        ImGui::EndDisabled();
+
+        Ui::Section(I18n::Tr("sec_wisp_radar"));
+        Ui::Switch(I18n::TrId("settings_show_wisps"), &m_s.ShowWisps);
+        ImGui::BeginDisabled(!m_s.ShowWisps);
+        Ui::Switch(I18n::TrId("settings_show_wisp_names"),    &m_s.ShowWispNames);
+        Ui::Switch(I18n::TrId("settings_show_wisps_minimap"), &m_s.ShowWispsMinimap);
+        Ui::Slider(I18n::TrId("settings_wisp_icon_size"), &m_s.WispIconSize, 3.0f, 16.0f, "%.1f px");
+        if (ImGui::BeginTable("##wisp_colors", 3, ImGuiTableFlags_SizingStretchSame)) {
+            const auto cell = [](const char* label, ImVec4* color) {
+                ImGui::TableNextColumn();
+                Ui::Swatch(label, color);
+            };
+            cell(I18n::TrId("color_wisp_wild"),   &m_s.WispWildColor);
+            cell(I18n::TrId("color_wisp_primal"), &m_s.WispPrimalColor);
+            cell(I18n::TrId("color_wisp_vivid"),  &m_s.WispVividColor);
+            cell(I18n::TrId("color_wisp_sacred"), &m_s.WispSacredColor);
+            cell(I18n::TrId("color_wisp_blood"),  &m_s.WispBloodColor);
+            cell(I18n::TrId("color_wisp_other"),  &m_s.WispOtherColor);
+            ImGui::EndTable();
+        }
+        if (ImGui::Button(I18n::TrId("settings_wisps_forget"))) m_wispAreas.clear();
+        ImGui::EndDisabled();
+
+        Ui::Section(I18n::Tr("sec_strongbox"));
+        Ui::Switch(I18n::TrId("settings_show_strongboxes"), &m_s.ShowStrongboxes);
+        ImGui::BeginDisabled(!m_s.ShowStrongboxes);
+        Ui::Switch(I18n::TrId("settings_show_strongbox_names"), &m_s.ShowStrongboxNames);
+        ImGui::EndDisabled();
+        Ui::Switch(I18n::TrId("settings_show_strongbox_hud"), &m_s.ShowStrongboxHud);
+        ImGui::BeginDisabled(!m_s.ShowStrongboxHud);
+        Ui::Slider(I18n::TrId("settings_strongbox_scale"), &m_s.StrongboxHudScale, 0.6f, 2.0f, "%.2f");
+        Ui::Slider(I18n::TrId("settings_strongbox_alpha"), &m_s.StrongboxHudAlpha, 0.10f, 1.0f, "%.2f");
+        ImGui::EndDisabled();
+    }
+
+    void DrawExpeditionTab() {
+        if (!ImGui::BeginTabBar("##expedition_tabs")) return;
+        if (ImGui::BeginTabItem(I18n::TrId("sec_exp_planner"))) {
+            DrawExpeditionPlanner();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(I18n::TrId("settings_exp_target_weights"))) {
+            DrawExpeditionTargetWeights();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(I18n::TrId("settings_exp_rune_weights"))) {
+            DrawExpeditionRuneWeights();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(I18n::TrId("settings_exp_relic_weights"))) {
+            DrawExpeditionRelicWeights();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(I18n::TrId("sec_runeshape"))) {
+            DrawRuneListSettings();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+
+    void DrawRuneListSettings() {
+        Ui::Section(I18n::Tr("sec_rune_window"));
+        Ui::Switch(I18n::TrId("settings_show_runeshape_hud"), &m_s.ShowRuneshapeHud);
+        ImGui::BeginDisabled(!m_s.ShowRuneshapeHud);
+        Ui::Switch(I18n::TrId("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized);
+        Ui::Switch(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
+        DrawRuneshapeHotkeySetting();
+        Ui::Slider(I18n::TrId("settings_runeshape_scale"), &m_s.RuneshapeHudScale, 0.6f, 2.0f, "%.2f");
+        Ui::Slider(I18n::TrId("settings_runeshape_alpha"), &m_s.RuneshapeHudAlpha, 0.10f, 1.0f, "%.2f");
+        ImGui::EndDisabled();
+
+        Ui::Section(I18n::Tr("sec_rune_marks"));
+        Ui::Switch(I18n::TrId("settings_show_runeshape_map"),     &m_s.ShowRuneshapeMapTags);
+        Ui::Switch(I18n::TrId("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap);
+
+        Ui::Section(I18n::Tr("sec_prices"));
+        const char* currItems[] = { "Auto (Div/Ex)", "Divine (d)", "Exalted (e)", "Chaos (c)" };
+        Ui::Row(I18n::Tr("settings_runeshape_currency"));
+        ImGui::Combo("##currency", &m_s.RuneshapeCurrency, currItems, 4);
+        Ui::Slider(I18n::TrId("settings_runeshape_min_exalt"), &m_s.RuneshapeMinExalt, 0.0f, 100.0f, "%.0f Ex");
+        const auto ps = ctx()->Prices.GetStatus();
+        const float divEx = (ps.exaltedInChaos > 0.f) ? (ps.divineInChaos / ps.exaltedInChaos) : 0.f;
+        ImGui::TextDisabled("Detected: %d | Prices: %s (%d items, 1d = %.1fc / %.0fe)",
+            static_cast<int>(m_runeshapes.size()),
+            ps.loaded ? "loaded" : "loading",
+            ps.totalItems, ps.divineInChaos, divEx);
+    }
+
+    void DrawCampaignTab() {
+        Ui::Section(I18n::Tr("sec_campaign"));
+        if (Ui::BeginGrid("##guide_switches")) {
+            const auto cell = [](const char* label, bool* value) {
+                ImGui::TableNextColumn();
+                Ui::Switch(label, value);
+            };
+            cell(I18n::TrId("settings_show_leveling"),  &m_s.ShowLevelingHud);
+            cell(I18n::TrId("settings_lock_leveling"),  &m_s.LockLevelingHud);
+            cell(I18n::TrId("settings_show_optional"),  &m_s.ShowOptionalSteps);
+            cell(I18n::TrId("settings_hide_completed"), &m_s.HideCompletedSteps);
+            ImGui::EndTable();
+        }
+        Ui::Slider(I18n::TrId("settings_hud_alpha"), &m_s.LevelingHudAlpha, 0.05f, 1.0f, "%.2f");
+        const auto guides = LevelingGuide::ListGuides(DirectoryPath());
+        if (!guides.empty()) {
+            const std::string curLabel = LevelingGuide::DisplayNameForFile(m_s.GuideFile);
+            Ui::Row(I18n::Tr("settings_guide_file"));
+            if (ImGui::BeginCombo("##guide_file", curLabel.c_str())) {
+                for (const auto& gf : guides) {
+                    const bool selected = (gf == m_s.GuideFile);
+                    const std::string label = LevelingGuide::DisplayNameForFile(gf);
+                    if (ImGui::Selectable(label.c_str(), selected)) {
+                        if (m_guide.Loaded()) m_guide.SaveProgress(DirectoryPath());
+                        m_s.GuideFile = gf;
+                        m_s.Save(DirectoryPath());
+                        m_guide.Load(DirectoryPath(), m_s.GuideFile);
+                        m_manualZoneIdx = -1;
+                        m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
+                        m_forceRescan = true;
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+        }
+        if (ImGui::Button(I18n::TrId("btn_reset_progress"))) {
+            m_guide.ResetProgress();
+            m_guide.SaveProgress(DirectoryPath());
+            m_manualZoneIdx = -1;
+            m_guideZoneIdx = m_guide.AdvanceToArea(m_areaName);
+            m_statusMsg = I18n::Tr("status_progress_reset");
+        }
+        if (m_guide.Loaded()) {
+            const int cur = m_guide.ProgressIndex();
+            const int total = static_cast<int>(m_guide.Zones().size());
+            ImGui::SameLine();
+            if (ImGui::Button(I18n::TrId("btn_prev_step")) && cur > 0) {
+                m_guide.SetProgressIndex(cur - 1);
+                m_guideZoneIdx = m_guide.ProgressIndex();
+                m_manualZoneIdx = -1;
+                m_guide.SaveProgress(DirectoryPath());
+                m_forceRescan = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(I18n::TrId("btn_next_step")) && cur + 1 < total) {
+                m_guide.SetProgressIndex(cur + 1);
+                m_guideZoneIdx = m_guide.ProgressIndex();
+                m_manualZoneIdx = -1;
+                m_guide.SaveProgress(DirectoryPath());
+                m_forceRescan = true;
+            }
+
+            const auto& curZ = m_guide.Zones()[static_cast<size_t>(cur)];
+            const std::string preview = "#" + std::to_string(cur) + " Act " +
+                std::to_string(curZ.Act) + " - " + curZ.Name;
+            Ui::Row(I18n::Tr("settings_jump_zone"));
+            if (ImGui::BeginCombo("##jump_zone", preview.c_str())) {
+                for (int i = 0; i < total; ++i) {
+                    const auto& z = m_guide.Zones()[static_cast<size_t>(i)];
+                    const std::string item = "#" + std::to_string(i) + " Act " +
+                        std::to_string(z.Act) + " - " + z.Name;
+                    const bool selected = (i == cur);
+                    if (ImGui::Selectable(item.c_str(), selected)) {
+                        m_guide.SetProgressIndex(i);
+                        m_guideZoneIdx = i;
+                        m_manualZoneIdx = -1;
+                        m_guide.SaveProgress(DirectoryPath());
+                        m_forceRescan = true;
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+
+            // Inline guide reader inside Settings so you can read & check steps while paused.
+            if (ImGui::BeginChild("##SettingsGuideReader", ImVec2(0.f, 170.f), ImGuiChildFlags_Borders)) {
+                const std::string hdr = "Act " + std::to_string(curZ.Act) + " - " + curZ.Name;
+                ImGui::TextColored(Ui::kGold, "%s", hdr.c_str());
+                ImGui::Separator();
+                for (const auto& step : curZ.Steps) {
+                    if (step.Optional && !m_s.ShowOptionalSteps) continue;
+                    bool done = m_guide.IsCompleted(step.Id);
+                    if (done && m_s.HideCompletedSteps) continue;
+                    const CampaignCategory cat = m_guide.ClassifyStep(step);
+                    const ImVec4 col = ColorForCategory(cat);
+                    const std::string chkId = "##s_" + step.Id;
+                    if (ImGui::Checkbox(chkId.c_str(), &done)) {
+                        m_guide.SetCompleted(step.Id, done);
+                        m_guide.SaveProgress(DirectoryPath());
+                    }
+                    ImGui::SameLine();
+                    ImGui::PushStyleColor(ImGuiCol_Text, col);
+                    ImGui::TextWrapped("%s", step.Text.c_str());
+                    ImGui::PopStyleColor();
+                    if (!step.Reward.empty() && !done) {
+                        ImGui::Indent(26.f);
+                        ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 0.95f), "+ %s", step.Reward.c_str());
+                        ImGui::Unindent(26.f);
+                    }
+                }
+            }
+            ImGui::EndChild();
+        }
+
+        Ui::Section(I18n::Tr("sec_timer_alerts"));
+        Ui::Switch(I18n::TrId("settings_show_timer"),        &m_s.ShowSpeedrunTimer);
+        Ui::Switch(I18n::TrId("settings_pause_timer_focus"), &m_s.PauseTimerOutOfFocus);
+        Ui::Switch(I18n::TrId("settings_show_exp_penalty"),  &m_s.ShowExpPenalty);
+        if (ImGui::Button(I18n::TrId("btn_timer_toggle"))) {
+            m_timerRunning = !m_timerRunning;
+            m_timerLastTick = std::chrono::steady_clock::now();
+            SaveTimerState();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(I18n::TrId("btn_timer_reset"))) {
+            ResetTimerState();
+            SaveTimerState();
+        }
+        {
+            std::string splits;
+            for (int a = 0; a < 4; ++a) {
+                if (m_actSplits[a] > 0.0) {
+                    if (!splits.empty()) splits += " | ";
+                    splits += "A" + std::to_string(a + 1) + ": " + FormatDuration(m_actSplits[a], true);
+                }
+            }
+            if (!splits.empty()) {
+                ImGui::TextDisabled("Splits: %s", splits.c_str());
+            }
+        }
+    }
+
+    void DrawToolsTab() {
+        Ui::Section(I18n::Tr("sec_league_hud"));
+        Ui::Switch(I18n::TrId("settings_show_league_hud"), &m_s.ShowLeagueHud);
+        ImGui::BeginDisabled(!m_s.ShowLeagueHud);
+        Ui::Slider(I18n::TrId("settings_league_hud_scale"), &m_s.LeagueHudScale, 1.0f, 3.0f, "%.1fx");
+        ImGui::EndDisabled();
+
+        Ui::Section(I18n::Tr("sec_vendor"));
+        Ui::Switch(I18n::TrId("settings_vendor_regex_enable"), &m_s.VendorRegexEnabled);
+        ImGui::BeginDisabled(!m_s.VendorRegexEnabled);
+        char regexBuf[512]{};
+        const size_t copyLen = (std::min)(m_s.VendorRegex.size(), sizeof(regexBuf) - 1);
+        std::memcpy(regexBuf, m_s.VendorRegex.data(), copyLen);
+        Ui::Row(I18n::Tr("settings_vendor_regex_pattern"));
+        if (ImGui::InputText("##vendor_regex", regexBuf, sizeof(regexBuf))) m_s.VendorRegex = regexBuf;
+        ImGui::EndDisabled();
+
+        Ui::Section(I18n::Tr("sec_diagnostics"));
+        if (ImGui::Button(I18n::TrId("btn_reload_targets"))) {
+            m_s.LoadRules(DirectoryPath());
+            m_forceRescan = true;
+            m_statusMsg = I18n::TrF("status_rules_reloaded", { { "count", std::to_string(m_s.Rules.size()) } });
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(I18n::TrId("btn_dump_zone"))) {
+            DumpCurrentZone();
+            RequestSleepingDump();
+        }
+        const std::string summary = I18n::TrF("status_summary", {
+            { "area",    m_areaId.empty() ? "-" : m_areaId },
+            { "targets", std::to_string(m_targets.size()) },
+            { "rules",   std::to_string(m_s.Rules.size()) }
+        });
+        ImGui::TextWrapped("%s", summary.c_str());
+        const int activeIdx = (m_manualZoneIdx >= 0) ? m_manualZoneIdx : m_guideZoneIdx;
+        const std::string matchedName =
+            (activeIdx >= 0 && activeIdx < static_cast<int>(m_guide.Zones().size()))
+                ? ("Act " + std::to_string(m_guide.Zones()[static_cast<size_t>(activeIdx)].Act) +
+                   " - " + m_guide.Zones()[static_cast<size_t>(activeIdx)].Name)
+                : "none";
+        const std::string guideDiag = "Char: " + (m_charName.empty() ? "-" : m_charName) +
+            " (Lv " + std::to_string(m_playerLevel) + ") | Guide: " + std::to_string(m_guide.Zones().size()) +
+            " zones | Cursor: #" + std::to_string(m_guide.ProgressIndex()) +
+            " | Area: \"" + m_areaName + "\" (Lv " + std::to_string(m_areaLevel) + ") | Match: " + matchedName;
+        ImGui::PushStyleColor(ImGuiCol_Text, Ui::kMuted);
+        ImGui::TextWrapped("%s", guideDiag.c_str());
+        ImGui::PopStyleColor();
+    }
+
+    void DrawExpeditionPlanner() {
+        Ui::Section(I18n::Tr("sec_exp_show"));
+        Ui::Switch(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
+        ImGui::BeginDisabled(!m_s.ShowExpeditionPlanner);
+        Ui::Switch(I18n::TrId("settings_exp_world_ring"),  &m_s.ShowExpWorldRing);
+        Ui::Switch(I18n::TrId("settings_exp_rune_window"), &m_s.ShowExpRuneWindow);
+        Ui::Switch(I18n::TrId("settings_exp_gold_frame"),  &m_s.ShowExpGoldFrame);
+
+        Ui::Section(I18n::Tr("sec_exp_priorities"));
+        Ui::Switch(I18n::TrId("settings_exp_biggest_last"), &m_s.ExpBiggestLast);
+        Ui::Hint(I18n::Tr("hint_exp_biggest_last"));
+        Ui::Switch(I18n::TrId("settings_exp_expensive"), &m_s.ExpPrioritizeExpensive);
+        ImGui::BeginDisabled(!m_s.ExpPrioritizeExpensive);
+        Ui::Slider(I18n::TrId("settings_exp_min_div"), &m_s.ExpMinDivPriority, 0.0f, 10.0f, "%.1f Div");
+        ImGui::EndDisabled();
+        if (ImGui::Button(I18n::TrId("settings_exp_import"))) {
+            m_expImportFailed = !m_s.ImportExpeditionProfile(DirectoryPath());
+        }
+        if (m_expImportFailed) {
+            ImGui::TextDisabled("Configs/radar/expedition.json could not be read");
+        } else if (!m_s.ExpProfileName.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", m_s.ExpProfileName.c_str());
+        }
+
+        Ui::Section(I18n::Tr("sec_exp_limits"));
+        Ui::Switch(I18n::TrId("settings_exp_auto_mods"), &m_s.ExpAutoScaleMods);
+        Ui::Hint(I18n::Tr("hint_exp_auto_mods"));
+        Ui::Slider(I18n::TrId("settings_exp_charges"),       &m_s.ExpCharges, 1, 30);
+        Ui::Slider(I18n::TrId("settings_exp_grand_charges"), &m_s.ExpGrandCharges, 1, 40);
+        Ui::Slider(I18n::TrId("settings_exp_place_dist"),    &m_s.ExpPlaceRange, 40.f, 260.f, "%.1f");
+        Ui::Slider(I18n::TrId("settings_exp_blast_radius"),  &m_s.ExpBlastSize, 10.f, 120.f, "%.1f");
+        Ui::Slider(I18n::TrId("settings_exp_target_radius"), &m_s.ExpTargetRadius, 100.f, 1000.f, "%.0f");
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("%d targets | %d explosives (%+d%%), distance %.0f (%+d%%), radius %.0f (%+d%%)",
+            static_cast<int>(m_expMarks.size() + m_expRecipes.size()), m_expEffCharges, m_expModChargePct,
+            m_expEffPlaceDist, m_expModPlacePct, m_expEffBlastRadius, m_expModRadiusPct);
+        if (!m_expStatus.empty()) ImGui::TextDisabled("%s", m_expStatus.c_str());
+    }
+
+    void DrawExpeditionTargetWeights() {
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s", I18n::Tr("hint_exp_targets"));
+        const auto weight = [](const char* label, float* value) { Ui::Slider(label, value, 0.f, 100.f, "%.0f"); };
+        weight(I18n::TrId("settings_exp_w_remnant"),   &m_s.ExpWeightRemnant);
+        weight(I18n::TrId("settings_exp_w_chest"),     &m_s.ExpWeightChest);
+        weight(I18n::TrId("settings_exp_w_currency"),  &m_s.ExpWeightChestCurrency);
+        weight(I18n::TrId("settings_exp_w_rare"),      &m_s.ExpWeightChestRare);
+        weight(I18n::TrId("settings_exp_w_logbook"),   &m_s.ExpWeightLogbook);
+        weight(I18n::TrId("settings_exp_w_strongbox"), &m_s.ExpWeightStrongbox);
+        weight(I18n::TrId("settings_exp_w_elite"),     &m_s.ExpWeightElite);
+        weight(I18n::TrId("settings_exp_w_monster"),   &m_s.ExpWeightMonster);
+        weight(I18n::TrId("settings_exp_w_other"),     &m_s.ExpWeightOther);
+    }
+
+    void DrawExpeditionRelicWeights() {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, Ui::kMuted);
+        ImGui::TextWrapped("%s", I18n::Tr("settings_exp_relic_hint"));
+        ImGui::PopStyleColor();
+        Ui::Slider(I18n::TrId("settings_exp_w_relic"), &m_s.ExpWeightRelic, -100.f, 100.f, "%.0f");
+        const auto sliders = [&](const auto& mods, float lowest, float highest) {
+            for (const ExpRelics::Mod& mod : mods) {
+                ImGui::PushID(mod.Id);
+                Ui::Slider(mod.Name, &m_s.ExpRelicMods[mod.Id], lowest, highest, "%.0f");
+                ImGui::PopID();
+            }
+        };
+        Ui::Section(I18n::Tr("settings_exp_relic_up"));
+        sliders(ExpRelics::kUpsides, 0.f, 100.f);
+        Ui::Section(I18n::Tr("settings_exp_relic_down"));
+        sliders(ExpRelics::kDownsides, -100.f, 0.f);
+        for (auto& [mod, weight] : m_s.ExpRelicMods) {
+            if (ExpRelics::Known(mod)) continue;
+            std::string name = mod;
+            if (name.rfind("ExpeditionRelic", 0) == 0) name.erase(0, 15);
+            Ui::Slider((name + "##relic_" + mod).c_str(), &weight, -100.f, 100.f, "%.0f");
+        }
+    }
+
+    void DrawExpeditionRuneWeights() {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, Ui::kMuted);
+        ImGui::TextWrapped("%s", I18n::Tr("settings_exp_transfer_hint"));
+        ImGui::PopStyleColor();
+        if (ImGui::BeginTable("##exp_runes", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+            ImGui::TableSetupColumn("##icon");
+            ImGui::TableSetupColumn("##rune");
+            ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_weight"), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_transfer"), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableHeadersRow();
+            const float size = ImGui::GetFrameHeight();
+            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                ImGui::PushID(r);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                if (ID3D11ShaderResourceView* icon = RuneIconByRow(r)) ImGui::Image(IconId(icon), ImVec2(size, size));
+                else ImGui::Dummy(ImVec2(size, size));
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(ExpPlan::kRunes[r]);
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(-1.f);
+                Ui::Bar("##weight", &m_s.ExpRuneWeights[r], 0.f, 100.f, "%.0f");
+                ImGui::TableNextColumn();
+                const bool follows = m_s.ExpTransferWeights[r] < 0.f;
+                float shown = ExpTransferWeight(r);
+                if (follows) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+                ImGui::SetNextItemWidth(-1.f);
+                if (Ui::Bar("##transfer", &shown, 0.f, 100.f, "%.0f")) m_s.ExpTransferWeights[r] = shown;
+                if (follows) ImGui::PopStyleVar();
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) m_s.ExpTransferWeights[r] = -1.f;
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    }
+
+    // What the planner saw and decided, to check its guesses against the game.
+    void DumpExpeditionPlan(std::ostream& out) {
+        out << "\n=== EXPEDITION PLAN ===\nstatus=" << m_expStatus << " start=(" << m_expStart.X << "," << m_expStart.Y
+            << ") charges=" << m_expEffCharges << " place=" << m_expEffPlaceDist << " radius=" << m_expEffBlastRadius << "\n";
+        for (const auto& p : m_expPlaced) out << "placed id=" << p.Id << " grid=(" << p.X << "," << p.Y << ")\n";
+        for (size_t i = 0; i < m_expBombs.size(); ++i) {
+            const auto& b = m_expBombs[i];
+            out << (i < m_expDone ? "done" : "next") << " #" << ExpBombNumber(i) << " grid=(" << b.X << "," << b.Y
+                << ") gain=" << b.Gain << " hits=" << b.Hits.size() << " runes=";
+            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                if (b.NewRunes >> r & 1) out << ExpPlan::kRunes[r] << " ";
+            }
+            out << "\n";
+        }
+        // Where the game keeps the explosives' number, distance and radius is not known yet: write down
+        // the state of the Expedition's own objects and every number the game shows on screen.
+        for (const auto type : { PluginSDK::EntityType::Renderable, PluginSDK::EntityType::OtherImportant,
+                                 PluginSDK::EntityType::Unidentified, PluginSDK::EntityType::ExpeditionRemnant }) {
+            for (const auto& e : ctx()->Game.GetSnapshot(type).Entities) {
+                const std::string path = AsciiLower(e.Path);
+                if (path.find("expeditiondetonator") == std::string::npos && path.find("expeditionexplosive") == std::string::npos &&
+                    path.find("expeditionplacement") == std::string::npos && path.find("expeditionrelic") == std::string::npos) continue;
+                out << "object " << path << " id=" << e.Id << " grid=(" << e.GridPositionX << "," << e.GridPositionY << ") states:";
+                for (const auto& [name, value] : ReadNamedStates(e)) out << " " << name << "=" << value;
+                if (e.Components.HasStats()) {
+                    out << " stats:";
+                    for (const auto& st : ctx()->Components.EnumerateStats(e.Components.Stats)) out << " " << st.Key << "=" << st.Value;
+                }
+                if (e.Components.OMP) {
+                    out << " mods:";
+                    for (const auto& mod : ctx()->Components.EnumerateMonsterMods(e.Components.OMP)) out << " " << mod.Id;
+                }
+                out << "\n";
+            }
+        }
+        std::vector<std::pair<uintptr_t, int>> queue{ { ctx()->Ui.GetGameUiRoot(), 0 } };
+        for (size_t at = 0; at < queue.size() && at < 6000; ++at) {
+            const auto [node, depth] = queue[at];
+            if (!node || !ctx()->Ui.IsVisible(node)) continue;
+            const std::string text = ctx()->Ui.GetStringId(node);
+            if (!text.empty() && text.size() <= 7 && text.find_first_not_of("0123456789/ ") == std::string::npos) {
+                std::string names;
+                uintptr_t up = node;
+                for (int k = 0; k < 5 && up; ++k, up = ctx()->Ui.Read(up).ParentAddress) names += "<" + ctx()->Ui.GetControlName(up);
+                float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+                ctx()->Ui.ComputeScreenRect(node, x, y, w, h);
+                out << "number '" << text << "' depth=" << depth << " at=(" << x << "," << y << ") " << names << "\n";
+            }
+            if (depth < 14) for (const uintptr_t child : ctx()->Ui.GetChildren(node)) queue.push_back({ child, depth + 1 });
+        }
+        std::unordered_map<std::string, int> models;
+        for (const auto& [id, m] : m_expMarks) ++models[std::to_string(static_cast<int>(m.Kind)) + " " + m.Model];
+        for (const auto& [model, count] : models) out << "marker kind " << model << " x" << count << "\n";
     }
 
     ZonePathSettings                      m_s;
@@ -3542,21 +4547,55 @@ private:
     ImVec2                                m_miniMapHalf{ 0.f, 0.f };
     int                                   m_wispProbeNext = 0;
     bool                                  m_wispScanOn = false;
+    bool                                  m_sleepingDumpPending = false;
+    std::chrono::steady_clock::time_point m_sleepingDumpAt{};
     bool                                  m_wispProbeHit[kWispProbeTypes] = {};
     std::chrono::steady_clock::time_point m_lastWispScan{};
     std::chrono::steady_clock::time_point m_lastWispProbe{};
     std::vector<PluginSDK::Entity>        m_expeditions;
     std::vector<RuneshapeEntry>           m_runeshapes;
-    std::unordered_map<uint64_t, RuneshapePos> m_runeshapeEntityPos;
+    std::unordered_map<uint64_t, RuneshapePos> m_runeshapePos;
+    std::unordered_map<uint64_t, std::vector<PluginSDK::RuneshapeReward>> m_runeshapeRewards;
+    std::unordered_map<std::string, IconPath> m_rewardIconPaths;
+    std::unordered_map<std::string, IconSlot> m_icons;
+    int                                   m_iconFrame = -1;
+    std::chrono::steady_clock::time_point m_lastRuneshapeScan{};
+    uint64_t                              m_hoveredRuneshape = 0;
+    bool                                  m_runeKeyWasDown = false;
+    bool                                  m_runeKeyCapture = false;
+    std::chrono::steady_clock::time_point m_runeKeyCaptureDrawn{};
+    ImVec2                                m_runeHeadingMin{ 0.f, 0.f };
+    ImVec2                                m_runeHeadingMax{ 0.f, 0.f };
+    ImVec2                                m_hoveredRowMin{ 0.f, 0.f };
+    ImVec2                                m_hoveredRowMax{ 0.f, 0.f };
     std::unordered_set<uint64_t>          m_expandedRuneshapes;
-    std::unordered_map<std::string, float> m_radarRuneWeights;
-    ExpPlan::Result                       m_expPlan;
-    std::string                           m_expDetSource      = "none";
+    std::unordered_map<uint32_t, ExpMark> m_expMarks;
+    std::unordered_map<uint32_t, ExpPoint> m_expDetonators;
+    std::unordered_set<uint32_t>          m_expDetonated;
+    std::vector<ExpPoint>                 m_expPlaced;
+    std::vector<ExpPoint>                 m_expPlacedBefore;           // explosives and marks of the scan before
+    std::unordered_map<uint32_t, ExpMark> m_expMarksBefore;
+    std::unordered_map<uint64_t, ExpRecipe> m_expRecipes;
+    ExpPoint                              m_expStart;
+    float                                 m_expPlayerX = 0.f;
+    float                                 m_expPlayerY = 0.f;
+    ExpPlan::Solver                       m_expSolver;
+    std::vector<ExpPlan::Bomb>            m_expBombs;          // the route shown, its Hits rows of m_expNodes
+    std::vector<ExpPlan::Node>            m_expNodes;
+    size_t                                m_expDone = 0;       // points of it already placed
+    size_t                                m_expPlacedAtPlan = 0;
+    uint64_t                              m_expSignature = 0;
+    bool                                  m_expOutdated = false;
+    bool                                  m_expImportFailed = false;
+    std::string                           m_expStatus;
+    uintptr_t                             m_expFrameRow = 0;
+    std::chrono::steady_clock::time_point m_lastExpFrameRead{};
     int                                   m_expEffCharges     = 5;
-    float                                 m_expEffPlaceDist   = 115.f;
-    float                                 m_expEffBlastRadius = 85.f;
+    float                                 m_expEffPlaceDist   = 107.5f;
+    float                                 m_expEffBlastRadius = 35.f;
     int                                   m_expModRadiusPct   = 0;
     int                                   m_expModPlacePct    = 0;
+    int                                   m_expModChargePct   = 0;
     std::chrono::steady_clock::time_point m_lastExpPlanTime{};
     bool                                  m_isEndgame = false;
     std::vector<WalkPoint>                m_levels[kLevels];
