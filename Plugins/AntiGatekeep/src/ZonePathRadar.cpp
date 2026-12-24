@@ -1398,15 +1398,16 @@ private:
         float X = 0.f, Y = 0.f, Z = 0.f;
         Wisp::Info Info;
         std::chrono::steady_clock::time_point LastSeen{};
+        bool WasActive = false;   // its "active" state has been 1
+        bool Gone = false;        // that state ended: it went into a monster or a strongbox
     };
 
-    // While wisps are shown the host is asked for the entities it leaves out by default: sleeping ones
-    // and those it calls Useless, where a wisp can be filed as nothing can target it.
+    // While wisps are shown the host is asked for the entities it calls Useless and leaves out by
+    // default: it files a wisp there, as nothing can target it.
     void RequestWispScan(bool on) {
         if (on == m_wispScanOn) return;
         m_wispScanOn = on;
         ctx()->Overlay.SetIncludeSleepingEntities(on);
-        ctx()->Overlay.SetEntityScanFlags(on ? PluginSDK::EntityScan::IncludeSleeping : 0u);
     }
 
     // The entities of a type without those that only the wisp scan asks for.
@@ -1418,11 +1419,47 @@ private:
         return s;
     }
 
-    // Azmeri wisps move, so the entity types that hold them are read about 15 times a second. Which
-    // type the host files them under is not fixed: the less likely types are probed in turn, one
-    // every quarter second, and join the fast scan only while they hold a wisp. Runs with the large map closed too, since
-    // a wisp is only reported while the player is near it: its last position is kept per area
-    // instance, so it also survives a portal to town and back.
+    // The named states of an entity's state machine, e.g. a wisp's { "active", 1 }. Empty when the
+    // game's layout is not the expected one (state definitions 0xC0 apart, each starting with its name).
+    std::vector<std::pair<std::string, uint64_t>> ReadNamedStates(const PluginSDK::Entity& e) const {
+        std::vector<std::pair<std::string, uint64_t>> states;
+        if (!e.Components.HasStateMachine()) return states;
+        const auto sm = ctx()->Components.ReadStateMachine(e.Components.StateMachine);
+        if (!sm.Valid || !sm.StatesPtr || sm.StatesCount <= 0 || sm.StatesCount > 32) return states;
+        const auto& mem = ctx()->Memory;
+        uintptr_t defs = 0;
+        if (!mem.Read(sm.StatesPtr + 0x10, &defs, sizeof(defs)) || !defs) return states;
+        for (int i = 0; i < sm.StatesCount; ++i) {
+            // The game's std::string: 16 inline characters or a pointer, then length and capacity.
+            struct { char Text[16]; uint64_t Size; uint64_t Capacity; } raw{};
+            const uintptr_t at = defs + static_cast<uintptr_t>(i) * 0xC0;
+            if (!mem.Read(at, &raw, sizeof(raw)) || raw.Size == 0 || raw.Size > 64 || raw.Capacity < raw.Size) return {};
+            std::string name(static_cast<size_t>(raw.Size), '\0');
+            if (raw.Capacity < 16) {
+                if (raw.Size > 15) return {};
+                std::memcpy(name.data(), raw.Text, name.size());
+            } else {
+                uintptr_t text = 0;
+                std::memcpy(&text, raw.Text, sizeof(text));
+                if (!text || !mem.Read(text, name.data(), name.size())) return {};
+            }
+            for (char ch : name) {
+                if (ch < 0x20 || ch > 0x7E) return {};
+            }
+            uint64_t value = 0;
+            if (!ctx()->Sekhema.GetStateMachineValue(e.Components.StateMachine, i, value)) return {};
+            states.emplace_back(std::move(name), value);
+        }
+        return states;
+    }
+
+    // Azmeri wisps move, so the entity types that hold them are read about 15 times a second. The
+    // host files them under Unidentified today; other types are probed in turn, one every quarter
+    // second, and join the fast scan only while they hold a wisp. Runs with the large map closed
+    // too, since a wisp is only reported while the player is near it: its last position is kept per
+    // area instance, so it also survives a portal to town and back. It is dropped once the wisp has
+    // gone into a monster or a strongbox: its "active" state ends, or it is no longer reported
+    // although the player is close to where it was.
     void UpdateWisps() {
         const auto now = std::chrono::steady_clock::now();
         if (now - m_lastWispScan < std::chrono::milliseconds(66)) return;
@@ -1438,10 +1475,13 @@ private:
             bool any = false;
             const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(et);
             m_wispAreaKey = s.CurrentAreaHash.empty() ? m_areaId : s.CurrentAreaHash;
-            if (s.Player.IsValid) m_wispPlayerZ = s.Player.TerrainHeight;
+            if (s.Player.IsValid) {
+                m_wispPlayerZ = s.Player.TerrainHeight;
+                m_wispPlayerGrid = ImVec2(s.Player.GridPositionX, s.Player.GridPositionY);
+            }
             m_miniMapHalf = ImVec2(s.MiniMap.SizeX * 0.5f, s.MiniMap.SizeY * 0.5f);
             for (const auto& e : s.Entities) {
-                if (!e.IsValid && !e.IsSleeping) continue;
+                if (!e.IsValid || e.IsSleeping) continue;
                 if (e.GridPositionX <= 0.f && e.GridPositionY <= 0.f) continue;
                 Wisp::Info info = Wisp::Identify(e.Path, et == PluginSDK::EntityType::AzmeriWisp);
                 if (!info.IsWisp) continue;
@@ -1451,21 +1491,34 @@ private:
                 dot.Y = e.GridPositionY;
                 dot.Z = e.TerrainHeight;
                 dot.Info = std::move(info);
-                if (!e.IsSleeping) dot.LastSeen = now;
+                dot.LastSeen = now;
+                for (const auto& [name, value] : ReadNamedStates(e)) {
+                    if (name != "active") continue;
+                    if (value == 1) dot.WasActive = true;
+                    dot.Gone = dot.WasActive && value != 1;
+                }
             }
             return any;
         };
         scan(PluginSDK::EntityType::Monster);
         scan(PluginSDK::EntityType::AzmeriWisp);
+        scan(PluginSDK::EntityType::Unidentified);
         const PluginSDK::EntityType probeTypes[kWispProbeTypes] = {
             PluginSDK::EntityType::OtherImportant,
             PluginSDK::EntityType::Renderable,
-            PluginSDK::EntityType::Unidentified,
             PluginSDK::EntityType::NPC
         };
         for (int i = 0; i < kWispProbeTypes; ++i) {
             if (i == probe || m_wispProbeHit[i]) m_wispProbeHit[i] = scan(probeTypes[i]);
         }
+
+        // A live wisp is reported well beyond this distance (seen at 128 cells).
+        constexpr float kSurelyReported = 80.f;
+        std::erase_if(m_wispAreas[m_wispAreaKey], [&](const auto& entry) {
+            const WispDot& w = entry.second;
+            return now - w.LastSeen > std::chrono::seconds(2) &&
+                   std::hypot(w.X - m_wispPlayerGrid.x, w.Y - m_wispPlayerGrid.y) < kSurelyReported;
+        });
 
         // Old maps are not returned to: keep the current one when many have piled up.
         if (m_wispAreas.size() > 16) {
@@ -1533,6 +1586,7 @@ private:
         const auto area = m_wispAreas.find(m_wispAreaKey);
         if (area == m_wispAreas.end()) return;
         for (const auto& [id, w] : area->second) {
+            if (w.Gone) continue;
             float sx = 0.f, sy = 0.f;
             if (!ctx()->Render.GridToLargeMap(w.X, w.Y, w.Z - playerZ, sx, sy)) continue;
             const ImVec2 pt(sx, sy);
@@ -1559,6 +1613,7 @@ private:
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
         if (!dl) return;
         for (const auto& [id, w] : area->second) {
+            if (w.Gone) continue;
             float sx = 0.f, sy = 0.f;
             if (!ctx()->Render.GridToMiniMap(w.X, w.Y, w.Z - m_wispPlayerZ, sx, sy)) continue;
             if (std::abs(sx - t.CenterX) > m_miniMapHalf.x || std::abs(sy - t.CenterY) > m_miniMapHalf.y) continue;
@@ -1731,13 +1786,23 @@ private:
                     << " valid=" << e.IsValid << " sleep=" << e.IsSleeping
                     << " hp=" << e.CurrentHP << "/" << e.MaxHP << " icon=" << e.Components.HasMinimapIcon()
                     << " radar=" << (info.IsWisp ? info.Name : "-") << "/" << static_cast<int>(info.Kind)
-                    << " grid=(" << e.GridPositionX << "," << e.GridPositionY << ") " << ap;
+                    << " grid=(" << e.GridPositionX << "," << e.GridPositionY << ") " << ap << " id=" << e.Id << " states:";
+                for (const auto& [name, value] : ReadNamedStates(e)) row << " " << name << "=" << value;
                 wispRows.push_back({ d, row.str() });
             }
         }
         std::sort(wispRows.begin(), wispRows.end(), [](const WispRow& a, const WispRow& b) { return a.dist < b.dist; });
         out << "\n=== AZMERI WISP ENTITIES (" << wispRows.size() << ", nearest first) ===\n";
         for (const auto& r : wispRows) out << r.text << "\n";
+
+        out << "\n=== WISPS ON THE RADAR ===\n";
+        if (const auto area = m_wispAreas.find(m_wispAreaKey); area != m_wispAreas.end()) {
+            for (const auto& [id, w] : area->second) {
+                out << w.Info.Name << " id=" << id << " grid=(" << w.X << "," << w.Y << ") unseen="
+                    << std::chrono::duration<float>(std::chrono::steady_clock::now() - w.LastSeen).count()
+                    << "s active=" << w.WasActive << " gone=" << w.Gone << "\n";
+            }
+        }
 
         // Every kind of entity near the player, whatever its name, to find objects no filter above knows.
         struct NearRow { float dist; int count; std::string text; };
@@ -3228,13 +3293,14 @@ private:
     std::vector<PluginSDK::Entity>        m_abysses;
     std::vector<PluginSDK::Entity>        m_breaches;
     std::vector<PluginSDK::Entity>        m_seenDeliShards;
-    static constexpr int                  kWispProbeTypes = 4;
+    static constexpr int                  kWispProbeTypes = 3;
     // Area instance -> entity id -> last known wisp.
     std::unordered_map<std::string, std::unordered_map<uint32_t, WispDot>> m_wispAreas;
     std::string                           m_wispAreaKey;
     ID3D11ShaderResourceView*             m_wispIcons[static_cast<size_t>(Wisp::Type::Unknown) + 1] = {};
     bool                                  m_wispIconsTried = false;
     float                                 m_wispPlayerZ = 0.f;
+    ImVec2                                m_wispPlayerGrid{ 0.f, 0.f };
     ImVec2                                m_miniMapHalf{ 0.f, 0.f };
     int                                   m_wispProbeNext = 0;
     bool                                  m_wispScanOn = false;
