@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -147,6 +148,8 @@ public:
             start.Y = y;
         }
         BuildPoints(start);
+        m_start = start;
+        m_pass = 0;
         m_beam.push_back(start);
         m_running = !m_points.empty();
     }
@@ -168,7 +171,9 @@ public:
 private:
     static constexpr size_t kBeam = 150;
     static constexpr size_t kPerState = 24;
-    static constexpr float  kPull = 0.3f;
+    // The search runs once for each: how strongly far targets pull at the route. No one value is
+    // best on every map.
+    static constexpr float  kPulls[] = { 0.3f, 0.12f, 0.05f };
 
     struct Point {
         float            X = 0.f;
@@ -294,7 +299,7 @@ private:
             if (d >= reach) continue;
             sum += (n.Value + n.Receives * carried) * (1.f - d / reach);
         }
-        return sum * kPull;
+        return sum * kPulls[m_pass];
     }
 
     void Expand(const State& s) {
@@ -315,7 +320,7 @@ private:
         // The best by gain, and the empty or poor steps that lead towards the rest. This first
         // choice takes what lies around a point without regard to what is hit already; Pull is exact.
         if (stepsLeft > 0) {
-            for (auto& move : m_moves) move.first += kPull * m_points[move.second].Around;
+            for (auto& move : m_moves) move.first += kPulls[m_pass] * m_points[move.second].Around;
         }
         const size_t keep = (std::min)(kPerState, m_moves.size());
         std::partial_sort(m_moves.begin(), m_moves.begin() + static_cast<std::ptrdiff_t>(keep), m_moves.end(),
@@ -358,6 +363,12 @@ private:
         m_at = 0;
         ++m_depth;
         if (m_depth >= m_in.Charges || m_beam.empty()) {
+            if (++m_pass < std::size(kPulls)) {
+                m_beam.assign(1, m_start);
+                m_depth = 0;
+                return;
+            }
+            m_pass = 0;
             BuildResult();
             m_running = false;
         }
@@ -411,6 +422,8 @@ private:
     std::vector<State> m_beam;
     std::vector<State> m_next;
     std::vector<std::pair<float, int>> m_moves;
+    State              m_start;
+    size_t             m_pass = 0;
     int                m_depth = 0;
     size_t             m_at = 0;
     int                m_bestArena = -1;

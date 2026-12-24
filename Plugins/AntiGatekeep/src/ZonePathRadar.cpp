@@ -3822,7 +3822,7 @@ private:
             ScanExpedition();
             PrepareExpeditionPlan();
         }
-        if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(1000))) {
+        if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(1500))) {
             m_expBombs = m_expSolver.Best().Bombs;
             m_expNodes = m_expSolver.In().Nodes;
             m_expDone = 0;
