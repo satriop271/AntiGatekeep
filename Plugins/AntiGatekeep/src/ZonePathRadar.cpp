@@ -3589,20 +3589,9 @@ private:
             const auto away = [&](const ExpPoint& p) {
                 return std::hypot(p.X - player.GridPositionX, p.Y - player.GridPositionY);
             };
-            // The game takes back the explosive placed last, so only that one can be an undo. An
-            // earlier one that is not listed is out of sight, however near it seems.
             const bool still = std::hypot(m_expPlayerX - player.GridPositionX, m_expPlayerY - player.GridPositionY) < 1.f;
-            const auto gone = [&](const auto& entry) {
-                return !placedSeen.count(entry.first) &&
-                       (away(entry.second) < 80.f || (still && m_expPlacedSeen.count(entry.first)));
-            };
-            goneNear = std::any_of(m_expPlacedKnown.begin(), m_expPlacedKnown.end(), gone);
-            while (!m_expPlacedKnown.empty()) {
-                const auto last = std::max_element(m_expPlacedKnown.begin(), m_expPlacedKnown.end(),
-                                                   [](const auto& x, const auto& y) { return x.first < y.first; });
-                if (!gone(*last)) break;
-                m_expPlacedKnown.erase(last);
-            }
+            goneNear = ExpPlan::ForgetTakenBack(m_expPlacedKnown, placedSeen, m_expPlacedSeen, player.GridPositionX,
+                                                player.GridPositionY, still);
             m_expPlacedSeen = placedSeen;
             m_expPlayerX = player.GridPositionX;
             m_expPlayerY = player.GridPositionY;

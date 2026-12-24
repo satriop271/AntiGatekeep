@@ -547,6 +547,27 @@ inline bool KeepRoute(const std::vector<Bomb>& route, const std::vector<Node>& n
     return found.Best().Score <= score * 1.1f;
 }
 
+// Forgets the explosives that were taken back. `known` has every explosive placed, by id; `listed` and
+// `before` are the ids the game lists now and listed a moment ago. The game drops far objects from its
+// list, so one that is missing counts as gone only beside the player. And it takes back the one placed
+// last, so an earlier one stays known while a later one is there.
+// Returns whether any explosive is gone from beside the player.
+template <class Known, class Ids>
+bool ForgetTakenBack(Known& known, const Ids& listed, const Ids& before, float playerX, float playerY, bool still) {
+    const auto gone = [&](const auto& entry) {
+        if (listed.count(entry.first)) return false;
+        const float away = std::hypot(entry.second.X - playerX, entry.second.Y - playerY);
+        return away < 80.f || (still && away < 120.f && before.count(entry.first));
+    };
+    const bool any = std::any_of(known.begin(), known.end(), gone);
+    while (!known.empty()) {
+        const auto last = std::max_element(known.begin(), known.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        if (!gone(*last)) break;
+        known.erase(last);
+    }
+    return any;
+}
+
 // The game's own "explosives left" number, set against the explosives seen on the ground. It gives
 // the total, and tells an explosive taken back from one that is only out of sight.
 class ChargeCounter {
