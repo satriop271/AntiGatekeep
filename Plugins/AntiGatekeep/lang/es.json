@@ -99,7 +99,7 @@
   "settings_strongbox_alpha": "Strongbox list opacity",
   "settings_exp_grand_charges": "Explosives in Grand Expeditions",
   "settings_exp_rune_window": "Show rune window (runes the monsters get on the route)",
-  "settings_exp_gold_frame": "Gold frame on the planned combination in the game's list",
+  "settings_exp_gold_frame": "Mark the suggested reward in the game's rune list",
   "settings_exp_expensive": "Prioritize expensive rewards",
   "settings_exp_biggest_last": "Biggest pack last",
   "settings_exp_target_radius": "Target radius on normal maps (grid)",

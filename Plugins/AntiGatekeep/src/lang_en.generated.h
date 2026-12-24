@@ -85,7 +85,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "settings_exp_col_transfer", "Transfer (golden)" },
     { "settings_exp_col_weight", "Weight" },
     { "settings_exp_expensive", "Prioritize expensive rewards" },
-    { "settings_exp_gold_frame", "Gold frame on the planned combination in the game's list" },
+    { "settings_exp_gold_frame", "Mark the suggested reward in the game's rune list" },
     { "settings_exp_grand_charges", "Explosives in Grand Expeditions" },
     { "settings_exp_import", "Use the weights of PoeFixer's own planner" },
     { "settings_exp_min_div", "Expensive from" },

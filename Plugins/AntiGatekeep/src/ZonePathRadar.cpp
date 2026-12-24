@@ -101,7 +101,7 @@ public:
         m_expeditions.clear();
         m_runeshapes.clear();
         m_runeshapePos.clear();
-        m_runeshapeRewards.clear();
+        m_runeshapeOffers.clear();
         m_expandedRuneshapes.clear();
         ClearExpedition();
         ctx()->Log.Info("ZonePathRadar disabled");
@@ -190,7 +190,7 @@ public:
             if (ImDrawList* bgDl = ImGui::GetBackgroundDrawList()) {
                 if (m_s.ShowExpWorldRing) DrawExpeditionWorldRings(bgDl);
                 if (m_s.ShowExpMinimapNext) DrawExpeditionNextOnMinimap(bgDl);
-                DrawExpeditionGoldFrame(bgDl);
+                DrawSuggestedReward(bgDl);
             }
             DrawExpeditionRuneWindow();
         }
@@ -1314,6 +1314,36 @@ private:
         }
     }
 
+    // The title line of a HUD window, as last drawn. While playing the windows let every click through
+    // to the game; only the title takes the mouse, so that the window can be dragged by it.
+    struct HudTitle {
+        ImVec2 Min{};
+        ImVec2 Max{};
+        bool   Held = false;
+    };
+
+    // Whether the mouse is on the title or drags it; asks for the mouse if so.
+    bool GrabTitle(HudTitle& title) {
+        const ImGuiIO& io = ImGui::GetIO();
+        const bool over = io.MousePos.x >= title.Min.x && io.MousePos.x < title.Max.x &&
+                          io.MousePos.y >= title.Min.y && io.MousePos.y < title.Max.y;
+        const bool dropped = title.Held && !io.MouseDown[0];
+        if (!io.MouseDown[0]) title.Held = false;
+        else if (over && ImGui::IsMouseClicked(0)) title.Held = true;   // the mouse may outrun the window
+        if (dropped) m_s.Save(DirectoryPath());
+        const bool grabbed = over || title.Held;
+        if (grabbed || !m_s.LockLevelingHud) ctx()->Overlay.SetWantsOverlayInput(true);
+        return grabbed;
+    }
+
+    // Called right after the last item of the title line.
+    static void EndTitle(HudTitle& title, bool lit) {
+        const ImVec2 corner = ImGui::GetWindowPos();
+        title.Min = corner;
+        title.Max = ImVec2(corner.x + ImGui::GetWindowWidth(), ImGui::GetItemRectMax().y + 3.f);
+        if (lit) ImGui::GetWindowDrawList()->AddRectFilled(title.Min, title.Max, IM_COL32(255, 255, 255, 28), 3.f);
+    }
+
     // The closed strongboxes found so far: an arrow pointing the way it is on the map, the distance
     // in grid cells, the box and the spirit inside it. Boxes with a spirit come first.
     void DrawStrongboxHud() {
@@ -1332,21 +1362,22 @@ private:
             if (a.Box->Spirit.IsWisp != b.Box->Spirit.IsWisp) return a.Box->Spirit.IsWisp;
             return a.Dist < b.Dist;
         });
-        if (!m_s.LockLevelingHud) ctx()->Overlay.SetWantsOverlayInput(true);
+        const bool onTitle = GrabTitle(m_strongboxTitle);
 
         ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                  ImGuiWindowFlags_NoSavedSettings;
-        if (!interactive) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        if (!interactive && !onTitle) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
         ImGui::SetNextWindowPos(ImVec2(m_s.StrongboxHudPosX, m_s.StrongboxHudPosY), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowBgAlpha(m_s.StrongboxHudAlpha);
         if (ImGui::Begin("##AntiGatekeepStrongboxHud", nullptr, flags)) {
-            if (interactive) {
+            if (interactive || onTitle) {
                 const ImVec2 pos = ImGui::GetWindowPos();
                 m_s.StrongboxHudPosX = pos.x;
                 m_s.StrongboxHudPosY = pos.y;
             }
             ImGui::SetWindowFontScale(m_s.StrongboxHudScale);
             ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Strongboxes (%d)", static_cast<int>(rows.size()));
+            EndTitle(m_strongboxTitle, onTitle);
             for (const Row& row : rows) {
                 const float h = ImGui::GetTextLineHeight();
                 const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -2788,7 +2819,7 @@ private:
         if (areaChanged) {
             m_runeshapes.clear();
             m_runeshapePos.clear();
-            m_runeshapeRewards.clear();
+            m_runeshapeOffers.clear();
             m_expandedRuneshapes.clear();
             ClearExpedition();
         }
@@ -2809,11 +2840,7 @@ private:
         for (auto& d : devs) {
             RuneshapeEntry entry;
             entry.Device = std::move(d);
-            // A finished device may no longer list its rewards: keep what it offered, and so its number.
-            auto& known = m_runeshapeRewards[entry.Device.entityId];
-            auto rewards = ctx()->Runeshape.Rewards(entry.Device.entityId);
-            if (!rewards.empty()) known = std::move(rewards);
-            entry.Rewards = known;
+            entry.Rewards = RememberOffer(entry.Device, ctx()->Runeshape.Rewards(entry.Device.entityId));
             std::stable_sort(entry.Rewards.begin(), entry.Rewards.end(),
                              [](const PluginSDK::RuneshapeReward& a, const PluginSDK::RuneshapeReward& b) {
                                  return a.totalChaos > b.totalChaos;
@@ -2828,6 +2855,59 @@ private:
                   });
         for (size_t i = 0; i < m_runeshapes.size(); ++i) m_runeshapes[i].Number = static_cast<int>(i) + 1;
         LocateRuneshapes();
+    }
+
+    struct RuneshapeOffer {
+        int  Holes = 0;
+        int  Anchor = -1;
+        int  AnchorPos = 0;
+        bool Changing = false;   // it read differently the last time
+        std::vector<PluginSDK::RuneshapeReward> Rewards;
+    };
+
+    // Liquid Verisium gives a device other runes, and so other rewards. A list that only got shorter
+    // is a reward being chosen.
+    static bool IsReroll(const RuneshapeOffer& was, const PluginSDK::Runeshape& device,
+                         const std::vector<PluginSDK::RuneshapeReward>& rewards) {
+        if (device.holeCount != was.Holes || device.anchorRuneIdx != was.Anchor || device.anchorPos != was.AnchorPos) return true;
+        return !was.Rewards.empty() && std::any_of(rewards.begin(), rewards.end(), [&](const PluginSDK::RuneshapeReward& a) {
+            return std::none_of(was.Rewards.begin(), was.Rewards.end(), [&](const PluginSDK::RuneshapeReward& b) {
+                return a.name == b.name && a.count == b.count;
+            });
+        });
+    }
+
+    // What a device offers. A finished one may no longer list its rewards: it keeps what it offered,
+    // and so its number. A reroll starts the planned route over.
+    const std::vector<PluginSDK::RuneshapeReward>& RememberOffer(const PluginSDK::Runeshape& device,
+                                                                 std::vector<PluginSDK::RuneshapeReward> rewards) {
+        const auto [it, isNew] = m_runeshapeOffers.try_emplace(device.entityId);
+        RuneshapeOffer& known = it->second;
+        if (device.completed && !isNew) return known.Rewards;
+        if (!isNew && IsReroll(known, device, rewards)) {
+            // Seen twice in a row, so that one bad read changes nothing.
+            known.Changing = !known.Changing;
+            if (known.Changing) return known.Rewards;
+            known.Rewards.clear();
+            m_expReplanNow = true;
+        }
+        known.Changing = false;
+        known.Holes = device.holeCount;
+        known.Anchor = device.anchorRuneIdx;
+        known.AnchorPos = device.anchorPos;
+        // The gold border can go away once a reward is chosen: its rune is still the one that carries.
+        for (auto& reward : rewards) {
+            if (!reward.propagatingRunes.empty()) continue;
+            for (const auto& old : known.Rewards) {
+                if (old.name != reward.name || old.count != reward.count) continue;
+                reward.propagatingRunes = old.propagatingRunes;
+                reward.propagatingCount = old.propagatingCount;
+                reward.propagatingHasRare = old.propagatingHasRare;
+                break;
+            }
+        }
+        if (!rewards.empty()) known.Rewards = std::move(rewards);
+        return known.Rewards;
     }
 
     // The host files the devices under ExpeditionMarker; the other types are read only while a
@@ -2925,17 +3005,15 @@ private:
 
     // Each device: its number, its rune, the picture, name and price of its best reward. The row
     // under the mouse is found by position, so the rows never take a click from the game. Only the
-    // heading does, while the mouse is on it: a click there minimizes or restores the list.
+    // heading does, while the mouse is on it: a click there minimizes or restores the list, a drag
+    // moves it.
     void DrawRuneshapeHud() {
         m_hoveredRuneshape = 0;
         if (!m_s.ShowRuneshapeHud) return;
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
         if (m_runeshapes.empty() && !interactive) return;
         ToggleRuneshapesOnHotkey();
-        const ImVec2 mouse = ImGui::GetIO().MousePos;   // against the heading as last drawn
-        const bool onHeading = mouse.x >= m_runeHeadingMin.x && mouse.x < m_runeHeadingMax.x &&
-                               mouse.y >= m_runeHeadingMin.y && mouse.y < m_runeHeadingMax.y;
-        if (!m_s.LockLevelingHud || onHeading) ctx()->Overlay.SetWantsOverlayInput(true);
+        const bool onHeading = GrabTitle(m_runeTitle);
 
         const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
         const float minChaos = RuneshapeMinChaos(rates);
@@ -2954,7 +3032,7 @@ private:
 
         ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                  ImGuiWindowFlags_NoSavedSettings;
-        if (!interactive) flags |= ImGuiWindowFlags_NoMove | (onHeading ? 0 : ImGuiWindowFlags_NoInputs);
+        if (!interactive) flags |= onHeading ? 0 : ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs;
         ImGui::SetNextWindowPos(ImVec2(m_s.RuneshapeHudPosX, m_s.RuneshapeHudPosY), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowBgAlpha(m_s.RuneshapeHudAlpha);
 
@@ -2964,7 +3042,7 @@ private:
                                         : ImVec4(0.35f, 0.78f, 1.00f, 0.80f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, hasDivHit ? 2.0f : 1.2f);
         if (ImGui::Begin("##AntiGatekeepRuneshapeHud", nullptr, flags)) {
-            if (interactive) {
+            if (interactive || onHeading) {
                 const ImVec2 pos = ImGui::GetWindowPos();
                 m_s.RuneshapeHudPosX = pos.x;
                 m_s.RuneshapeHudPosY = pos.y;
@@ -2982,9 +3060,7 @@ private:
                                        FormatRuneshapePrice(topChaos, rates).c_str());
                 }
             }
-            const ImVec2 corner = ImGui::GetWindowPos();
-            m_runeHeadingMin = corner;
-            m_runeHeadingMax = ImVec2(corner.x + ImGui::GetWindowWidth(), ImGui::GetItemRectMax().y + 3.f);
+            EndTitle(m_runeTitle, onHeading);
             if (onHeading && ImGui::IsWindowHovered() && ImGui::IsMouseReleased(0) &&
                 ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f) {
                 ToggleRuneshapesMinimized();
@@ -3370,6 +3446,7 @@ private:
         m_expDetonators.clear();
         m_expDetonated.clear();
         m_expRecipes.clear();
+        m_expAdvice.clear();
         m_expStart = {};
         m_expSolver.Cancel();
         m_expBombs.clear();
@@ -3651,12 +3728,105 @@ private:
         return best;
     }
 
+    // The reward to take at a Remnant, given the runes that are carried to it already and how much
+    // comes after it. The same rune does not stack, so it carries only what is new; with nothing to
+    // carry, the dearest reward.
+    struct ExpAdvice {
+        int      Reward = -1;     // row of RuneshapeEntry::Rewards
+        uint64_t Carries = 0;     // its new golden runes
+        int      Later = 0;       // Remnants they reach
+        bool     Expensive = false;
+        bool     OnRoute = false;
+    };
+
+    ExpAdvice AdviseReward(const RuneshapeEntry& rs, uint64_t carried, float receives, float divineInChaos) const {
+        ExpAdvice best;
+        best.Expensive = m_s.ExpPrioritizeExpensive && divineInChaos > 0.f && rs.BestChaos > 0.f &&
+                         rs.BestChaos >= m_s.ExpMinDivPriority * divineInChaos;
+        float bestGain = -1.f;
+        for (size_t i = 0; i < rs.Rewards.size(); ++i) {   // dearest first
+            const uint64_t fresh = ExpPlan::RuneMask(rs.Rewards[i].propagatingRunes) & ~carried;
+            float gain = 0.f;
+            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                if (fresh >> r & 1) gain += ExpTransferWeight(r) * receives;
+            }
+            if (gain <= bestGain) continue;
+            bestGain = gain;
+            best.Reward = static_cast<int>(i);
+            best.Carries = fresh;
+            if (best.Expensive) break;
+        }
+        return best;
+    }
+
+    // Goes through the explosives on the ground and the route after them, in order.
+    void AdviseExpedition() {
+        if (m_expBombs.empty() && m_expSolver.Running()) return;   // the last advice stands until the route is ready
+        struct Stage { std::vector<uint64_t> Remnants; float Receives = 0.f; ExpPlan::Bomb* Bomb = nullptr; };
+        std::vector<Stage> stages;
+        std::unordered_set<uint64_t> taken;
+        for (const auto& p : m_expPlaced) {
+            Stage stage;
+            for (const auto& [id, n] : m_expRemnants) {
+                if (std::hypot(n.X - p.X, n.Y - p.Y) > m_expEffBlastRadius || !taken.insert(id).second) continue;
+                stage.Remnants.push_back(id);
+                stage.Receives += n.Receives;
+            }
+            stages.push_back(std::move(stage));
+        }
+        for (size_t i = m_expDone; i < m_expBombs.size(); ++i) {
+            Stage stage;
+            stage.Bomb = &m_expBombs[i];
+            for (const size_t row : m_expBombs[i].Hits) {
+                const ExpPlan::Node& n = m_expNodes[row];
+                if (n.Type == ExpPlan::Kind::Remnant && !taken.insert(n.EntityId).second) continue;
+                if (n.Type == ExpPlan::Kind::Remnant) stage.Remnants.push_back(n.EntityId);
+                stage.Receives += n.Receives;
+            }
+            stages.push_back(std::move(stage));
+        }
+
+        m_expAdvice.clear();
+        const float divine = ctx()->Prices.GetRates().divineInChaos;
+        std::unordered_map<uint64_t, const RuneshapeEntry*> entries;
+        for (const auto& rs : m_runeshapes) {
+            entries[rs.Device.entityId] = &rs;
+            m_expAdvice[rs.Device.entityId] = AdviseReward(rs, 0, 0.f, divine);   // off the route: the dearest
+        }
+        float receives = 0.f;
+        int later = 0;
+        for (const Stage& stage : stages) {
+            receives += stage.Receives;
+            later += static_cast<int>(stage.Remnants.size());
+        }
+        uint64_t carried = 0;
+        for (const Stage& stage : stages) {
+            receives = (std::max)(0.f, receives - stage.Receives);
+            later -= static_cast<int>(stage.Remnants.size());
+            const uint64_t before = carried;
+            for (const uint64_t id : stage.Remnants) {
+                const auto rs = entries.find(id);
+                if (rs == entries.end()) continue;
+                ExpAdvice advice = AdviseReward(*rs->second, carried, later > 0 ? receives : 0.f, divine);
+                advice.Later = later;
+                advice.OnRoute = true;
+                carried |= advice.Carries;
+                m_expAdvice[id] = advice;
+            }
+            // The rings and the rune window show what the suggested rewards carry.
+            if (stage.Bomb && std::all_of(stage.Remnants.begin(), stage.Remnants.end(), [&](uint64_t id) { return entries.count(id); })) {
+                stage.Bomb->NewRunes = carried & ~before;
+            }
+        }
+    }
+
     void UpdateExpeditionPlan() {
         const auto now = std::chrono::steady_clock::now();
         if (now - m_lastExpPlanTime >= std::chrono::milliseconds(500)) {
             m_lastExpPlanTime = now;
             ScanExpedition();
             PrepareExpeditionPlan();
+            AdviseExpedition();
         }
         if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(1500))) {
             const bool keep = m_expOnlyIfBetter && ExpPlan::KeepRoute(m_expBombs, m_expNodes, m_expScore, m_expSolver);
@@ -3669,6 +3839,7 @@ private:
             m_expDone = 0;
             m_expPlacedAtPlan = m_expSolver.In().Placed.size();
             m_expStatus = m_expBombs.empty() ? "nothing in reach" : "";
+            AdviseExpedition();
         }
     }
 
@@ -4103,13 +4274,14 @@ private:
     void DrawExpeditionRuneWindow() {
         if (!m_s.ShowExpRuneWindow || m_expStart.Id == 0) return;
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
+        const bool onTitle = GrabTitle(m_routeTitle);
         ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                  ImGuiWindowFlags_NoSavedSettings;
-        if (!interactive) flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs;
+        if (!interactive && !onTitle) flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs;
         ImGui::SetNextWindowPos(ImVec2(m_s.ExpRuneWindowPosX, m_s.ExpRuneWindowPosY), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowBgAlpha(m_s.RuneshapeHudAlpha);
         if (ImGui::Begin("##AntiGatekeepExpeditionPlan", nullptr, flags)) {
-            if (interactive) {
+            if (interactive || onTitle) {
                 const ImVec2 pos = ImGui::GetWindowPos();
                 m_s.ExpRuneWindowPosX = pos.x;
                 m_s.ExpRuneWindowPosY = pos.y;
@@ -4117,6 +4289,7 @@ private:
             ImGui::SetWindowFontScale(m_s.RuneshapeHudScale);
             ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.00f, 1.00f), "Expedition route  %d/%d explosives",
                                static_cast<int>(m_expPlaced.size()), m_expEffCharges);
+            EndTitle(m_routeTitle, onTitle);
             ImGui::TextDisabled("%s", m_expCounter.Trusted() ? "count read from the game" : "count estimated");
             if (!m_expStatus.empty()) ImGui::TextDisabled("%s", m_expStatus.c_str());
 
@@ -4162,41 +4335,135 @@ private:
         });
     }
 
-    // A gold frame in the game's own "Runeshape Combinations" list around the combination the route
-    // counts on. The list belongs to the Remnant the player stands at.
-    void DrawExpeditionGoldFrame(ImDrawList* dl) {
+    static std::string RuneshapeLabel(const PluginSDK::RuneshapeReward& reward) {
+        return std::to_string((std::max)(1, reward.count)) + "x " + reward.name;
+    }
+
+    // The line of the game's list that holds `label`: the largest of its parents that is still one line.
+    uintptr_t LineOfLabel(uintptr_t label) const {
+        float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+        if (!ctx()->Ui.ComputeScreenRect(label, x, y, w, h) || h < 1.f) return label;
+        const float limit = h * 3.2f;
+        for (int k = 0; k < 3; ++k) {
+            const uintptr_t parent = ctx()->Ui.Read(label).ParentAddress;
+            if (!parent || !ctx()->Ui.ComputeScreenRect(parent, x, y, w, h) || h > limit) break;
+            label = parent;
+        }
+        return label;
+    }
+
+    // Finds the suggested reward's line in the game's own "Runeshape Combinations" list. The list does
+    // not say whose it is: it is the Remnant near the player whose rewards it shows.
+    void FindSuggestedLine() {
+        m_expFrameRow = 0;
+        m_expFrameDevice = 0;
+        const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
+        if (!player.IsValid) return;
+        std::vector<std::pair<float, const RuneshapeEntry*>> close;
+        for (const auto& rs : m_runeshapes) {
+            const auto pos = m_runeshapePos.find(rs.Device.entityId);
+            if (rs.Device.completed || rs.Rewards.empty() || pos == m_runeshapePos.end()) continue;
+            const float d = std::hypot(pos->second.GridX - player.GridPositionX, pos->second.GridY - player.GridPositionY);
+            if (d < 90.f) close.push_back({ d, &rs });
+        }
+        if (close.empty()) return;
+        std::sort(close.begin(), close.end());
+        if (close.size() > 3) close.resize(3);
+
+        std::string title = ctx()->Lang.GameString("AreaRewardRunicInscriptions");
+        if (title.empty()) title = "Runeshape Combinations";
+        const auto titles = ctx()->Ui.FindElements(0, title, PluginSDK::UiMatchKind::StringId, 20, true, 1);
+        if (titles.empty()) return;
+        auto find = [&](uintptr_t root, const PluginSDK::RuneshapeReward& reward) {
+            return ctx()->Ui.FindElements(root, RuneshapeLabel(reward), PluginSDK::UiMatchKind::StringId, 12, true, 8);
+        };
+        // The window: the nearest parent of the title that holds a reward of one of them.
+        uintptr_t window = ctx()->Ui.Read(titles.front()).ParentAddress;
+        for (int k = 0; k < 5 && window; ++k, window = ctx()->Ui.Read(window).ParentAddress) {
+            const RuneshapeEntry* whose = nullptr;
+            float most = 0.f;
+            for (const auto& [d, rs] : close) {
+                int shown = 0;
+                for (const auto& reward : rs->Rewards) shown += !find(window, reward).empty();
+                const float share = static_cast<float>(shown) / static_cast<float>(rs->Rewards.size());
+                if (share > most) { most = share; whose = rs; }
+            }
+            if (!whose) continue;
+            const auto advice = m_expAdvice.find(whose->Device.entityId);
+            if (advice == m_expAdvice.end() || advice->second.Reward < 0 ||
+                advice->second.Reward >= static_cast<int>(whose->Rewards.size())) return;
+            const auto& reward = whose->Rewards[advice->second.Reward];
+            const auto labels = find(window, reward);
+            if (labels.empty()) return;
+            // The same reward can be listed twice with other runes, in the same order as here.
+            size_t twin = 0;
+            for (int i = 0; i < advice->second.Reward; ++i) twin += RuneshapeLabel(whose->Rewards[i]) == RuneshapeLabel(reward);
+            m_expFrameRow = LineOfLabel(labels[(std::min)(twin, labels.size() - 1)]);
+            m_expFrameDevice = whose->Device.entityId;
+            return;
+        }
+    }
+
+    // Why the reward is suggested, in a line or two.
+    static std::string AdviceReason(const ExpAdvice& advice) {
+        if (!advice.OnRoute) return "Not on the route: highest price";
+        if (advice.Expensive) return "Expensive reward first";
+        if (!advice.Carries || advice.Later == 0) return "No new rune to carry on: highest price";
+        std::string runes;
+        for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+            if (advice.Carries >> r & 1) runes += (runes.empty() ? "" : ", ") + std::string(ExpPlan::kRunes[r]);
+        }
+        return runes + " carries on to " + std::to_string(advice.Later) + (advice.Later == 1 ? " Remnant" : " Remnants");
+    }
+
+    // Marks the suggested reward in the game's own list, with a note beside the list. In green, as the
+    // game puts a gold frame of its own on the line under the mouse.
+    void DrawSuggestedReward(ImDrawList* dl) {
         if (!m_s.ShowExpGoldFrame || !ctx()->Ui.HasFindElements()) return;
         const auto now = std::chrono::steady_clock::now();
         if (now - m_lastExpFrameRead >= std::chrono::milliseconds(250)) {
             m_lastExpFrameRead = now;
-            m_expFrameRow = 0;
-            const RuneshapeEntry* at = nullptr;
-            float nearest = 90.f;
-            const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
-            for (const auto& rs : m_runeshapes) {
-                const auto pos = m_runeshapePos.find(rs.Device.entityId);
-                if (rs.Device.completed || !player.IsValid || pos == m_runeshapePos.end()) continue;
-                const float d = std::hypot(pos->second.GridX - player.GridPositionX, pos->second.GridY - player.GridPositionY);
-                if (d < nearest) { nearest = d; at = &rs; }
-            }
-            const auto recipe = at ? m_expRecipes.find(at->Device.entityId) : m_expRecipes.end();
-            if (recipe != m_expRecipes.end() && ExpeditionRouteHits(at->Device.entityId) &&
-                recipe->second.Reward >= 0 && recipe->second.Reward < static_cast<int>(at->Rewards.size())) {
-                std::string title = ctx()->Lang.GameString("AreaRewardRunicInscriptions");
-                if (title.empty()) title = "Runeshape Combinations";
-                const auto titles = ctx()->Ui.FindElements(0, title, PluginSDK::UiMatchKind::StringId, 14, true, 1);
-                if (!titles.empty()) {
-                    const auto& reward = at->Rewards[recipe->second.Reward];
-                    const std::string label = std::to_string((std::max)(1, reward.count)) + "x " + reward.name;
-                    const auto rows = ctx()->Ui.FindElements(0, label, PluginSDK::UiMatchKind::StringId, 20, true, 1);
-                    if (!rows.empty()) m_expFrameRow = ctx()->Ui.Read(rows.front()).ParentAddress;
-                }
-            }
+            FindSuggestedLine();
         }
         float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
         if (!m_expFrameRow || !ctx()->Ui.IsVisible(m_expFrameRow) ||
             !ctx()->Ui.ComputeScreenRect(m_expFrameRow, x, y, w, h) || w < 10.f || h < 5.f) return;
-        dl->AddRect(ImVec2(x - 2.f, y - 2.f), ImVec2(x + w + 2.f, y + h + 2.f), IM_COL32(255, 205, 50, 255), 4.f, 0, 3.f);
+        const auto rs = std::find_if(m_runeshapes.begin(), m_runeshapes.end(),
+                                     [&](const RuneshapeEntry& e) { return e.Device.entityId == m_expFrameDevice; });
+        const auto advice = m_expAdvice.find(m_expFrameDevice);
+        if (rs == m_runeshapes.end() || advice == m_expAdvice.end() || advice->second.Reward < 0 ||
+            advice->second.Reward >= static_cast<int>(rs->Rewards.size())) return;
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        const auto priced = [&](const PluginSDK::RuneshapeReward& reward) {
+            return RewardText(reward) + "  " + FormatRuneshapePrice(reward.totalChaos, rates);
+        };
+        const auto& reward = rs->Rewards[advice->second.Reward];
+        std::vector<std::string> lines{ "Suggested: " + priced(reward), AdviceReason(advice->second) };
+        if (rs->Rewards.front().totalChaos > reward.totalChaos) lines.push_back("Highest price: " + priced(rs->Rewards.front()));
+        DrawSuggestion(dl, ImVec2(x, y), ImVec2(x + w, y + h), ctx()->Game.GetScreenSize().Width, lines, advice->second.OnRoute);
+    }
+
+    static void DrawSuggestion(ImDrawList* dl, const ImVec2& min, const ImVec2& max, float screenWidth,
+                               const std::vector<std::string>& lines, bool onRoute) {
+        const ImU32 color = onRoute ? IM_COL32(70, 230, 110, 255) : IM_COL32(170, 175, 185, 255);
+        dl->AddRect(ImVec2(min.x - 2.f, min.y - 2.f), ImVec2(max.x + 2.f, max.y + 2.f), color, 4.f, 0, 3.f);
+        const float line = ImGui::GetFontSize() * 1.2f, pad = ImGui::GetFontSize() * 0.5f;
+        float width = 0.f;
+        for (const auto& text : lines) width = (std::max)(width, ImGui::CalcTextSize(text.c_str()).x);
+        width += pad * 2.f;
+        const float height = line * static_cast<float>(lines.size()) + pad;
+        // Clear of the window's own border; on the left when the right has no room.
+        const float gap = (max.y - min.y) * 1.2f;
+        const bool right = max.x + gap + width <= screenWidth;
+        const float left = right ? max.x + gap : (std::max)(0.f, min.x - gap - width);
+        const float mid = (min.y + max.y) * 0.5f, top = mid - height * 0.5f;
+        dl->AddLine(ImVec2(right ? max.x + 2.f : min.x - 2.f, mid), ImVec2(right ? left : left + width, mid), color, 2.f);
+        dl->AddRectFilled(ImVec2(left, top), ImVec2(left + width, top + height), IM_COL32(10, 14, 24, 240), 4.f);
+        dl->AddRect(ImVec2(left, top), ImVec2(left + width, top + height), color, 4.f, 0, 1.5f);
+        for (size_t i = 0; i < lines.size(); ++i) {
+            dl->AddText(ImVec2(left + pad, top + pad * 0.5f + line * static_cast<float>(i)),
+                        i == 0 ? color : IM_COL32(205, 210, 220, 255), lines[i].c_str());
+        }
     }
 
     // ---- The settings page ------------------------------------------------------------------
@@ -4738,6 +5005,14 @@ private:
             }
             out << "\n";
         }
+        out << "open list: device=" << m_expFrameDevice << " line=" << (m_expFrameRow ? "found" : "none") << "\n";
+        for (const auto& rs : m_runeshapes) {
+            const auto advice = m_expAdvice.find(rs.Device.entityId);
+            if (advice == m_expAdvice.end() || advice->second.Reward < 0 ||
+                advice->second.Reward >= static_cast<int>(rs.Rewards.size())) continue;
+            out << "suggested device=" << rs.Device.entityId << " holes=" << rs.Device.holeCount << " rewards=" << rs.Rewards.size()
+                << " '" << RuneshapeLabel(rs.Rewards[advice->second.Reward]) << "' " << AdviceReason(advice->second) << "\n";
+        }
         // Where the game keeps the explosives' number, distance and radius is not known yet: write down
         // the state of the Expedition's own objects and every number the game shows on screen.
         for (const auto type : { PluginSDK::EntityType::Renderable, PluginSDK::EntityType::OtherImportant,
@@ -4828,7 +5103,7 @@ private:
     std::vector<PluginSDK::Entity>        m_expeditions;
     std::vector<RuneshapeEntry>           m_runeshapes;
     std::unordered_map<uint64_t, RuneshapePos> m_runeshapePos;
-    std::unordered_map<uint64_t, std::vector<PluginSDK::RuneshapeReward>> m_runeshapeRewards;
+    std::unordered_map<uint64_t, RuneshapeOffer> m_runeshapeOffers;
     std::unordered_map<std::string, IconPath> m_rewardIconPaths;
     std::unordered_map<std::string, IconSlot> m_icons;
     int                                   m_iconFrame = -1;
@@ -4837,8 +5112,9 @@ private:
     bool                                  m_runeKeyWasDown = false;
     bool                                  m_runeKeyCapture = false;
     std::chrono::steady_clock::time_point m_runeKeyCaptureDrawn{};
-    ImVec2                                m_runeHeadingMin{ 0.f, 0.f };
-    ImVec2                                m_runeHeadingMax{ 0.f, 0.f };
+    HudTitle                              m_runeTitle;
+    HudTitle                              m_routeTitle;
+    HudTitle                              m_strongboxTitle;
     ImVec2                                m_hoveredRowMin{ 0.f, 0.f };
     ImVec2                                m_hoveredRowMax{ 0.f, 0.f };
     std::unordered_set<uint64_t>          m_expandedRuneshapes;
@@ -4858,6 +5134,8 @@ private:
     std::unordered_map<uint64_t, ExpPlan::Node> m_expRemnants;         // likewise
     std::vector<ExpPoint>                 m_expPlacedBefore;           // explosives and marks of the scan before
     std::unordered_map<uint32_t, ExpMark> m_expMarksBefore;
+    std::unordered_map<uint64_t, ExpAdvice> m_expAdvice;               // by device, for the game's list
+    uint64_t                              m_expFrameDevice = 0;        // whose list is open
     std::unordered_map<uint64_t, ExpRecipe> m_expRecipes;
     ExpPoint                              m_expStart;
     float                                 m_expPlayerX = 0.f;
