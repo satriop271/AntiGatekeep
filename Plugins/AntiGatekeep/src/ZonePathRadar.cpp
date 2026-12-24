@@ -3359,7 +3359,9 @@ private:
     void ClearExpedition() {
         m_expMarks.clear();
         m_expPlaced.clear();
+        m_expPlacedKnown.clear();
         m_expPlacedBefore.clear();
+        m_expRemnants.clear();
         m_expMarksBefore.clear();
         m_expDetonators.clear();
         m_expDetonated.clear();
@@ -3370,8 +3372,9 @@ private:
         m_expNodes.clear();
         m_expDone = 0;
         m_expPlacedAtPlan = 0;
-        m_expSignature = 0;
-        m_expOutdated = false;
+        m_expTargetSig = 0;
+        m_expSettingSig = 0;
+        m_expOnlyIfBetter = false;
         m_expStatus = "";
         m_lastExpPlanTime = {};
     }
@@ -3401,7 +3404,7 @@ private:
             PluginSDK::EntityType::Unidentified,
         };
         std::unordered_set<uint32_t> seen;
-        std::vector<ExpPoint> placed;
+        std::unordered_set<uint32_t> placedSeen;
         PluginSDK::Entity player;
         int modelReads = 40;
         for (const auto type : types) {
@@ -3417,12 +3420,17 @@ private:
                 const std::string path = AsciiLower(e.Path);
                 auto has = [&](const char* word) { return path.find(word) != std::string::npos; };
                 if (has("expeditiondetonator")) {
-                    m_expDetonators[e.Id] = { e.Id, e.GridPositionX, e.GridPositionY, e.TerrainHeight, e.WorldX, e.WorldY };
+                    // Listed awake and asleep under two ids, it is still one detonator.
+                    const bool twin = std::any_of(m_expDetonators.begin(), m_expDetonators.end(), [&](const auto& d) {
+                        return d.first != e.Id && std::hypot(d.second.X - e.GridPositionX, d.second.Y - e.GridPositionY) < 5.f;
+                    });
+                    if (!twin) m_expDetonators[e.Id] = { e.Id, e.GridPositionX, e.GridPositionY, e.TerrainHeight, e.WorldX, e.WorldY };
                     continue;
                 }
                 if (has("expeditionexplosive")) {
                     if (!e.IsSleeping && !has("fuse") && !has("indicator")) {
-                        placed.push_back({ e.Id, e.GridPositionX, e.GridPositionY, e.TerrainHeight, e.WorldX, e.WorldY });
+                        placedSeen.insert(e.Id);
+                        m_expPlacedKnown[e.Id] = { e.Id, e.GridPositionX, e.GridPositionY, e.TerrainHeight, e.WorldX, e.WorldY };
                     }
                     continue;
                 }
@@ -3469,10 +3477,17 @@ private:
                 return !seen.count(entry.first) &&
                        std::hypot(entry.second.X - player.GridPositionX, entry.second.Y - player.GridPositionY) < 100.f;
             });
+            // An explosive left behind is still there; one gone from beside the player is not.
+            std::erase_if(m_expPlacedKnown, [&](const auto& entry) {
+                return !placedSeen.count(entry.first) &&
+                       std::hypot(entry.second.X - player.GridPositionX, entry.second.Y - player.GridPositionY) < 80.f;
+            });
             m_expPlayerX = player.GridPositionX;
             m_expPlayerY = player.GridPositionY;
         }
         // Entity ids count up, so the ids give the order of placing.
+        std::vector<ExpPoint> placed;
+        for (const auto& [id, p] : m_expPlacedKnown) placed.push_back(p);
         std::sort(placed.begin(), placed.end(), [](const ExpPoint& a, const ExpPoint& b) { return a.Id < b.Id; });
         // Fewer explosives than before: they went off if a target they had caught is gone too, else
         // it was an undo.
@@ -3483,7 +3498,11 @@ private:
                            return std::hypot(p.X - mark.second.X, p.Y - mark.second.Y) <= m_expEffBlastRadius;
                        });
             });
-            if (wentOff && m_expStart.Id != 0) m_expDetonated.insert(m_expStart.Id);
+            if (wentOff && m_expStart.Id != 0) {
+                m_expDetonated.insert(m_expStart.Id);
+                m_expPlacedKnown.clear();   // the rest of the chain goes with them
+                placed.clear();
+            }
         }
         m_expPlacedBefore = placed;
         m_expMarksBefore = m_expMarks;
@@ -3563,11 +3582,15 @@ private:
             PrepareExpeditionPlan();
         }
         if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(1500))) {
+            const bool keep = m_expOnlyIfBetter && ExpPlan::KeepRoute(m_expBombs, m_expNodes, m_expScore, m_expSolver);
+            m_expOnlyIfBetter = false;
+            if (keep) return;
+            m_expKept = false;
             m_expBombs = m_expSolver.Best().Bombs;
+            m_expScore = m_expSolver.Best().Score;
             m_expNodes = m_expSolver.In().Nodes;
             m_expDone = 0;
             m_expPlacedAtPlan = m_expSolver.In().Placed.size();
-            m_expOutdated = false;
             m_expStatus = m_expBombs.empty() ? "nothing in reach" : "";
         }
     }
@@ -3578,8 +3601,9 @@ private:
         m_expNodes.clear();
         m_expDone = 0;
         m_expPlacedAtPlan = m_expPlaced.size();
-        m_expSignature = 0;
-        m_expOutdated = false;
+        m_expTargetSig = 0;
+        m_expSettingSig = 0;
+        m_expOnlyIfBetter = false;
         m_expStatus = status;
     }
 
@@ -3592,6 +3616,12 @@ private:
             if (m_expDetonated.count(id)) continue;
             const float dist = std::hypot(d.X - m_expPlayerX, d.Y - m_expPlayerY);
             if (dist < nearest) { nearest = dist; m_expStart = d; }
+        }
+        // Keeps to the one planned for until another is clearly nearer.
+        if (const auto kept = m_expDetonators.find(before);
+            m_expStart.Id != before && kept != m_expDetonators.end() && !m_expDetonated.count(before) &&
+            std::hypot(kept->second.X - m_expPlayerX, kept->second.Y - m_expPlayerY) < nearest + 100.f) {
+            m_expStart = kept->second;
         }
         if (m_expStart.Id == 0) {
             DropExpeditionRoute(m_expDetonated.empty() ? "no detonator seen yet" : "detonated");
@@ -3617,6 +3647,7 @@ private:
         m_expRecipes.clear();
         for (const auto& rs : m_runeshapes) {
             const auto pos = m_runeshapePos.find(rs.Device.entityId);
+            if (rs.Device.completed) m_expRemnants.erase(rs.Device.entityId);
             if (rs.Device.completed || pos == m_runeshapePos.end() || !inRange(pos->second.GridX, pos->second.GridY)) continue;
             const ExpRecipe recipe = ChooseExpeditionRecipe(rs, divine);
             m_expRecipes[rs.Device.entityId] = recipe;
@@ -3632,7 +3663,10 @@ private:
             n.Size = slots;
             n.Carries = recipe.Runes;
             n.EntityId = rs.Device.entityId;
-            in.Nodes.push_back(std::move(n));
+            m_expRemnants[rs.Device.entityId] = std::move(n);
+        }
+        for (const auto& [id, n] : m_expRemnants) {
+            if (inRange(n.X, n.Y)) in.Nodes.push_back(n);
         }
         for (const auto& [id, mark] : m_expMarks) {
             if (!inRange(mark.X, mark.Y)) continue;
@@ -3665,19 +3699,23 @@ private:
             }
             if (n.Value == 0.f && !n.Never) continue;
             // The same marker can be listed awake and asleep under two ids.
-            const bool twin = std::any_of(in.Nodes.begin(), in.Nodes.end(), [&](const ExpPlan::Node& o) {
+            const auto twin = std::find_if(in.Nodes.begin(), in.Nodes.end(), [&](const ExpPlan::Node& o) {
                 return std::fabs(o.X - n.X) < 1.f && std::fabs(o.Y - n.Y) < 1.f;
             });
-            if (!twin) in.Nodes.push_back(std::move(n));
+            if (twin == in.Nodes.end()) in.Nodes.push_back(std::move(n));
+            else if (twin->Type != ExpPlan::Kind::Remnant && !twin->Never && (n.Never || n.Value > twin->Value)) *twin = std::move(n);
         }
-        std::sort(in.Nodes.begin(), in.Nodes.end(),
-                  [](const ExpPlan::Node& a, const ExpPlan::Node& b) { return a.EntityId < b.EntityId; });
+        std::sort(in.Nodes.begin(), in.Nodes.end(), [](const ExpPlan::Node& a, const ExpPlan::Node& b) {
+            return a.X != b.X ? a.X < b.X : a.Y < b.Y;
+        });
 
         // An explosive on the marked point moves the route on instead of starting it over.
-        bool moved = m_expStart.Id != before;
+        ExpPlan::Change change;
+        const bool elsewhere = m_expStart.Id != before;
         const size_t placed = m_expPlaced.size();
         const size_t expected = m_expPlacedAtPlan + m_expDone;
-        if (!moved && placed == expected + 1 && m_expDone < m_expBombs.size()) {
+        change.OffRoute = elsewhere || placed != expected;
+        if (!elsewhere && placed == expected + 1 && m_expDone < m_expBombs.size()) {
             const auto& next = m_expBombs[m_expDone];
             const ExpPoint& last = m_expPlaced.back();
             const bool catchesAll = std::all_of(next.Hits.begin(), next.Hits.end(), [&](size_t row) {
@@ -3685,41 +3723,69 @@ private:
             });
             if (catchesAll && std::hypot(last.X - next.X, last.Y - next.Y) <= m_expEffBlastRadius * 0.3f) {
                 ++m_expDone;
-            } else {
-                moved = true;
+                change.OffRoute = false;
+                change.JustPlaced = true;
             }
-        } else if (placed != expected) {
-            moved = true;
         }
-        if (moved) {
+        if (change.OffRoute) {
+            m_expSolver.Cancel();
             m_expBombs.clear();   // it no longer fits what is on the ground
             m_expDone = 0;
             m_expPlacedAtPlan = placed;
         }
 
-        // Anything else the route depends on: new targets, weights, prices, limits.
-        uint64_t sig = 1469598103934665603ull;
-        auto mix = [&sig](uint64_t v) { sig = (sig ^ v) * 1099511628211ull; };
+        // Targets come into view while the player walks, and prices move. That alone does not restart
+        // the route: see ExpPlan::Decide.
+        auto mix = [](uint64_t& sig, uint64_t v) { sig = (sig ^ v) * 1099511628211ull; };
+        auto number = [](float v) { return static_cast<uint64_t>(static_cast<int64_t>(std::lround(v))); };
+        uint64_t targets = 1469598103934665603ull, settings = targets;
         for (const auto& n : in.Nodes) {
-            mix(n.EntityId);
-            mix(static_cast<uint64_t>(static_cast<int64_t>(n.Value * 8.f)));
-            mix(static_cast<uint64_t>(n.Receives * 64.f));
-            mix(n.Carries);
-            mix(n.Never);
+            mix(targets, number(n.X));
+            mix(targets, number(n.Y));
+            mix(targets, number(n.Value));
+            mix(targets, number(n.Receives * 64.f));
+            mix(targets, n.Carries);
+            mix(targets, n.Never);
         }
-        for (int r = 0; r < ExpPlan::kRuneCount; ++r) mix(static_cast<uint64_t>(in.Transfer[r] * 8.f));
-        mix(static_cast<uint64_t>(in.PlaceDist * 8.f));
-        mix(static_cast<uint64_t>(in.BlastRadius * 8.f));
-        mix(static_cast<uint64_t>(m_expEffCharges));
-        mix(m_expStart.Id);
-        mix(m_s.ExpBiggestLast);
+        for (const float w : in.Transfer) mix(settings, number(w));
+        for (const float w : m_s.ExpRuneWeights) mix(settings, number(w));
+        for (const float w : { m_s.ExpWeightRemnant, m_s.ExpWeightChest, m_s.ExpWeightChestCurrency, m_s.ExpWeightChestRare,
+                               m_s.ExpWeightLogbook, m_s.ExpWeightStrongbox, m_s.ExpWeightElite, m_s.ExpWeightMonster,
+                               m_s.ExpWeightRelic, m_s.ExpWeightOther, m_s.ExpTargetRadius, m_s.ExpMinDivPriority * 10.f,
+                               in.PlaceDist * 8.f, in.BlastRadius * 8.f, static_cast<float>(m_expEffCharges) }) {
+            mix(settings, number(w));
+        }
+        // A sum, as a modifier seen for the first time adds an entry of weight 0.
+        float relics = 0.f;
+        for (const auto& [mod, weight] : m_s.ExpRelicMods) {
+            if (weight != 0.f) relics += weight * static_cast<float>(1 + std::hash<std::string>{}(mod) % 997);
+        }
+        mix(settings, number(relics));
+        mix(settings, m_s.ExpPrioritizeExpensive);
+        mix(settings, m_s.ExpBiggestLast);
 
-        if (!moved && sig == m_expSignature) return;
-        m_expSignature = sig;
-        m_expOutdated = !m_expBombs.empty();
+        const auto now = std::chrono::steady_clock::now();
+        // Seen twice in a row, so that a map modifier missing from one read changes nothing.
+        change.Settings = settings != m_expSettingSig && (settings == m_expSettingSeen || m_expSettingSig == 0);
+        m_expSettingSeen = settings;
+        // A route kept over a newer search does not count its targets yet.
+        change.Targets  = targets != m_expTargetSig || (change.JustPlaced && m_expKept);
+        change.HasRoute = !m_expBombs.empty();
+        change.Searching = m_expSolver.Running();
+        change.Placed   = placed;
+        change.SinceLast = std::chrono::duration<float>(now - m_lastExpSolve).count();
+        const ExpPlan::Replan decision = m_expReplanNow ? ExpPlan::Replan::Yes : ExpPlan::Decide(change);
+        if (decision == ExpPlan::Replan::No) return;
+        m_expReplanNow = false;
+        m_lastExpSolve = now;
+        m_expTargetSig = targets;
+        m_expSettingSig = settings;
+        m_expOnlyIfBetter = decision == ExpPlan::Replan::IfBetter;
+        m_expKept = m_expOnlyIfBetter;
         if (in.Charges <= 0) {
             DropExpeditionRoute("all explosives placed");
-            m_expSignature = sig;
+            m_expTargetSig = targets;
+            m_expSettingSig = settings;
             return;
         }
         if (m_s.ExpBiggestLast) in.Last = ExpPlan::BiggestPack(in);
@@ -3729,11 +3795,12 @@ private:
                                                 m_walkable.SizeBytes(), static_cast<int>(x), static_cast<int>(y));
             };
         }
-        m_expStatus = "computing route...";
+        if (!m_expOnlyIfBetter) m_expStatus = "computing route...";
         m_expSolver.Begin(std::move(in));
         if (!m_expSolver.Running()) {
             DropExpeditionRoute("nothing in reach");
-            m_expSignature = sig;
+            m_expTargetSig = targets;
+            m_expSettingSig = settings;
         }
     }
 
@@ -3872,7 +3939,6 @@ private:
             ImGui::SetWindowFontScale(m_s.RuneshapeHudScale);
             ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.00f, 1.00f), "Expedition route  %d/%d explosives",
                                static_cast<int>(m_expPlaced.size()), m_expEffCharges);
-            if (m_expOutdated) ImGui::TextColored(ImVec4(1.f, 0.7f, 0.3f, 1.f), "plan outdated");
             if (!m_expStatus.empty()) ImGui::TextDisabled("%s", m_expStatus.c_str());
 
             int remnants = 0, targets = 0;
@@ -4348,6 +4414,9 @@ private:
         ImGui::BeginDisabled(!m_s.ExpPrioritizeExpensive);
         Ui::Slider(I18n::TrId("settings_exp_min_div"), &m_s.ExpMinDivPriority, 0.0f, 10.0f, "%.1f Div");
         ImGui::EndDisabled();
+        if (ImGui::Button(I18n::TrId("btn_exp_replan"))) m_expReplanNow = true;
+        Ui::Hint(I18n::Tr("hint_exp_replan"));
+        ImGui::SameLine();
         if (ImGui::Button(I18n::TrId("settings_exp_import"))) {
             m_expImportFailed = !m_s.ImportExpeditionProfile(DirectoryPath());
         }
@@ -4573,6 +4642,8 @@ private:
     std::unordered_map<uint32_t, ExpPoint> m_expDetonators;
     std::unordered_set<uint32_t>          m_expDetonated;
     std::vector<ExpPoint>                 m_expPlaced;
+    std::unordered_map<uint32_t, ExpPoint> m_expPlacedKnown;           // also those too far away to be listed
+    std::unordered_map<uint64_t, ExpPlan::Node> m_expRemnants;         // likewise
     std::vector<ExpPoint>                 m_expPlacedBefore;           // explosives and marks of the scan before
     std::unordered_map<uint32_t, ExpMark> m_expMarksBefore;
     std::unordered_map<uint64_t, ExpRecipe> m_expRecipes;
@@ -4584,9 +4655,15 @@ private:
     std::vector<ExpPlan::Node>            m_expNodes;
     size_t                                m_expDone = 0;       // points of it already placed
     size_t                                m_expPlacedAtPlan = 0;
-    uint64_t                              m_expSignature = 0;
-    bool                                  m_expOutdated = false;
+    uint64_t                              m_expTargetSig = 0;          // what the route was planned for
+    uint64_t                              m_expSettingSig = 0;
+    uint64_t                              m_expSettingSeen = 0;        // of the scan before
+    std::chrono::steady_clock::time_point m_lastExpSolve{};
+    bool                                  m_expOnlyIfBetter = false;   // the running search may only improve the route
+    bool                                  m_expKept = false;           // the route shown is older than the last search
+    float                                 m_expScore = 0.f;
     bool                                  m_expImportFailed = false;
+    bool                                  m_expReplanNow = false;      // asked for in the settings
     std::string                           m_expStatus;
     uintptr_t                             m_expFrameRow = 0;
     std::chrono::steady_clock::time_point m_lastExpFrameRead{};

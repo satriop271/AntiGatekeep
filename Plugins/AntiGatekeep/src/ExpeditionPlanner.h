@@ -501,4 +501,47 @@ private:
     bool               m_running = false;
 };
 
+// What is new since the route was planned.
+struct Change {
+    bool   HasRoute = false;
+    bool   Searching = false;
+    bool   OffRoute = false;     // an explosive placed elsewhere, taken back, or another detonator
+    bool   JustPlaced = false;   // an explosive on the marked point
+    bool   Settings = false;     // weights or limits
+    bool   Targets = false;      // targets found, gone or worth something else
+    size_t Placed = 0;
+    float  SinceLast = 0.f;      // seconds since the last search began
+};
+
+enum class Replan { No, IfBetter, Yes };
+
+// The route holds still while the player walks. New targets count when the next explosive is placed;
+// before the first one they are looked at now and then, and change the route only for a better one.
+inline Replan Decide(const Change& c) {
+    if (c.OffRoute || c.Settings) return Replan::Yes;
+    if (!c.Targets) return Replan::No;
+    if (c.JustPlaced) return Replan::Yes;
+    if (c.Searching) return Replan::No;
+    if (!c.HasRoute) return c.SinceLast >= 1.f ? Replan::Yes : Replan::No;
+    return c.Placed == 0 && c.SinceLast >= 4.f ? Replan::IfBetter : Replan::No;
+}
+
+// Whether the route shown stays although a search over newer targets has finished: it must still
+// have all its targets, and the new one must not be clearly better.
+inline bool KeepRoute(const std::vector<Bomb>& route, const std::vector<Node>& nodes, float score, const Solver& found) {
+    for (const Bomb& b : route) {
+        for (const size_t row : b.Hits) {
+            const Node& old = nodes[row];
+            const bool there = std::any_of(found.In().Nodes.begin(), found.In().Nodes.end(), [&](const Node& n) {
+                return std::fabs(n.X - old.X) < 1.f && std::fabs(n.Y - old.Y) < 1.f;
+            });
+            if (!there) return false;
+        }
+        for (const Node& n : found.In().Nodes) {
+            if (n.Never && std::hypot(n.X - b.X, n.Y - b.Y) <= found.In().BlastRadius) return false;
+        }
+    }
+    return found.Best().Score <= score * 1.1f;
+}
+
 } // namespace ExpPlan

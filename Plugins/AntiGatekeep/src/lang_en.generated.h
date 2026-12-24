@@ -8,6 +8,7 @@
 
 inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "btn_dump_zone", "Dump Zone Rooms & TGTs" },
+    { "btn_exp_replan", "Recompute route" },
     { "btn_next_step", "Next >" },
     { "btn_prev_step", "< Prev" },
     { "btn_reload_targets", "Reload targets.json" },
@@ -40,6 +41,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "header_no_area", "No area loaded" },
     { "hint_exp_auto_mods", "Adds the map's own bonuses to the explosive count, placement distance and blast radius below." },
     { "hint_exp_biggest_last", "The route ends on the Remnant with the most rune slots, so it receives every golden rune collected before it." },
+    { "hint_exp_replan", "The route holds still while you walk. Newly found targets are added when you place the next explosive, or when you press this." },
     { "hint_exp_targets", "0 ignores a target, 100 always goes for it." },
     { "sec_campaign", "Leveling guide (Acts 1-4)" },
     { "sec_diagnostics", "Diagnostics" },
