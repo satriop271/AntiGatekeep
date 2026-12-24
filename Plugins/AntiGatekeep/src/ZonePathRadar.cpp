@@ -3872,6 +3872,7 @@ private:
 
         // The numbers go beside their points in square tags, clear of the round reward numbers.
         std::vector<ExpPlan::Box> taken = RuneshapeTagBoxes(playerZ);
+        if (m_s.ShowExpMinimapNext && m_expDone < m_expBombs.size()) PointAtNextOnMap(dl, playerZ, taken);
         for (const auto& l : labels) {
             const ImU32 color = ExpBombColor(m_expBombs[l.Row]);
             const bool next = l.Row == m_expDone;
@@ -3884,6 +3885,32 @@ private:
             dl->AddRect(ImVec2(box.X0, box.Y0), ImVec2(box.X1, box.Y1), color, 2.f, 0, next ? 2.5f : 1.3f);
             dl->AddText(ImVec2(box.X0 + 4.f, box.Y0 + 2.f), color, number.c_str());
         }
+    }
+
+    // Large map: the same pointer without its number, which has its tag there already. `taken` holds
+    // the reward numbers and gets the arrow's place.
+    void PointAtNextOnMap(ImDrawList* dl, float playerZ, std::vector<ExpPlan::Box>& taken) const {
+        const auto& b = m_expBombs[m_expDone];
+        const PluginSDK::ScreenSize screen = ctx()->Game.GetScreenSize();
+        float cx = 0.f, cy = 0.f, sx = 0.f, sy = 0.f;
+        const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
+        if (!player.IsValid || !ctx()->Render.GridToLargeMap(player.GridPositionX, player.GridPositionY, 0.f, cx, cy) ||
+            !ctx()->Render.GridToLargeMap(b.X, b.Y, b.Z - playerZ, sx, sy)) return;
+        // The part of the screen around the player's place that is clear of the game's own bars.
+        const float w = screen.Width, h = screen.Height;
+        const ImVec2 half((std::min)(cx, w - cx) - w * 0.03f, (std::min)(cy, h - cy) - h * 0.08f);
+        if (half.x < 60.f || half.y < 60.f) return;
+        const float unit = ImGui::GetFontSize() / 14.f;
+        const auto arrowBox = [&](float side) {
+            const float y0 = sy + side * 8.f * unit, y1 = sy + side * 28.f * unit;
+            return ExpPlan::Box{ sx - 9.f * unit, (std::min)(y0, y1), sx + 9.f * unit, (std::max)(y0, y1) };
+        };
+        const auto clear = [&](const ExpPlan::Box& a) {
+            return std::none_of(taken.begin(), taken.end(), [&](const ExpPlan::Box& o) { return a.Meets(o); });
+        };
+        const float side = !clear(arrowBox(-1.f)) && clear(arrowBox(1.f)) ? 1.f : -1.f;
+        DrawNextStep(dl, ImVec2(cx, cy), half, ImVec2(sx, sy), 0, static_cast<float>(ImGui::GetTime()), side);
+        taken.push_back(arrowBox(side));
     }
 
     // Corner minimap: where the next explosive goes, or the way there from the edge of the frame.
@@ -3900,7 +3927,8 @@ private:
     }
 
     // Orange, as no other marker on the minimap is.
-    static void DrawNextStep(ImDrawList* dl, ImVec2 center, ImVec2 half, ImVec2 at, int number, float time) {
+    // `number` 0 draws none; `side` puts the arrow above (-1) or below (1) the spot, 0 where it fits.
+    static void DrawNextStep(ImDrawList* dl, ImVec2 center, ImVec2 half, ImVec2 at, int number, float time, float side = 0.f) {
         const ImU32 color = IM_COL32(255, 120, 30, 255), dark = IM_COL32(12, 10, 8, 235);
         const float unit = ImGui::GetFontSize() / 14.f;
         const float beat = 0.5f + 0.5f * std::sin(time * 5.f);
@@ -3941,11 +3969,12 @@ private:
             dl->AddCircleFilled(at, 5.f * unit, dark, 16);
             dl->AddCircleFilled(at, 3.6f * unit, color, 16);
             // From above, or from below near the top edge.
-            const float side = at.y - center.y < -half.y + 52.f * unit ? 1.f : -1.f;
+            if (side == 0.f) side = at.y - center.y < -half.y + 52.f * unit ? 1.f : -1.f;
             const float gap = (8.f + 4.f * beat) * unit;
             arrow(ImVec2(at.x, at.y + side * gap), ImVec2(0.f, -side), 15.f * unit);
             tag = ImVec2(at.x, at.y + side * (29.f * unit + ts.y * 0.5f));
         }
+        if (number <= 0) return;
         const ImVec2 lo(tag.x - ts.x * 0.5f - 4.f, tag.y - ts.y * 0.5f - 1.f), hi(tag.x + ts.x * 0.5f + 4.f, tag.y + ts.y * 0.5f + 1.f);
         dl->AddRectFilled(lo, hi, dark, 3.f);
         dl->AddRect(lo, hi, color, 3.f, 0, 1.5f);
@@ -4474,6 +4503,24 @@ private:
         Ui::Switch(I18n::TrId("settings_exp_minimap_next"), &m_s.ShowExpMinimapNext);
         Ui::Switch(I18n::TrId("settings_exp_rune_window"), &m_s.ShowExpRuneWindow);
         Ui::Switch(I18n::TrId("settings_exp_gold_frame"),  &m_s.ShowExpGoldFrame);
+
+        const auto legend = [](ImU32 color, const char* text) {
+            const float h = ImGui::GetFrameHeight();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const ImU32 tint = Ui::Fade(ImGui::ColorConvertU32ToFloat4(color), 1.f);
+            ImGui::GetWindowDrawList()->AddCircle(ImVec2(at.x + h * 0.5f, at.y + h * 0.5f), h * 0.32f, tint, 20, 2.f);
+            ImGui::Dummy(ImVec2(h, h));
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text);
+        };
+        Ui::Section(I18n::Tr("sec_exp_ring_colors"));
+        ExpPlan::Bomb sample;
+        legend(ExpBombColor(sample), I18n::Tr("legend_exp_other"));
+        sample.HitsRemnant = true;
+        legend(ExpBombColor(sample), I18n::Tr("legend_exp_remnant"));
+        sample.NewRunes = 1;
+        legend(ExpBombColor(sample), I18n::Tr("legend_exp_golden"));
 
         Ui::Section(I18n::Tr("sec_exp_priorities"));
         Ui::Switch(I18n::TrId("settings_exp_biggest_last"), &m_s.ExpBiggestLast);

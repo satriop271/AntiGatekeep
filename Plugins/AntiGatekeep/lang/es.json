@@ -149,5 +149,9 @@
   "hint_exp_targets": "0 ignores a target, 100 always goes for it.",
   "btn_exp_replan": "Recompute route",
   "hint_exp_replan": "The route holds still while you walk. Newly found targets are added when you place the next explosive, or when you press this.",
-  "settings_exp_minimap_next": "Point to the next explosive on the corner minimap"
+  "settings_exp_minimap_next": "Point to the next explosive on the map and minimap",
+  "sec_exp_ring_colors": "Ring colors",
+  "legend_exp_golden": "Remnant with a new golden rune",
+  "legend_exp_remnant": "Remnant without a new golden rune",
+  "legend_exp_other": "Chests, monsters and other targets only"
 }
