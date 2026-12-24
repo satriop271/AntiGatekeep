@@ -85,6 +85,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "settings_exp_grand_charges", "Explosives in Grand Expeditions" },
     { "settings_exp_import", "Use the weights of PoeFixer's own planner" },
     { "settings_exp_min_div", "Expensive from" },
+    { "settings_exp_minimap_next", "Point to the next explosive on the corner minimap" },
     { "settings_exp_place_dist", "Placement distance (grid)" },
     { "settings_exp_planner_enable", "Enable Expedition route planner" },
     { "settings_exp_relic_down", "Downside (-)" },

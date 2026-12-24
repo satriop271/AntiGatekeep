@@ -189,6 +189,7 @@ public:
             UpdateExpeditionPlan();
             if (ImDrawList* bgDl = ImGui::GetBackgroundDrawList()) {
                 if (m_s.ShowExpWorldRing) DrawExpeditionWorldRings(bgDl);
+                if (m_s.ShowExpMinimapNext) DrawExpeditionNextOnMinimap(bgDl);
                 DrawExpeditionGoldFrame(bgDl);
             }
             DrawExpeditionRuneWindow();
@@ -3885,6 +3886,72 @@ private:
         }
     }
 
+    // Corner minimap: where the next explosive goes, or the way there from the edge of the frame.
+    void DrawExpeditionNextOnMinimap(ImDrawList* dl) const {
+        if (m_expStart.Id == 0 || m_expDone >= m_expBombs.size()) return;
+        const PluginSDK::MapTransform t = ctx()->Render.GetMiniMapTransform();
+        if (!t.IsVisible || m_miniMapHalf.x <= 0.f || m_miniMapHalf.y <= 0.f) return;
+        const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
+        const auto& b = m_expBombs[m_expDone];
+        float sx = 0.f, sy = 0.f;
+        if (!player.IsValid || !ctx()->Render.GridToMiniMap(b.X, b.Y, b.Z - player.TerrainHeight, sx, sy)) return;
+        DrawNextStep(dl, ImVec2(t.CenterX, t.CenterY), m_miniMapHalf, ImVec2(sx, sy), ExpBombNumber(m_expDone),
+                     static_cast<float>(ImGui::GetTime()));
+    }
+
+    // Orange, as no other marker on the minimap is.
+    static void DrawNextStep(ImDrawList* dl, ImVec2 center, ImVec2 half, ImVec2 at, int number, float time) {
+        const ImU32 color = IM_COL32(255, 120, 30, 255), dark = IM_COL32(12, 10, 8, 235);
+        const float unit = ImGui::GetFontSize() / 14.f;
+        const float beat = 0.5f + 0.5f * std::sin(time * 5.f);
+        const float dx = at.x - center.x, dy = at.y - center.y;
+        const float length = std::hypot(dx, dy);
+        const ImVec2 way = length > 0.5f ? ImVec2(dx / length, dy / length) : ImVec2(0.f, 1.f);
+        const float over = (std::max)(std::abs(dx) / (std::max)(1.f, half.x - 12.f * unit),
+                                      std::abs(dy) / (std::max)(1.f, half.y - 12.f * unit));
+        const bool outside = over > 1.f;
+        if (outside) at = ImVec2(center.x + dx / over, center.y + dy / over);
+        const float reach = outside ? length / over : length;
+
+        // Dots from the player towards it.
+        for (float d = 12.f * unit; d < reach - 14.f * unit; d += 9.f * unit) {
+            const ImVec2 dot(center.x + way.x * d, center.y + way.y * d);
+            dl->AddCircleFilled(dot, 2.6f * unit, dark, 10);
+            dl->AddCircleFilled(dot, 1.7f * unit, color, 10);
+        }
+        auto arrow = [&](ImVec2 tip, ImVec2 dir, float size) {
+            const ImVec2 back(tip.x - dir.x * size, tip.y - dir.y * size);
+            const ImVec2 a(back.x - dir.y * size * 0.5f, back.y + dir.x * size * 0.5f);
+            const ImVec2 c(back.x + dir.y * size * 0.5f, back.y - dir.x * size * 0.5f);
+            const ImVec2 notch(tip.x - dir.x * size * 0.7f, tip.y - dir.y * size * 0.7f);
+            dl->AddTriangleFilled(tip, a, notch, color);
+            dl->AddTriangleFilled(tip, notch, c, color);
+            const ImVec2 outline[] = { tip, a, notch, c };
+            dl->AddPolyline(outline, 4, dark, ImDrawFlags_Closed, 1.5f * unit);
+        };
+        const std::string text = "#" + std::to_string(number);
+        const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
+        ImVec2 tag;   // its middle
+        if (outside) {
+            arrow(ImVec2(at.x + way.x * 3.f * beat * unit, at.y + way.y * 3.f * beat * unit), way, 21.f * unit);
+            const float inward = 22.f * unit + std::abs(way.x) * (ts.x * 0.5f + 4.f) + std::abs(way.y) * (ts.y * 0.5f + 2.f);
+            tag = ImVec2(at.x - way.x * inward, at.y - way.y * inward);
+        } else {
+            dl->AddCircle(at, (8.f + 6.f * beat) * unit, (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(230.f - 150.f * beat) << IM_COL32_A_SHIFT), 24, 2.f * unit);
+            dl->AddCircleFilled(at, 5.f * unit, dark, 16);
+            dl->AddCircleFilled(at, 3.6f * unit, color, 16);
+            // From above, or from below near the top edge.
+            const float side = at.y - center.y < -half.y + 52.f * unit ? 1.f : -1.f;
+            const float gap = (8.f + 4.f * beat) * unit;
+            arrow(ImVec2(at.x, at.y + side * gap), ImVec2(0.f, -side), 15.f * unit);
+            tag = ImVec2(at.x, at.y + side * (29.f * unit + ts.y * 0.5f));
+        }
+        const ImVec2 lo(tag.x - ts.x * 0.5f - 4.f, tag.y - ts.y * 0.5f - 1.f), hi(tag.x + ts.x * 0.5f + 4.f, tag.y + ts.y * 0.5f + 1.f);
+        dl->AddRectFilled(lo, hi, dark, 3.f);
+        dl->AddRect(lo, hi, color, 3.f, 0, 1.5f);
+        dl->AddText(ImVec2(tag.x - ts.x * 0.5f, tag.y - ts.y * 0.5f), IM_COL32(255, 190, 130, 255), text.c_str());
+    }
+
     // The blast on the ground at its real size: whole for the next explosive, the number alone after it.
     void DrawExpeditionWorldRings(ImDrawList* dl) const {
         constexpr float kGridToWorld = 250.f / 23.f;
@@ -4404,6 +4471,7 @@ private:
         Ui::Switch(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
         ImGui::BeginDisabled(!m_s.ShowExpeditionPlanner);
         Ui::Switch(I18n::TrId("settings_exp_world_ring"),  &m_s.ShowExpWorldRing);
+        Ui::Switch(I18n::TrId("settings_exp_minimap_next"), &m_s.ShowExpMinimapNext);
         Ui::Switch(I18n::TrId("settings_exp_rune_window"), &m_s.ShowExpRuneWindow);
         Ui::Switch(I18n::TrId("settings_exp_gold_frame"),  &m_s.ShowExpGoldFrame);
 

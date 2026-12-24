@@ -89,6 +89,7 @@ struct ZonePathSettings {
 
     bool  ShowExpeditionPlanner  = true;
     bool  ShowExpWorldRing       = true;
+    bool  ShowExpMinimapNext     = true;
     bool  ExpAutoScaleMods       = true;
     int   ExpCharges             = 5;
     int   ExpGrandCharges        = 15;
@@ -286,6 +287,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"RuneshapeHudPosY\": "       << RuneshapeHudPosY << ",\n";
     out << "  \"ShowExpeditionPlanner\": "  << (ShowExpeditionPlanner ? "true" : "false") << ",\n";
     out << "  \"ShowExpWorldRing\": "       << (ShowExpWorldRing      ? "true" : "false") << ",\n";
+    out << "  \"ShowExpMinimapNext\": "     << (ShowExpMinimapNext    ? "true" : "false") << ",\n";
     out << "  \"ExpAutoScaleMods\": "       << (ExpAutoScaleMods      ? "true" : "false") << ",\n";
     out << "  \"ExpCharges\": "             << ExpCharges << ",\n";
     out << "  \"ExpGrandCharges\": "        << ExpGrandCharges << ",\n";
@@ -443,6 +445,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             RuneshapeHideCompleted = readBool("RuneshapeHideCompleted", RuneshapeHideCompleted);
             ShowExpeditionPlanner  = readBool("ShowExpeditionPlanner", ShowExpeditionPlanner);
             ShowExpWorldRing       = readBool("ShowExpWorldRing", ShowExpWorldRing);
+            ShowExpMinimapNext     = readBool("ShowExpMinimapNext", ShowExpMinimapNext);
             ExpAutoScaleMods       = readBool("ExpAutoScaleMods", ExpAutoScaleMods);
             ExpPrioritizeExpensive = readBool("ExpPrioritizeExpensive", ExpPrioritizeExpensive);
             ExpBiggestLast         = readBool("ExpBiggestLast", ExpBiggestLast);
