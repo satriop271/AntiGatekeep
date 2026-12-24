@@ -3728,6 +3728,10 @@ private:
         if (m_expCounter.Trusted()) m_expEffCharges = m_expCounter.Total();
     }
 
+    // Draws the route to an expensive reward, the more the dearer it is: 20 for 0.01 Divine, 1000 for 1,
+    // never over 2000. An equal bonus for all would tell nothing apart once most rewards count.
+    static float ExpensiveBonus(float divines) { return divines > 0.f ? 2000.f * divines / (divines + 1.f) : 0.f; }
+
     // The combination with the best runes. A reward worth "Expensive from" goes first, if wanted.
     ExpRecipe ChooseExpeditionRecipe(const RuneshapeEntry& rs, float divineInChaos) const {
         ExpRecipe best;
@@ -3868,6 +3872,7 @@ private:
             m_expPlacedAtPlan = m_expSolver.In().Placed.size();
             m_expStatus = m_expBombs.empty() ? "nothing in reach" : "";
             AdviseExpedition();
+            LogRewards();
         }
     }
 
@@ -3903,6 +3908,23 @@ private:
         std::ofstream out(file, full ? std::ios::trunc : std::ios::app);
         if (out) out << line << "\n";
         return line;
+    }
+
+    // The Remnants by price, whether each counts as expensive, what is suggested there and whether the
+    // route takes it.
+    void LogRewards() const {
+        const float divine = ctx()->Prices.GetRates().divineInChaos;
+        char text[64];
+        std::snprintf(text, sizeof(text), "rewards: 1 Divine = %.1f Chaos, expensive from %.2f", divine, m_s.ExpMinDivPriority);
+        std::string line = text;
+        for (const auto& rs : m_runeshapes) {
+            const auto advice = m_expAdvice.find(rs.Device.entityId);
+            if (rs.Device.completed || advice == m_expAdvice.end() || advice->second.Reward < 0) continue;
+            std::snprintf(text, sizeof(text), "; %.3f%s%s ", divine > 0.f ? rs.BestChaos / divine : 0.f,
+                          advice->second.Expensive ? " expensive" : "", advice->second.OnRoute ? " on route" : "");
+            line += text + RuneshapeLabel(rs.Rewards[advice->second.Reward]);
+        }
+        LogExpedition(line);
     }
 
     // Kept for the route window and the dump: what restarted the route, and when.
@@ -3965,7 +3987,7 @@ private:
             n.Y = pos->second.GridY;
             n.Z = pos->second.TerrainZ;
             n.Type = ExpPlan::Kind::Remnant;
-            n.Value = ExpTargetValue(m_s.ExpWeightRemnant) + recipe.Value + (recipe.Expensive ? 2000.f : 0.f);
+            n.Value = ExpTargetValue(m_s.ExpWeightRemnant) + recipe.Value + (recipe.Expensive ? ExpensiveBonus(rs.BestChaos / divine) : 0.f);
             // A Remnant with more slots brings more waves, so it gains more from what is carried to it.
             const float slots = static_cast<float>((std::max)(1, rs.Device.holeCount));
             n.Receives = std::clamp(slots / 4.f, 0.5f, 3.f);
