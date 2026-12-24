@@ -95,5 +95,17 @@
   "settings_monster_dot_radius": "Monster dot size",
   "color_rare_monster": "Rare Monster",
   "color_unique_monster": "Unique / Boss Monster",
-  "color_magic_monster": "Magic Monster"
+  "color_magic_monster": "Magic Monster",
+  "sec_wisp_radar": "Wisp Radar (Azmeri Spirits)",
+  "settings_show_wisps": "Show wisps",
+  "settings_show_wisp_names": "Show wisp names",
+  "settings_wisp_icon_size": "Wisp icon size",
+  "color_wisp_wild": "Wild wisp",
+  "color_wisp_primal": "Primal wisp",
+  "color_wisp_vivid": "Vivid wisp",
+  "color_wisp_sacred": "Sacred wisp",
+  "color_wisp_other": "Other wisp",
+  "settings_show_wisps_minimap": "Show wisps on the corner minimap",
+  "settings_wisps_forget": "Forget remembered wisps",
+  "color_wisp_blood": "Blood wisp"
 }
