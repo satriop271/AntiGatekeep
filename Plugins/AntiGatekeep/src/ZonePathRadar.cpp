@@ -4083,7 +4083,9 @@ private:
         m_expModPlacePct  = 0;
         m_expModChargePct = 0;
         int flatCharges = 0;
+        float area = 1.f;   // more area of effect is less radius: it grows with the square
         bool single = false;
+        std::string seen;
         if (m_s.ExpAutoScaleMods) {
             for (const auto& m : ctx()->Game.GetAreaMods()) {
                 const std::string id  = AsciiLower(m.statId);
@@ -4091,10 +4093,13 @@ private:
                 auto either = [&](const char* inId, const char* inText) {
                     return id.find(inId) != std::string::npos || txt.find(inText) != std::string::npos;
                 };
-                if (!either("expedition_expl", "explosive")) continue;
+                if (!either("expedition_expl", "explosive") && !either("expedition_maximum_placement", "placement range")) continue;
+                seen += " " + (m.statId.empty() ? std::string("mod") : m.statId) + "=" + std::to_string(m.value);
                 if (txt.find("number of explosives is one") != std::string::npos ||
                     txt.find("huge explosive") != std::string::npos) {
                     single = true;
+                } else if (either("area_of_effect", "area of effect")) {
+                    area *= 1.f + static_cast<float>(m.value) / 100.f;
                 } else if (either("radius", "explosive radius")) {
                     m_expModRadiusPct += m.value;
                 } else if (either("placement", "placement range") || either("explosives_range", "placement distance")) {
@@ -4107,8 +4112,16 @@ private:
             }
         }
         auto scaled = [](float base, int pct) { return base * (1.f + static_cast<float>(pct) / 100.f); };
-        m_expEffBlastRadius = (std::max)(10.f, scaled(m_s.ExpBlastSize, m_expModRadiusPct));
-        m_expEffPlaceDist   = (std::max)(20.f, scaled(m_s.ExpPlaceRange, m_expModPlacePct));
+        m_expEffBlastRadius = (std::max)(10.f, scaled(grand ? m_s.ExpBlastSize : m_s.ExpMapBlastSize, m_expModRadiusPct) * std::sqrt((std::max)(0.f, area)));
+        m_expEffPlaceDist   = (std::max)(20.f, scaled(grand ? m_s.ExpPlaceRange : m_s.ExpMapPlaceRange, m_expModPlacePct));
+        char limits[96];
+        std::snprintf(limits, sizeof(limits), "%s: radius %.1f, distance %.1f, mods:", grand ? "Grand Expedition" : "normal map",
+                      m_expEffBlastRadius, m_expEffPlaceDist);
+        seen = limits + (seen.empty() ? " none" : seen);
+        if (seen != m_expLimitsLogged) {
+            m_expLimitsLogged = seen;
+            LogExpedition(seen);
+        }
         const int base = (grand ? m_s.ExpGrandCharges : m_s.ExpCharges) + flatCharges;
         m_expEffCharges = single ? 1
             : std::clamp(static_cast<int>(std::floor(scaled(static_cast<float>(base), m_expModChargePct) + 0.01f)), 1, 60);
@@ -4609,7 +4622,7 @@ private:
         for (const float w : { m_s.ExpWeightRemnant, m_s.ExpWeightChest, m_s.ExpWeightChestCurrency, m_s.ExpWeightChestRare,
                                m_s.ExpWeightLogbook, m_s.ExpWeightStrongbox, m_s.ExpWeightElite, m_s.ExpWeightMonster,
                                m_s.ExpWeightRelic, m_s.ExpWeightOther, m_s.ExpTargetRadius, m_s.ExpMinDivPriority * 10.f,
-                               m_s.ExpPlaceRange * 8.f, m_s.ExpBlastSize * 8.f, static_cast<float>(m_s.ExpCharges),
+                               m_s.ExpPlaceRange * 8.f, m_s.ExpBlastSize * 8.f, m_s.ExpMapPlaceRange * 8.f, m_s.ExpMapBlastSize * 8.f, static_cast<float>(m_s.ExpCharges),
                                static_cast<float>(m_s.ExpGrandCharges) }) {
             mix(settings, number(w));
         }
@@ -4705,7 +4718,7 @@ private:
     }
 
     void DrawExpeditionPlanOnMap(ImDrawList* dl, float playerZ) const {
-        if (!m_s.ShowExpeditionPlanner || m_expStart.Id == 0) return;
+        if (!m_s.ShowExpeditionPlanner || !m_s.ShowExpRouteOnMap || m_expStart.Id == 0) return;
         if (m_expBombs.empty() && m_expPlaced.empty()) return;
         float px = 0.f, py = 0.f;
         bool hasPrev = ctx()->Render.GridToLargeMap(m_expStart.X, m_expStart.Y, m_expStart.Z - playerZ, px, py);
@@ -4731,7 +4744,7 @@ private:
             const bool next = i == m_expDone;
             if (!lineTo(b.X, b.Y, b.Z, IM_COL32(55, 225, 255, 200), sx, sy)) continue;
             float rx = 0.f, ry = 0.f;
-            if (ctx()->Render.GridToLargeMap(b.X + m_expEffBlastRadius, b.Y, b.Z - playerZ, rx, ry)) {
+            if (m_s.ShowExpMapCircles && ctx()->Render.GridToLargeMap(b.X + m_expEffBlastRadius, b.Y, b.Z - playerZ, rx, ry)) {
                 const float r = std::hypot(rx - sx, ry - sy);
                 if (r > 4.f && r < 600.f) {
                     dl->AddCircleFilled(ImVec2(sx, sy), r, (color & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, next ? 60 : 28), 32);
@@ -4744,7 +4757,7 @@ private:
 
         // The numbers go beside their points in square tags, clear of the round reward numbers.
         std::vector<ExpPlan::Box> taken = RuneshapeTagBoxes(playerZ);
-        if (m_s.ShowExpMinimapNext && m_expDone < m_expBombs.size()) PointAtNextOnMap(dl, playerZ, taken);
+        if (m_expDone < m_expBombs.size()) PointAtNextOnMap(dl, playerZ, taken);
         for (const auto& l : labels) {
             const ImU32 color = ExpBombColor(m_expBombs[l.Row]);
             const bool next = l.Row == m_expDone;
@@ -5378,6 +5391,10 @@ private:
 
     void DrawExpeditionTab() {
         if (!ImGui::BeginTabBar("##expedition_tabs")) return;
+        if (ImGui::BeginTabItem(I18n::TrId("sec_exp_show"))) {
+            DrawExpeditionDisplay();
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem(I18n::TrId("sec_exp_planner"))) {
             DrawExpeditionPlanner();
             ImGui::EndTabItem();
@@ -5394,10 +5411,6 @@ private:
             DrawExpeditionRelicWeights();
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem(I18n::TrId("sec_runeshape"))) {
-            DrawRuneListSettings();
-            ImGui::EndTabItem();
-        }
         ImGui::EndTabBar();
     }
 
@@ -5408,30 +5421,52 @@ private:
         ImGui::Combo("##currency", &m_s.RuneshapeCurrency, currItems, 4);
     }
 
-    void DrawRuneListSettings() {
-        Ui::Section(I18n::Tr("sec_rune_window"));
-        Ui::Switch(I18n::TrId("settings_show_runeshape_hud"), &m_s.ShowRuneshapeHud);
-        ImGui::BeginDisabled(!m_s.ShowRuneshapeHud && !m_s.ShowExpRuneWindow);
-        Ui::Switch(I18n::TrId("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized);
-        if (Ui::Switch(I18n::TrId("settings_runeshape_folded"), &m_s.RuneshapeListsFolded)) m_toggledRuneshapes.clear();
-        Ui::Switch(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
+    // Everything the Expedition features draw, by the place where it shows.
+    void DrawExpeditionDisplay() {
+        struct Item { const char* Label; bool* Value; bool Usable; };
+        const auto group = [](const char* title, std::initializer_list<Item> items) {
+            Ui::Section(I18n::Tr(title));
+            if (!Ui::BeginGrid(title)) return;
+            for (const Item& item : items) {
+                ImGui::TableNextColumn();
+                ImGui::BeginDisabled(!item.Usable);
+                Ui::Switch(I18n::TrId(item.Label), item.Value);
+                ImGui::EndDisabled();
+            }
+            ImGui::EndTable();
+        };
+        const bool planner = m_s.ShowExpeditionPlanner, lists = m_s.ShowRuneshapeHud;
+        group(I18n::Key("sec_exp_large_map"), {
+            { I18n::Key("settings_exp_map_route"), &m_s.ShowExpRouteOnMap, planner },
+            { I18n::Key("settings_exp_map_circles"), &m_s.ShowExpMapCircles, planner && m_s.ShowExpRouteOnMap },
+            { I18n::Key("settings_show_runeshape_map"), &m_s.ShowRuneshapeMapTags, true } });
+        group(I18n::Key("sec_exp_minimap"), {
+            { I18n::Key("settings_exp_minimap_next"), &m_s.ShowExpMinimapNext, planner },
+            { I18n::Key("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap, true } });
+        group(I18n::Key("sec_exp_ingame"), {
+            { I18n::Key("settings_exp_world_ring"), &m_s.ShowExpWorldRing, planner },
+            { I18n::Key("settings_exp_gold_frame"), &m_s.ShowExpGoldFrame, planner } });
+
+        const bool folded = m_s.RuneshapeListsFolded, window = lists || (planner && m_s.ShowExpRuneWindow);
+        group(I18n::Key("sec_rune_window"), {
+            { I18n::Key("settings_exp_rune_window"), &m_s.ShowExpRuneWindow, planner },
+            { I18n::Key("settings_show_runeshape_hud"), &m_s.ShowRuneshapeHud, true },
+            { I18n::Key("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized, window },
+            { I18n::Key("settings_runeshape_folded"), &m_s.RuneshapeListsFolded, lists },
+            { I18n::Key("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted, lists } });
+        if (folded != m_s.RuneshapeListsFolded) m_toggledRuneshapes.clear();
+        ImGui::BeginDisabled(!window);
         DrawKeySetting(I18n::Tr("settings_runeshape_minimize_key"), &m_s.RuneshapeMinimizeKey, false);
         Ui::Slider(I18n::TrId("settings_runeshape_scale"), &m_s.RuneshapeHudScale, 0.6f, 2.0f, "%.2f");
         Ui::Slider(I18n::TrId("settings_runeshape_alpha"), &m_s.RuneshapeHudAlpha, 0.10f, 1.0f, "%.2f");
         ImGui::EndDisabled();
 
-        Ui::Section(I18n::Tr("sec_rune_list_shows"));
-        ImGui::BeginDisabled(!m_s.ShowRuneshapeHud);
-        Ui::Switch(I18n::TrId("settings_rune_list_name"), &m_s.RuneListRewardName);
-        Ui::Switch(I18n::TrId("settings_rune_list_price"), &m_s.RuneListPrice);
-        Ui::Switch(I18n::TrId("settings_rune_list_total"), &m_s.RuneListTotal);
-        Ui::Switch(I18n::TrId("settings_rune_list_runes"), &m_s.RuneListAllRunes);
-        Ui::Switch(I18n::TrId("settings_rune_list_rune_names"), &m_s.RuneListRuneNames);
-        ImGui::EndDisabled();
-
-        Ui::Section(I18n::Tr("sec_rune_marks"));
-        Ui::Switch(I18n::TrId("settings_show_runeshape_map"),     &m_s.ShowRuneshapeMapTags);
-        Ui::Switch(I18n::TrId("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap);
+        group(I18n::Key("sec_rune_list_shows"), {
+            { I18n::Key("settings_rune_list_price"), &m_s.RuneListPrice, lists },
+            { I18n::Key("settings_rune_list_total"), &m_s.RuneListTotal, lists },
+            { I18n::Key("settings_rune_list_runes"), &m_s.RuneListAllRunes, lists },
+            { I18n::Key("settings_rune_list_rune_names"), &m_s.RuneListRuneNames, lists },
+            { I18n::Key("settings_rune_list_name"), &m_s.RuneListRewardName, lists } });
 
         Ui::Section(I18n::Tr("sec_prices"));
         DrawPriceCurrency();
@@ -5442,6 +5477,8 @@ private:
             static_cast<int>(m_runeshapes.size()),
             ps.loaded ? "loaded" : "loading",
             ps.totalItems, ps.divineInChaos, divEx);
+
+        DrawRingLegend();
     }
 
     void DrawCampaignTab() {
@@ -5637,15 +5674,7 @@ private:
         ImGui::PopStyleColor();
     }
 
-    void DrawExpeditionPlanner() {
-        Ui::Section(I18n::Tr("sec_exp_show"));
-        Ui::Switch(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
-        ImGui::BeginDisabled(!m_s.ShowExpeditionPlanner);
-        Ui::Switch(I18n::TrId("settings_exp_world_ring"),  &m_s.ShowExpWorldRing);
-        Ui::Switch(I18n::TrId("settings_exp_minimap_next"), &m_s.ShowExpMinimapNext);
-        Ui::Switch(I18n::TrId("settings_exp_rune_window"), &m_s.ShowExpRuneWindow);
-        Ui::Switch(I18n::TrId("settings_exp_gold_frame"),  &m_s.ShowExpGoldFrame);
-
+    void DrawRingLegend() const {
         const auto legend = [](ImU32 color, const char* text) {
             const float h = ImGui::GetFrameHeight();
             const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -5663,7 +5692,12 @@ private:
         legend(ExpBombColor(sample), I18n::Tr("legend_exp_remnant"));
         sample.NewRunes = 1;
         legend(ExpBombColor(sample), I18n::Tr("legend_exp_golden"));
+    }
 
+    void DrawExpeditionPlanner() {
+        ImGui::Spacing();
+        Ui::Switch(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
+        ImGui::BeginDisabled(!m_s.ShowExpeditionPlanner);
         Ui::Section(I18n::Tr("sec_exp_priorities"));
         Ui::Switch(I18n::TrId("settings_exp_biggest_last"), &m_s.ExpBiggestLast);
         Ui::Hint(I18n::Tr("hint_exp_biggest_last"));
@@ -5675,7 +5709,6 @@ private:
             ImGui::TextDisabled("= %.0f Exalted = %.0f Chaos", chaos / rates.exaltedInChaos, chaos);
         }
         ImGui::EndDisabled();
-        DrawPriceCurrency();
         if (ImGui::Button(I18n::TrId("btn_exp_replan"))) m_expReplanNow = true;
         Ui::Hint(I18n::Tr("hint_exp_replan"));
         ImGui::SameLine();
@@ -5692,11 +5725,17 @@ private:
         Ui::Section(I18n::Tr("sec_exp_limits"));
         Ui::Switch(I18n::TrId("settings_exp_auto_mods"), &m_s.ExpAutoScaleMods);
         Ui::Hint(I18n::Tr("hint_exp_auto_mods"));
-        Ui::Slider(I18n::TrId("settings_exp_charges"),       &m_s.ExpCharges, 1, 30);
-        Ui::Slider(I18n::TrId("settings_exp_grand_charges"), &m_s.ExpGrandCharges, 1, 40);
-        Ui::Slider(I18n::TrId("settings_exp_place_dist"),    &m_s.ExpPlaceRange, 40.f, 260.f, "%.1f");
-        Ui::Slider(I18n::TrId("settings_exp_blast_radius"),  &m_s.ExpBlastSize, 10.f, 120.f, "%.1f");
+        const auto limits = [](const char* title, int* charges, int most, float* distance, float* radius) {
+            Ui::Section(I18n::Tr(title));
+            ImGui::PushID(title);
+            Ui::Slider(I18n::TrId("settings_exp_charges"),      charges, 1, most);
+            Ui::Slider(I18n::TrId("settings_exp_place_dist"),   distance, 40.f, 260.f, "%.1f");
+            Ui::Slider(I18n::TrId("settings_exp_blast_radius"), radius, 10.f, 120.f, "%.1f");
+            ImGui::PopID();
+        };
+        limits(I18n::Key("sec_exp_normal"), &m_s.ExpCharges, 30, &m_s.ExpMapPlaceRange, &m_s.ExpMapBlastSize);
         Ui::Slider(I18n::TrId("settings_exp_target_radius"), &m_s.ExpTargetRadius, 100.f, 1000.f, "%.0f");
+        limits(I18n::Key("sec_exp_grand"), &m_s.ExpGrandCharges, 40, &m_s.ExpPlaceRange, &m_s.ExpBlastSize);
         ImGui::EndDisabled();
         ImGui::TextDisabled("%d targets | %d explosives (%+d%%), distance %.0f (%+d%%), radius %.0f (%+d%%)",
             static_cast<int>(m_expMarks.size()) + m_expRemnantsNear, m_expEffCharges, m_expModChargePct,
@@ -5976,6 +6015,7 @@ private:
     float                                 m_expEffPlaceDist   = 107.5f;
     float                                 m_expEffBlastRadius = 35.f;
     int                                   m_expModRadiusPct   = 0;
+    std::string                           m_expLimitsLogged;
     int                                   m_expModPlacePct    = 0;
     int                                   m_expModChargePct   = 0;
     std::chrono::steady_clock::time_point m_lastExpPlanTime{};
@@ -6013,6 +6053,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.3.0",
+    "1.4.0",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
