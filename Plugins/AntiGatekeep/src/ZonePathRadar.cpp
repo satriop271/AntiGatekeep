@@ -4083,7 +4083,9 @@ private:
         m_expModPlacePct  = 0;
         m_expModChargePct = 0;
         int flatCharges = 0;
+        float area = 1.f;   // more area of effect is less radius: it grows with the square
         bool single = false;
+        std::string seen;
         if (m_s.ExpAutoScaleMods) {
             for (const auto& m : ctx()->Game.GetAreaMods()) {
                 const std::string id  = AsciiLower(m.statId);
@@ -4091,10 +4093,13 @@ private:
                 auto either = [&](const char* inId, const char* inText) {
                     return id.find(inId) != std::string::npos || txt.find(inText) != std::string::npos;
                 };
-                if (!either("expedition_expl", "explosive")) continue;
+                if (!either("expedition_expl", "explosive") && !either("expedition_maximum_placement", "placement range")) continue;
+                seen += " " + (m.statId.empty() ? std::string("mod") : m.statId) + "=" + std::to_string(m.value);
                 if (txt.find("number of explosives is one") != std::string::npos ||
                     txt.find("huge explosive") != std::string::npos) {
                     single = true;
+                } else if (either("area_of_effect", "area of effect")) {
+                    area *= 1.f + static_cast<float>(m.value) / 100.f;
                 } else if (either("radius", "explosive radius")) {
                     m_expModRadiusPct += m.value;
                 } else if (either("placement", "placement range") || either("explosives_range", "placement distance")) {
@@ -4107,8 +4112,16 @@ private:
             }
         }
         auto scaled = [](float base, int pct) { return base * (1.f + static_cast<float>(pct) / 100.f); };
-        m_expEffBlastRadius = (std::max)(10.f, scaled(m_s.ExpBlastSize, m_expModRadiusPct));
-        m_expEffPlaceDist   = (std::max)(20.f, scaled(m_s.ExpPlaceRange, m_expModPlacePct));
+        m_expEffBlastRadius = (std::max)(10.f, scaled(grand ? m_s.ExpBlastSize : m_s.ExpMapBlastSize, m_expModRadiusPct) * std::sqrt((std::max)(0.f, area)));
+        m_expEffPlaceDist   = (std::max)(20.f, scaled(grand ? m_s.ExpPlaceRange : m_s.ExpMapPlaceRange, m_expModPlacePct));
+        char limits[96];
+        std::snprintf(limits, sizeof(limits), "%s: radius %.1f, distance %.1f, mods:", grand ? "Grand Expedition" : "normal map",
+                      m_expEffBlastRadius, m_expEffPlaceDist);
+        seen = limits + (seen.empty() ? " none" : seen);
+        if (seen != m_expLimitsLogged) {
+            m_expLimitsLogged = seen;
+            LogExpedition(seen);
+        }
         const int base = (grand ? m_s.ExpGrandCharges : m_s.ExpCharges) + flatCharges;
         m_expEffCharges = single ? 1
             : std::clamp(static_cast<int>(std::floor(scaled(static_cast<float>(base), m_expModChargePct) + 0.01f)), 1, 60);
@@ -4609,7 +4622,7 @@ private:
         for (const float w : { m_s.ExpWeightRemnant, m_s.ExpWeightChest, m_s.ExpWeightChestCurrency, m_s.ExpWeightChestRare,
                                m_s.ExpWeightLogbook, m_s.ExpWeightStrongbox, m_s.ExpWeightElite, m_s.ExpWeightMonster,
                                m_s.ExpWeightRelic, m_s.ExpWeightOther, m_s.ExpTargetRadius, m_s.ExpMinDivPriority * 10.f,
-                               m_s.ExpPlaceRange * 8.f, m_s.ExpBlastSize * 8.f, static_cast<float>(m_s.ExpCharges),
+                               m_s.ExpPlaceRange * 8.f, m_s.ExpBlastSize * 8.f, m_s.ExpMapPlaceRange * 8.f, m_s.ExpMapBlastSize * 8.f, static_cast<float>(m_s.ExpCharges),
                                static_cast<float>(m_s.ExpGrandCharges) }) {
             mix(settings, number(w));
         }
@@ -5712,11 +5725,17 @@ private:
         Ui::Section(I18n::Tr("sec_exp_limits"));
         Ui::Switch(I18n::TrId("settings_exp_auto_mods"), &m_s.ExpAutoScaleMods);
         Ui::Hint(I18n::Tr("hint_exp_auto_mods"));
-        Ui::Slider(I18n::TrId("settings_exp_charges"),       &m_s.ExpCharges, 1, 30);
-        Ui::Slider(I18n::TrId("settings_exp_grand_charges"), &m_s.ExpGrandCharges, 1, 40);
-        Ui::Slider(I18n::TrId("settings_exp_place_dist"),    &m_s.ExpPlaceRange, 40.f, 260.f, "%.1f");
-        Ui::Slider(I18n::TrId("settings_exp_blast_radius"),  &m_s.ExpBlastSize, 10.f, 120.f, "%.1f");
+        const auto limits = [](const char* title, int* charges, int most, float* distance, float* radius) {
+            Ui::Section(I18n::Tr(title));
+            ImGui::PushID(title);
+            Ui::Slider(I18n::TrId("settings_exp_charges"),      charges, 1, most);
+            Ui::Slider(I18n::TrId("settings_exp_place_dist"),   distance, 40.f, 260.f, "%.1f");
+            Ui::Slider(I18n::TrId("settings_exp_blast_radius"), radius, 10.f, 120.f, "%.1f");
+            ImGui::PopID();
+        };
+        limits(I18n::Key("sec_exp_normal"), &m_s.ExpCharges, 30, &m_s.ExpMapPlaceRange, &m_s.ExpMapBlastSize);
         Ui::Slider(I18n::TrId("settings_exp_target_radius"), &m_s.ExpTargetRadius, 100.f, 1000.f, "%.0f");
+        limits(I18n::Key("sec_exp_grand"), &m_s.ExpGrandCharges, 40, &m_s.ExpPlaceRange, &m_s.ExpBlastSize);
         ImGui::EndDisabled();
         ImGui::TextDisabled("%d targets | %d explosives (%+d%%), distance %.0f (%+d%%), radius %.0f (%+d%%)",
             static_cast<int>(m_expMarks.size()) + m_expRemnantsNear, m_expEffCharges, m_expModChargePct,
@@ -5996,6 +6015,7 @@ private:
     float                                 m_expEffPlaceDist   = 107.5f;
     float                                 m_expEffBlastRadius = 35.f;
     int                                   m_expModRadiusPct   = 0;
+    std::string                           m_expLimitsLogged;
     int                                   m_expModPlacePct    = 0;
     int                                   m_expModChargePct   = 0;
     std::chrono::steady_clock::time_point m_lastExpPlanTime{};

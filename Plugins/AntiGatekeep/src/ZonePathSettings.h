@@ -104,8 +104,12 @@ struct ZonePathSettings {
     bool  ExpAutoScaleMods       = true;
     int   ExpCharges             = 5;
     int   ExpGrandCharges        = 15;
-    float ExpPlaceRange          = 107.5f;   // grid cells, before the map's modifiers
-    float ExpBlastSize           = 35.f;
+    // Grid cells, before the area's modifiers. Expeditions on maps are smaller in both than Grand ones;
+    // these are what exCore2/ExpeditionIcons measured in the game.
+    float ExpPlaceRange          = 108.f;    // Grand Expeditions
+    float ExpBlastSize           = 34.f;
+    float ExpMapPlaceRange       = 90.f;     // normal maps
+    float ExpMapBlastSize        = 28.f;
     float ExpTargetRadius        = 350.f;    // normal maps only
     float ExpMinDivPriority      = 0.5f;
     bool  ExpPrioritizeExpensive = true;
@@ -309,7 +313,8 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ExpCharges\": "             << ExpCharges << ",\n";
     out << "  \"ExpGrandCharges\": "        << ExpGrandCharges << ",\n";
     for (const auto& [key, value] : std::initializer_list<std::pair<const char*, float>>{
-             { "ExpPlaceRange", ExpPlaceRange }, { "ExpBlastSize", ExpBlastSize }, { "ExpTargetRadius", ExpTargetRadius },
+             { "ExpPlaceRange", ExpPlaceRange }, { "ExpBlastSize", ExpBlastSize },
+             { "ExpMapPlaceRange", ExpMapPlaceRange }, { "ExpMapBlastSize", ExpMapBlastSize }, { "ExpTargetRadius", ExpTargetRadius },
              { "ExpWeightRemnant", ExpWeightRemnant }, { "ExpWeightChest", ExpWeightChest },
              { "ExpWeightChestCurrency", ExpWeightChestCurrency }, { "ExpWeightChestRare", ExpWeightChestRare },
              { "ExpWeightLogbook", ExpWeightLogbook }, { "ExpWeightStrongbox", ExpWeightStrongbox }, { "ExpWeightElite", ExpWeightElite },
@@ -564,6 +569,8 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             }
             readFloat("ExpPlaceRange", 40.0f, 260.0f, ExpPlaceRange);
             readFloat("ExpBlastSize", 10.0f, 120.0f, ExpBlastSize);
+            readFloat("ExpMapPlaceRange", 40.0f, 260.0f, ExpMapPlaceRange);
+            readFloat("ExpMapBlastSize", 10.0f, 120.0f, ExpMapBlastSize);
             readFloat("ExpTargetRadius", 100.0f, 1000.0f, ExpTargetRadius);
             readFloat("ExpWeightRemnant", 0.0f, 100.0f, ExpWeightRemnant);
             readFloat("ExpWeightChest", 0.0f, 100.0f, ExpWeightChest);
