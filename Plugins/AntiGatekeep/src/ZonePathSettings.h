@@ -72,6 +72,12 @@ struct ZonePathSettings {
     float StrongboxHudAlpha    = 0.82f;
     float StrongboxHudPosX     = 20.f;
     float StrongboxHudPosY     = 420.f;
+    bool  ShowTemplePlanner    = true;
+    bool  ShowTemplePlanBoard  = false;
+    int   TempleGoal           = 0;       // 0: the short snake that locks the temple, 1: the full one
+    float TempleHudScale       = 1.0f;
+    float TempleHudPosX        = 1440.f;
+    float TempleHudPosY        = 90.f;
     bool  ShowMapBossLine    = true;
 
     bool  ShowRuneshapeHud       = true;
@@ -285,6 +291,12 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"StrongboxHudAlpha\": "  << StrongboxHudAlpha << ",\n";
     out << "  \"StrongboxHudPosX\": "   << StrongboxHudPosX << ",\n";
     out << "  \"StrongboxHudPosY\": "   << StrongboxHudPosY << ",\n";
+    out << "  \"ShowTemplePlanner\": "  << (ShowTemplePlanner ? "true" : "false") << ",\n";
+    out << "  \"ShowTemplePlanBoard\": " << (ShowTemplePlanBoard ? "true" : "false") << ",\n";
+    out << "  \"TempleGoal\": "         << TempleGoal << ",\n";
+    out << "  \"TempleHudScale\": "     << TempleHudScale << ",\n";
+    out << "  \"TempleHudPosX\": "      << TempleHudPosX << ",\n";
+    out << "  \"TempleHudPosY\": "      << TempleHudPosY << ",\n";
     out << "  \"ShowMapBossLine\": "  << (ShowMapBossLine  ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeHud\": "       << (ShowRuneshapeHud       ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeMapTags\": "   << (ShowRuneshapeMapTags   ? "true" : "false") << ",\n";
@@ -459,6 +471,8 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowStrongboxes    = readBool("ShowStrongboxes", ShowStrongboxes);
             ShowStrongboxNames = readBool("ShowStrongboxNames", ShowStrongboxNames);
             ShowStrongboxHud   = readBool("ShowStrongboxHud", ShowStrongboxHud);
+            ShowTemplePlanner   = readBool("ShowTemplePlanner", ShowTemplePlanner);
+            ShowTemplePlanBoard = readBool("ShowTemplePlanBoard", ShowTemplePlanBoard);
             ShowMapBossLine    = readBool("ShowMapBossLine", ShowMapBossLine);
             ShowRuneshapeHud       = readBool("ShowRuneshapeHud", ShowRuneshapeHud);
             ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);
@@ -607,6 +621,14 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("StrongboxHudAlpha", 0.05f, 1.0f, StrongboxHudAlpha);
             readFloat("StrongboxHudPosX", 0.0f, 7680.0f, StrongboxHudPosX);
             readFloat("StrongboxHudPosY", 0.0f, 4320.0f, StrongboxHudPosY);
+            {
+                float goal = static_cast<float>(TempleGoal);
+                readFloat("TempleGoal", 0.0f, 1.0f, goal);
+                TempleGoal = static_cast<int>(goal);
+            }
+            readFloat("TempleHudScale", 0.6f, 2.5f, TempleHudScale);
+            readFloat("TempleHudPosX", 0.0f, 7680.0f, TempleHudPosX);
+            readFloat("TempleHudPosY", 0.0f, 4320.0f, TempleHudPosY);
 
             auto readColor = [&](const char* key, ImVec4& dst) {
                 const size_t pos = content.find(std::string("\"") + key + "\"");

@@ -19,6 +19,9 @@
 #include "SettingsWidgets.h"
 #include "Strongbox.h"
 #include "TempleDump.h"
+#include "TemplePlanner.h"
+#include "TempleReader.h"
+#include "TempleView.h"
 #include "WispInfo.h"
 #include "ExpeditionRelics.h"
 #include "ZonePathSettings.h"
@@ -39,6 +42,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -174,6 +178,7 @@ public:
         DrawStatusMiniHud();
         DrawLeagueRewardHud();
         DrawExpeditionWindow();
+        DrawTemplePlan();
         CheckVendorWindowAndApplyRegex();
 
         RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
@@ -1432,6 +1437,51 @@ private:
         ImGui::End();
     }
 
+    // While the Temple Console is open: where each room card goes, on the game's grid and as a list.
+    void DrawTemplePlan() {
+        if (!m_s.ShowTemplePlanner) return;
+        const TempleReader::State& temple = m_temple.Update(*ctx());
+        if (!temple.Open) return;
+        // The Architect's own picture is not known; a second one is a room this version can't read yet.
+        if (temple.Unread > (std::max)(1, m_templeUnread)) {
+            m_templeUnread = temple.Unread;
+            std::ofstream out(DirectoryPath() / "config" / "temple_rooms.txt");
+            if (out.is_open()) m_temple.WriteDetails(out);
+        }
+        if (temple.Readable && (!m_templePlanner || m_templeGoal != m_s.TempleGoal || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards)) {
+            m_templeGoal = m_s.TempleGoal;
+            m_templeBoard = temple.Tiles;
+            m_templeCards = temple.Cards;
+            m_templePlanner.emplace(m_templeBoard, static_cast<Temple::Goal>(m_templeGoal));
+            m_templePlan = m_templePlanner->Run(m_templeCards);
+        }
+        if (temple.Readable && temple.Grid.Valid) {
+            if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
+                TempleView::DrawOnGame(dl, temple.Grid, m_templePlan, static_cast<float>(ImGui::GetTime()));
+            }
+        }
+
+        const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
+        const bool onTitle = GrabTitle(m_templeTitle);
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings;
+        if (!interactive && !onTitle) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        ImGui::SetNextWindowPos(ImVec2(m_s.TempleHudPosX, m_s.TempleHudPosY), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(0.88f);
+        if (ImGui::Begin("##AntiGatekeepTemple", nullptr, flags)) {
+            if (interactive || onTitle) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                m_s.TempleHudPosX = pos.x;
+                m_s.TempleHudPosY = pos.y;
+            }
+            ImGui::SetWindowFontScale(m_s.TempleHudScale);
+            ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Atziri's Temple");
+            EndTitle(m_templeTitle, onTitle);
+            if (temple.Readable) TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_s.ShowTemplePlanBoard);
+            else ImGui::TextUnformatted("The game changed: I can't read the rooms any more.");
+        }
+        ImGui::End();
+    }
+
     // Azmeri wisps move, so the entity types that hold them are read about 15 times a second. The
     // host files them under Unidentified today; other types are probed in turn, one every quarter
     // second, and join the fast scan only while they hold a wisp. Runs with the large map closed
@@ -1658,7 +1708,9 @@ private:
     // The game's visible interface, for reading the temple console. In its own file: it is long.
     void DumpInterface() {
         std::ofstream out(DirectoryPath() / "config" / "temple_dump.txt");
-        if (out.is_open()) TempleDump::Writer(*ctx(), out).Run();
+        if (!out.is_open()) return;
+        m_temple.WriteDetails(out);
+        TempleDump::Writer(*ctx(), out).Run();
     }
 
     void DumpCurrentZone() {
@@ -3565,6 +3617,7 @@ private:
         m_hoveredRuneshape = 0;
         m_runeTitle.Held = false;
         m_strongboxTitle.Held = false;
+        m_templeTitle.Held = false;
         CheckVendorWindowAndApplyRegex();
         RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
         if (m_isTownOrHideout || ZonePath::WildcardMatch(m_areaId, "*ChayulaLeague*") ||
@@ -5316,10 +5369,25 @@ private:
         Ui::Switch(label, shown);
     }
 
+    void DrawTempleSettings() {
+        Ui::Section(I18n::Tr("sec_temple"));
+        Ui::Switch(I18n::TrId("settings_show_temple"), &m_s.ShowTemplePlanner);
+        Ui::Hint(I18n::Tr("hint_show_temple"));
+        ImGui::BeginDisabled(!m_s.ShowTemplePlanner);
+        const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full") };
+        Ui::Row(I18n::Tr("settings_temple_goal"));
+        ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 2);
+        Ui::Switch(I18n::TrId("settings_temple_board"), &m_s.ShowTemplePlanBoard);
+        Ui::Slider(I18n::TrId("settings_temple_scale"), &m_s.TempleHudScale, 0.6f, 2.0f, "%.2f");
+        ImGui::EndDisabled();
+    }
+
     void DrawEndgameTab() {
         Ui::Section(I18n::Tr("sec_endgame"));
         Ui::Switch(I18n::TrId("settings_autohide_campaign_endgame"), &m_s.AutoHideCampaignInEndgame);
         Ui::Switch(I18n::TrId("settings_show_map_boss_line"),        &m_s.ShowMapBossLine);
+
+        DrawTempleSettings();
 
         Ui::Section(I18n::Tr("sec_mechanics"));
         if (ImGui::BeginTable("##mechanics", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
@@ -5967,6 +6035,14 @@ private:
     std::chrono::steady_clock::time_point m_keyCaptureDrawn{};
     HudTitle                              m_runeTitle;
     HudTitle                              m_strongboxTitle;
+    HudTitle                              m_templeTitle;
+    TempleReader::Reader                  m_temple;
+    std::optional<Temple::Planner>        m_templePlanner;
+    Temple::Plan                          m_templePlan;
+    Temple::Board                         m_templeBoard{};   // what the plan was made for
+    std::vector<Temple::Room>             m_templeCards;
+    int                                   m_templeGoal = -1;
+    int                                   m_templeUnread = 0;
     ImVec2                                m_hoveredRowMin{ 0.f, 0.f };
     ImVec2                                m_hoveredRowMax{ 0.f, 0.f };
     std::unordered_set<uint64_t>          m_toggledRuneshapes;

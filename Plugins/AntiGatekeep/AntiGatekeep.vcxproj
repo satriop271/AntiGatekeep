@@ -94,6 +94,9 @@
     <ClInclude Include="src\Pathfinder.h" />
     <ClInclude Include="src\Strongbox.h" />
     <ClInclude Include="src\TempleDump.h" />
+    <ClInclude Include="src\TemplePlanner.h" />
+    <ClInclude Include="src\TempleReader.h" />
+    <ClInclude Include="src\TempleView.h" />
     <ClInclude Include="src\WispInfo.h" />
     <ClInclude Include="src\IconTexture.h" />
     <ClInclude Include="src\ZonePathSettings.h" />
