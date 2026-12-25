@@ -81,9 +81,22 @@ inline std::vector<int> Neighbours(int cell) {
     return out;
 }
 
+// The sides a tile is open to, seen from Atziri's end: left is column A, top is row 1. A path is open
+// only where its picture is; a room opens towards whatever fits it.
+using Sides = uint8_t;
+inline constexpr Sides kLeft = 1, kTop = 2, kRight = 4, kBottom = 8, kAllSides = 15;
+
+// The side of a tile that a neighbour is on.
+inline Sides SideTo(int from, int to) {
+    if (to == from - 1) return kLeft;
+    if (to == from + 1) return kRight;
+    return to < from ? kTop : kBottom;
+}
+
 struct Tile {
-    Room Kind = Room::Empty;
-    int  Tier = 1;
+    Room  Kind = Room::Empty;
+    int   Tier = 1;
+    Sides Open = kAllSides;
     bool operator==(const Tile&) const = default;
 };
 using Board = std::array<Tile, kCells>;
@@ -115,6 +128,18 @@ inline bool Linked(Room a, Room b) {
     return false;
 }
 
+// Whether two neighbouring tiles are joined: they fit each other and both are open to that side.
+inline bool Joined(const Board& board, int a, int b) {
+    return Linked(board[a].Kind, board[b].Kind) && (board[a].Open & SideTo(a, b)) && (board[b].Open & SideTo(b, a));
+}
+
+// What a card or a medallion offers.
+struct Card {
+    Room  Kind = Room::Empty;
+    Sides Open = kAllSides;
+    bool operator==(const Card&) const = default;
+};
+
 // Rooms that take only one neighbour of a kind: a second one does not join, so it can't be placed there.
 inline bool TakesOnlyOne(Room target, Room source) {
     return (target == Room::Smithy && source == Room::Golem) || (target == Room::Garrison && source == Room::Armoury) ||
@@ -134,7 +159,7 @@ inline std::array<bool, kCells> Reachable(const Board& board) {
     seen[kEntrance] = true;
     for (size_t i = 0; i < queue.size(); ++i) {
         for (const int n : Neighbours(queue[i])) {
-            if (seen[n] || !Linked(board[queue[i]].Kind, board[n].Kind)) continue;
+            if (seen[n] || !Joined(board, queue[i], n)) continue;
             seen[n] = true;
             queue.push_back(n);
         }
@@ -142,9 +167,9 @@ inline std::array<bool, kCells> Reachable(const Board& board) {
     return seen;
 }
 
-// Whether the game takes this room on this tile. Path cards also need an exit towards a path, which
-// depends on the card's shape; the game shows that itself when the card is picked up.
-inline bool CanPlace(const Board& board, const std::array<bool, kCells>& reachable, Room room, int cell) {
+// Whether the game takes this card on this tile: it has to join on to something the entrance leads to.
+inline bool CanPlace(const Board& board, const std::array<bool, kCells>& reachable, const Card& card, int cell) {
+    const Room room = card.Kind;
     if (board[cell].Kind != Room::Empty) return false;
     const auto around = Neighbours(cell);
     if (room == Room::Sacrificial) {
@@ -158,7 +183,7 @@ inline bool CanPlace(const Board& board, const std::array<bool, kCells>& reachab
     }
     for (const int n : around) {
         const Room other = board[n].Kind;
-        if (!reachable[n]) continue;
+        if (!reachable[n] || !(card.Open & SideTo(cell, n)) || !(board[n].Open & SideTo(n, cell))) continue;
         if (other == Room::Path) return true;
         if (room == Room::Path || room == Room::Generator || other == Room::Architect || !Linked(room, other)) continue;
         if (TakesOnlyOne(other, room)) {
@@ -261,6 +286,7 @@ struct Move {
     Room Kind  = Room::Empty;
     int  Where = -1;                // -1: don't place it
     Why  Reason = Why::NoPlace;
+    Sides Open = kAllSides;         // the path's shape
     bool Medallion = false;         // the room comes from a medallion, not from a card
 };
 
@@ -303,9 +329,9 @@ public:
 
     // Rooms from medallions are used like cards, but only where they make the snake longer: they are
     // kept otherwise. Their numbers in Move::Card go on after the cards'.
-    Plan Run(std::vector<Room> cards, const Medallions& held = {}) {
+    Plan Run(std::vector<Card> cards, const Medallions& held = {}) {
         const size_t dealt = cards.size();
-        cards.insert(cards.end(), held.Rooms.begin(), held.Rooms.end());
+        for (const Room room : held.Rooms) cards.push_back({ room });
         Plan plan;
         plan.Architect = FindArchitect(m_board);
         m_moving = plan.Architect != kGoal;
@@ -328,17 +354,17 @@ public:
                     if (i >= dealt && (why != Why::Chain || score < kGrows)) continue;
                     if (score > bestScore) {
                         bestScore = score;
-                        best = { static_cast<int>(i), cards[i], c, why, i >= dealt };
+                        best = { static_cast<int>(i), cards[i].Kind, c, why, cards[i].Open, i >= dealt };
                     }
                 }
             }
             if (best.Card < 0) break;
             used[static_cast<size_t>(best.Card)] = true;
-            m_board[best.Where] = { best.Kind, 1 };
+            m_board[best.Where] = { best.Kind, 1, best.Open };
             plan.Moves.push_back(best);
         }
         for (size_t i = 0; i < dealt; ++i) {
-            if (!used[i]) plan.Moves.push_back({ static_cast<int>(i), cards[i], -1, LeaveReason(cards[i]) });
+            if (!used[i]) plan.Moves.push_back({ static_cast<int>(i), cards[i].Kind, -1, LeaveReason(cards[i].Kind), cards[i].Open });
         }
         Describe(plan);
         FindLoose(plan, held.Protect);
@@ -360,11 +386,12 @@ private:
         return dx + dy <= 1;
     }
 
-    int Score(Room room, int cell, Why& why) const {
+    int Score(const Card& card, int cell, Why& why) const {
+        const Room room = card.Kind;
         if (room == Room::Empty || room == Room::Unknown || room == Room::Architect || room == Room::Restricted) return 0;
-        if (!CanPlace(m_board, m_reachable, room, cell)) return 0;
+        if (!CanPlace(m_board, m_reachable, card, cell)) return 0;
 
-        if (m_want[cell] != Room::Empty && SameRoom(room, m_want[cell]) && !(m_moving && KeepClear(cell))) {
+        if (m_want[cell] != Room::Empty && SameRoom(room, m_want[cell]) && Leads(room, card.Open, m_order[cell]) && !(m_moving && KeepClear(cell))) {
             why = Why::Chain;
             const int at = m_order[cell];
             // Next to a piece of the chain that stands already, it makes that piece longer.
@@ -374,10 +401,14 @@ private:
         if (KeepClear(cell)) return 0;
 
         if (room == Room::Path) {
-            if (m_road[cell] && RoadHelps(cell)) { why = Why::Road; return 1500 + RoadRank(cell); }
+            if (m_road[cell] && RoadHelps(cell)) {
+                // Both ends open to the road make it go on; a shape that turns off it only fills the tile.
+                const int along = RoadEnds(cell, card.Open);
+                if (along == 2) { why = Why::Road; return 1500 + RoadRank(cell) + (card.Open == kAllSides ? 0 : 1); }
+            }
         }
         if (m_moving && m_architect >= 0 && !m_reachable[m_architect] && room == Room::Path &&
-            Distance(cell, m_architect) < m_toArchitect) {
+            Distance(cell, m_architect) < m_toArchitect && OpensTowards(cell, card.Open, m_architect)) {
             why = Why::Reach;
             return 1400 + 30 - Distance(cell, m_architect);
         }
@@ -397,7 +428,7 @@ private:
         if (room == Room::Sacrificial) return 0;         // only one per temple: it belongs in the chain
         if (m_want[cell] != Room::Empty) return 0;       // a tile the snake needs
         if (m_road[cell] && RoadHelps(cell)) return 0;   // a tile the road needs
-        if (!SafeBait(room, cell)) return 0;
+        if (!SafeBait(room, card.Open, cell)) return 0;
         why = room == Room::Spymaster ? Why::SpyFight : Why::Bait;
         // Bait belongs near the entrance on the left, away from the Architect and the snake's turns.
         const int away = std::abs(Col(cell) - Col(kEntrance)) + (kSize - 1 - Row(cell));
@@ -406,7 +437,30 @@ private:
 
     bool Stands(int order) const {
         const Step& s = m_chain[static_cast<size_t>(order)];
-        return SameRoom(m_board[s.Where].Kind, s.Want);
+        return SameRoom(m_board[s.Where].Kind, s.Want) && Leads(s.Want, m_board[s.Where].Open, order);
+    }
+
+    // A path in the snake has to be open to the piece before it and the piece after it.
+    bool Leads(Room room, Sides open, int order) const {
+        if (room != Room::Path) return true;
+        const int here = m_chain[static_cast<size_t>(order)].Where;
+        const int before = order > 0 ? m_chain[static_cast<size_t>(order) - 1].Where : kEntrance;
+        const int after = order + 1 < static_cast<int>(m_chain.size()) ? m_chain[static_cast<size_t>(order) + 1].Where : kGoal;
+        return (open & SideTo(here, before)) && (open & SideTo(here, after));
+    }
+
+    // How many of the road's two directions this shape is open to on this tile.
+    static int RoadEnds(int cell, Sides open) {
+        const auto& road = Road();
+        const size_t at = static_cast<size_t>(std::find(road.begin(), road.end(), cell) - road.begin());
+        const int before = at > 0 ? road[at - 1] : kEntrance;
+        return ((open & SideTo(cell, before)) ? 1 : 0) + (at + 1 >= road.size() || (open & SideTo(cell, road[at + 1])) ? 1 : 0);
+    }
+
+    // Whether the shape has an exit that leads closer to a tile.
+    static bool OpensTowards(int cell, Sides open, int to) {
+        for (const int n : Neighbours(cell)) if ((open & SideTo(cell, n)) && Distance(n, to) < Distance(cell, to)) return true;
+        return false;
     }
 
     int SpyCell() const {
@@ -473,7 +527,7 @@ private:
 
     // Bait may hang on the snake or on other bait, but must not open a second way through it: then the
     // snake could be cut in the middle.
-    bool SafeBait(Room room, int cell) const {
+    bool SafeBait(Room room, Sides open, int cell) const {
         for (const int n : Neighbours(cell)) {
             // Two Thaumaturges make an Alchemy Lab tier 3, and a tier 3 lab can't be passed without losing it.
             if (room == Room::Thaumaturge && m_want[n] == Room::Alchemy) return false;
@@ -482,7 +536,7 @@ private:
         }
         Board b = Finished();
         const int before = WeakLinks(b);
-        b[cell] = { room, 1 };
+        b[cell] = { room, 1, open };
         return WeakLinks(b) <= before;
     }
 
@@ -516,7 +570,7 @@ private:
         for (int i = 0; i < size; ++i) {
             const int c = queue[static_cast<size_t>(i)];
             for (const int n : Neighbours(c)) {
-                if (seen[n] || (c == from && n == to) || !Linked(b[c].Kind, b[n].Kind)) continue;
+                if (seen[n] || (c == from && n == to) || !Joined(b, c, n)) continue;
                 if (n == to) return true;
                 seen[n] = true;
                 queue[static_cast<size_t>(size++)] = n;
@@ -537,7 +591,7 @@ private:
     void FindLoose(Plan& plan, int medallions) const {
         for (int c = 0; c < kCells; ++c) {
             if (!m_reachable[c] || c == kEntrance || m_board[c].Kind == Room::Architect || CutsOff(c)) continue;
-            if (m_want[c] != Room::Empty && SameRoom(m_board[c].Kind, m_want[c])) plan.LooseSnake.push_back(c);
+            if (m_want[c] != Room::Empty && Stands(m_order[c])) plan.LooseSnake.push_back(c);
             else ++plan.LooseBait;
         }
         if (plan.Now != Phase::BuildSnake) return;
@@ -569,7 +623,7 @@ private:
         for (int c = 0; c < kCells; ++c) {
             const Room kind = m_board[c].Kind;
             if (kind == Room::Empty || kind == Room::Architect || c == kEntrance) continue;
-            const bool inChain = m_want[c] != Room::Empty && SameRoom(kind, m_want[c]);
+            const bool inChain = m_want[c] != Room::Empty && Stands(m_order[c]);
             if (inChain) continue;
             if (m_moving ? Distance(c, kGoal) <= 1 : (m_want[c] != Room::Empty || KeepClear(c))) plan.MustFall.push_back(c);
             if (m_reachable[c]) ++plan.BaitCount;

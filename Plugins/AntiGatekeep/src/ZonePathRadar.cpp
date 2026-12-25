@@ -1443,12 +1443,6 @@ private:
         if (!m_s.ShowTemplePlanner) return;
         const TempleReader::State& temple = m_temple.Update(*ctx());
         if (!temple.Open) return;
-        // The Architect's own picture is not known; a second one is a room this version can't read yet.
-        if (temple.Unread > (std::max)(1, m_templeUnread)) {
-            m_templeUnread = temple.Unread;
-            std::ofstream out(DirectoryPath() / "config" / "temple_rooms.txt");
-            if (out.is_open()) m_temple.WriteDetails(out);
-        }
         const Temple::Medallions held = m_s.TempleUseMedallions ? temple.Held : Temple::Medallions{};
         if (temple.Readable && (!m_templePlanner || m_templeGoal != m_s.TempleGoal || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != held)) {
             m_templeGoal = m_s.TempleGoal;
@@ -1725,7 +1719,7 @@ private:
     void DumpInterface() {
         std::ofstream out(DirectoryPath() / "config" / "temple_dump.txt");
         if (!out.is_open()) return;
-        m_temple.WriteDetails(out);
+        m_temple.Write(out);
         TempleDump::Writer(*ctx(), out).Run();
     }
 
@@ -6058,10 +6052,9 @@ private:
     Temple::Plan                          m_templePlan;
     std::vector<int>                      m_templeFocus;     // the tiles of the step the mouse is on
     Temple::Board                         m_templeBoard{};   // what the plan was made for
-    std::vector<Temple::Room>             m_templeCards;
+    std::vector<Temple::Card>             m_templeCards;
     Temple::Medallions                    m_templeHeld;
     int                                   m_templeGoal = -1;
-    int                                   m_templeUnread = 0;
     ImVec2                                m_hoveredRowMin{ 0.f, 0.f };
     ImVec2                                m_hoveredRowMax{ 0.f, 0.f };
     std::unordered_set<uint64_t>          m_toggledRuneshapes;

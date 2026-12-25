@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace TempleView {
@@ -56,6 +57,27 @@ struct Pictures {
                      ImVec2(at / kCount, 0.f), ImVec2((at + 0.98f) / kCount, 0.98f), ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, alpha)));
     }
 };
+
+// A path as the game draws it: a crossing with an arm to every side it is open to.
+inline void DrawPath(ImDrawList* dl, const Lattice& grid, const ImVec2& m, float scale, Temple::Sides open, float alpha) {
+    const auto at = [&](float col, float row) {
+        return ImVec2(m.x + (grid.ColStep.x * col + grid.RowStep.x * row) * scale, m.y + (grid.ColStep.y * col + grid.RowStep.y * row) * scale);
+    };
+    constexpr float w = 0.17f, end = 0.47f;
+    const ImU32 ground = ImGui::ColorConvertFloat4ToU32(ImVec4(0.27f, 0.21f, 0.12f, alpha));
+    const ImU32 edge = ImGui::ColorConvertFloat4ToU32(ImVec4(0.93f, 0.78f, 0.42f, alpha));
+    const float thick = (std::max)(1.2f, std::hypot(grid.ColStep.x, grid.ColStep.y) * scale * 0.045f);
+    dl->AddQuadFilled(at(-w, -w), at(w, -w), at(w, w), at(-w, w), ground);
+    for (const auto& [side, dc, dr] : { std::tuple{ Temple::kLeft, -1.f, 0.f }, { Temple::kTop, 0.f, -1.f }, { Temple::kRight, 1.f, 0.f }, { Temple::kBottom, 0.f, 1.f } }) {
+        // The two corners of the crossing on this side, and the same two at the arm's end.
+        const ImVec2 a = at(dc * w - dr * w, dr * w + dc * w), b = at(dc * w + dr * w, dr * w - dc * w);
+        if (!(open & side)) { dl->AddLine(a, b, edge, thick); continue; }
+        const ImVec2 c = at(dc * end - dr * w, dr * end + dc * w), d = at(dc * end + dr * w, dr * end - dc * w);
+        dl->AddQuadFilled(a, b, d, c, ground);
+        dl->AddLine(a, c, edge, thick);
+        dl->AddLine(b, d, edge, thick);
+    }
+}
 
 inline ImVec4 WhyColor(Why why) {
     switch (why) {
@@ -177,8 +199,9 @@ inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, co
         Quad(dl, grid.Corners(m.Where, 0.90f), Tint(color, (next ? 0.25f + 0.20f * pulse : 0.20f) * a), Tint(color, a), next ? 4.f : 2.5f);
         const ImVec2 at = grid.Center(m.Where);
         const std::string order = std::to_string(number);
-        if (pictures.Has(m.Kind)) {
-            pictures.Draw(dl, m.Kind, at, tile * 0.80f, a);
+        if (m.Kind == Room::Path || pictures.Has(m.Kind)) {
+            if (m.Kind == Room::Path) DrawPath(dl, grid, at, 0.88f, m.Open, a);
+            else pictures.Draw(dl, m.Kind, at, tile * 0.80f, a);
             if (a < 1.f) continue;
             const ImVec2 badge(at.x - tile * 0.36f, at.y - tile * 0.20f);
             dl->AddCircleFilled(badge, tile * 0.19f, IM_COL32(15, 15, 18, 235), 20);
@@ -219,8 +242,13 @@ inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& boa
         }
         Quad(dl, p, fill, IM_COL32(70, 72, 82, 160), 1.f);
         const Room shown = have == Room::Empty ? want : have;
-        if (pictures.Has(shown)) pictures.Draw(dl, shown, grid.Center(c), tile * 0.85f, have == Room::Empty ? 0.30f : 1.f);
+        if (have == Room::Path) DrawPath(dl, grid, grid.Center(c), 0.92f, board[c].Open, 0.8f);
+        else if (pictures.Has(shown)) pictures.Draw(dl, shown, grid.Center(c), tile * 0.85f, have == Room::Empty ? 0.30f : 1.f);
         else if (*label) TextAt(dl, grid.Center(c), tile * 0.27f, text, label);
+        if (have != Room::Empty && board[c].Tier > 1) {
+            const ImVec2 at = grid.Center(c);
+            TextAt(dl, ImVec2(at.x + tile * 0.30f, at.y + tile * 0.22f), tile * 0.32f, IM_COL32(255, 235, 170, 255), board[c].Tier == 2 ? "II" : board[c].Tier == 3 ? "III" : "IV");
+        }
     }
     if (plan.Architect != Temple::kGoal) Quad(dl, grid.Corners(Temple::kGoal, 0.92f), 0, IM_COL32(205, 115, 255, 255), 2.f);
     for (const int c : plan.MustFall) Quad(dl, grid.Corners(c, 0.92f), 0, IM_COL32(255, 80, 80, 230), 2.f);
@@ -245,13 +273,13 @@ inline bool PointedAt() {
 // One line per card: its number, picture and name, and below that what it is for. Then the medallions
 // to use. A line that the mouse is on puts its tile into `pointed`.
 inline void DrawCards(const Board& after, const Plan& plan, const Pictures& pictures, std::vector<int>& pointed) {
-    struct Line { std::string Lead; Room Kind; std::string Name, Text; ImVec4 Color; int Where; };
+    struct Line { std::string Lead; Room Kind; std::string Name, Text; ImVec4 Color; int Where; Temple::Sides Open = Temple::kAllSides; };
     std::vector<Line> lines;
     const auto nameOf = [](Room room) { const auto& info = Temple::Info(room); return std::string(info.Tiers[0] ? info.Tiers[0] : info.Name); };
     int number = 0;
     for (const auto& m : plan.Moves) {
         lines.push_back({ m.Where < 0 ? "-" : std::to_string(++number), m.Kind, nameOf(m.Kind),
-                          std::string(WhyText(m.Reason)) + (m.Medallion ? ", from your medallion" : ""), WhyColor(m.Reason), m.Where });
+                          std::string(WhyText(m.Reason)) + (m.Medallion ? ", from your medallion" : ""), WhyColor(m.Reason), m.Where, m.Open });
     }
     if (lines.empty()) ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "No room cards to place");
     for (const int c : plan.Protect) lines.push_back({ "+", after[c].Kind, nameOf(after[c].Kind), "protect it with Juatalotli's Medallion", kShield, c });
@@ -264,7 +292,9 @@ inline void DrawCards(const Board& after, const Plan& plan, const Pictures& pict
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddText(ImVec2(at.x, at.y + line * 0.5f), Tint(l.Color, 1.f), l.Lead.c_str());
         const ImVec2 middle(at.x + left + size * 0.5f, at.y + size * 0.5f);
-        if (pictures.Has(l.Kind)) pictures.Draw(dl, l.Kind, middle, size, l.Where < 0 ? 0.5f : 1.f);
+        const Lattice small{ middle, ImVec2(size * 0.52f, size * 0.45f), ImVec2(-size * 0.52f, size * 0.45f), true };
+        if (l.Kind == Room::Path) DrawPath(dl, small, middle, 1.f, l.Open, l.Where < 0 ? 0.5f : 1.f);
+        else if (pictures.Has(l.Kind)) pictures.Draw(dl, l.Kind, middle, size, l.Where < 0 ? 0.5f : 1.f);
         else TextAt(dl, middle, line * 0.8f, IM_COL32(200, 185, 140, 255), Temple::Info(l.Kind).Short);
         const float text = at.x + left + size + line * 0.4f;
         dl->AddText(ImVec2(text, at.y), IM_COL32(235, 235, 235, 255), l.Name.c_str());

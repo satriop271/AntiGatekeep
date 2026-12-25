@@ -11,6 +11,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <iterator>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -46,14 +47,39 @@ inline Room RoomOfName(const std::string& name) {
     return Room::Unknown;
 }
 
+// Which room the game's number for it stands for: the rows of its table of rooms (1.0).
+inline Room RoomOfNumber(int number) {
+    static constexpr Room kRooms[] = {
+        Room::Empty, Room::Path, Room::Path, Room::Garrison, Room::Commander, Room::Armoury, Room::Smithy, Room::Generator,
+        Room::Spymaster, Room::Legion, Room::Synthflesh, Room::Surgeon, Room::Transcendent, Room::Alchemy, Room::Thaumaturge,
+        Room::Golem, Room::Corruption, Room::Vault, Room::Sacrificial, Room::Restricted, Room::Architect, Room::Path,
+    };
+    if (number < 0 || number > 36) return Room::Unknown;
+    return number < static_cast<int>(std::size(kRooms)) ? kRooms[number] : Room::Restricted;
+}
+
+// The sides a path is open to, from the name of its picture ("…/Rooms/PathCornerLeft.dds").
+inline Temple::Sides OpenSides(const std::string& picture) {
+    using namespace Temple;
+    static constexpr std::pair<const char*, Sides> kShapes[] = {
+        { "PathFourWay", kAllSides },
+        { "PathThreeWay1", kTop | kRight | kBottom },   { "PathThreeWay2", kLeft | kRight | kBottom },
+        { "PathThreeWay3", kLeft | kTop | kRight },     { "PathThreeWay4", kLeft | kTop | kBottom },
+        { "PathCornerLeft", kTop | kRight },            { "PathCornerRight", kLeft | kBottom },
+        { "PathCornerTop", kRight | kBottom },          { "PathCornerBot", kLeft | kTop },
+        { "Path1", kTop | kBottom },                    { "Path2", kLeft | kRight },
+    };
+    for (const auto& [name, sides] : kShapes) if (picture.find(name) != std::string::npos) return sides;
+    return kAllSides;
+}
+
 struct State {
     bool                Open = false;       // the console is on the screen
     bool                Readable = false;   // and its tiles are where they are expected in memory
     Board               Tiles{};
-    std::vector<Room>   Cards;
+    std::vector<Temple::Card> Cards;
     Temple::Medallions  Held;
     std::vector<uintptr_t> CardParts;       // the elements of the cards, then of the medallions with a room
-    int                 Unread = 0;         // rooms whose picture was not found
     TempleView::Lattice Grid;
 };
 
@@ -73,8 +99,6 @@ public:
             m_read = now;
             ReadTiles();
             ReadCards();
-            LearnPlaced();
-            PlaceArchitect();
         }
         ReadLattice();
         return m_state;
@@ -90,25 +114,20 @@ public:
         return -1;
     }
 
-    // What the console's memory holds around a room that could not be told.
-    void WriteDetails(std::ostream& out) const {
-        if (!m_ctx || !m_console) return;
-        TempleDump::Raw raw(*m_ctx, out);
+    // What was read, one line per tile that isn't empty, to check it against the screen.
+    void Write(std::ostream& out) const {
         for (int c = 0; c < Temple::kCells; ++c) {
-            const Room kind = m_state.Tiles[c].Kind;
-            if (kind == Room::Empty && c > 1) continue;
-            raw.Element("tile " + Temple::CellName(c) + " " + Temple::Info(kind).Name, m_tiles[static_cast<size_t>(c)], 0x700, 1);
+            const Temple::Tile& tile = m_state.Tiles[c];
+            if (tile.Kind == Room::Empty) continue;
+            out << Temple::CellName(c) << " " << Temple::Info(tile.Kind).Name << " tier " << tile.Tier << " open " << static_cast<int>(tile.Open) << "\n";
         }
-        for (const uintptr_t part : m_ctx->Ui.GetChildren(m_console)) raw.Element("part", part, 0xA00, 1);
-        raw.Element("console", m_console, 0x2000, 2);
+        for (const auto& card : m_state.Cards) out << "card " << Temple::Info(card.Kind).Name << " open " << static_cast<int>(card.Open) << "\n";
     }
 
 private:
     // Places in the elements' memory, from a dump on Dec 26 2026.
-    static constexpr size_t kEmptyPicture = 0x430;      // set while nothing stands on the tile
     static constexpr size_t kTilePicture  = 0x518;      // the path's shape, or the ground below a room
-    static constexpr size_t kTileIcons    = 0x528;      // from here on the pictures on top
-    static constexpr size_t kTileEnd      = 0x600;
+    static constexpr size_t kTilePlace    = 0x4FC;      // how far from the entrance, column, room, tier
     static constexpr size_t kCardPicture  = 0x238;
     static constexpr size_t kMedallion    = 0x528;
 
@@ -154,29 +173,21 @@ private:
     }
 
     void ReadTiles() {
-        const Board before = m_state.Tiles;
+        struct Place { int32_t Away, Col; uint8_t Unused[2], Room, Links; int32_t Tier; };
         m_state.Readable = true;
-        m_state.Unread = 0;
         for (int c = 0; c < Temple::kCells; ++c) {
-            std::array<uint64_t, (kTileEnd - kEmptyPicture) / 8> slots{};
-            const auto slot = [&](size_t at) { return slots[(at - kEmptyPicture) / 8]; };
+            Place place{};
+            uint64_t slot = 0;
             const uintptr_t tile = m_tiles[static_cast<size_t>(c)];
-            if (!m_ctx->Memory.Read(tile + kEmptyPicture, slots.data(), sizeof(slots))) { m_state.Readable = false; continue; }
-            const std::string ground = Picture(slot(kTilePicture));
-            Room kind = Room::Unknown;
-            if (ground.find("Incursion2/Rooms/") == std::string::npos) m_state.Readable = false;
-            else if (ground.find("Rooms/Path") != std::string::npos) kind = Room::Path;
-            else if (Picture(slot(kEmptyPicture)).find("TileEmpty") != std::string::npos) kind = Room::Empty;
-            else for (size_t at = kTileIcons; at < kTileEnd && kind == Room::Unknown; at += 8) kind = RoomOfIcon(Picture(slot(at)));
-            m_state.Tiles[c] = { kind, 1 };
-            if (kind != Room::Unknown) m_known[c] = Room::Unknown;
-            else ++m_state.Unread;
+            const bool read = m_ctx->Memory.Read(tile + kTilePlace, &place, sizeof(place)) && m_ctx->Memory.Read(tile + kTilePicture, &slot, sizeof(slot));
+            if (!read || Temple::At(place.Col, Temple::kSize - 1 - place.Away) != c) { m_state.Readable = false; continue; }
+            Temple::Tile& to = m_state.Tiles[c];
+            to = { RoomOfNumber(place.Room), std::clamp(place.Tier, 1, 4) };
+            if (to.Kind == Room::Path && c != Temple::kEntrance) to.Open = OpenSides(Picture(slot));
         }
-        m_before = before;
     }
 
     void ReadCards() {
-        m_cardsBefore = std::move(m_state.Cards);
         m_state.Cards.clear();
         m_state.CardParts.clear();
         m_state.Held = {};
@@ -190,9 +201,9 @@ private:
                         if (medallions.size() < m_state.Held.Rooms.size()) medallions.push_back(card);
                         continue;
                     }
-                    const Room room = CardRoom(card);
-                    if (room == Room::Empty) continue;
-                    m_state.Cards.push_back(room);
+                    const Temple::Card read = ReadCard(card);
+                    if (read.Kind == Room::Empty) continue;
+                    m_state.Cards.push_back(read);
                     m_state.CardParts.push_back(card);
                 }
             }
@@ -214,7 +225,7 @@ private:
     }
 
     // Empty when it is no card. A card shows the ground or the path, the room's icon and its name.
-    Room CardRoom(uintptr_t card) const {
+    Temple::Card ReadCard(uintptr_t card) const {
         bool isCard = false;
         Room room = Room::Unknown;
         for (const uintptr_t piece : m_ctx->Ui.GetChildren(card)) {
@@ -223,37 +234,11 @@ private:
             const std::string picture = Picture(slot);
             if (picture.find("Incursion2/Rooms/") != std::string::npos) isCard = true;
             if (!m_ctx->Ui.IsVisible(piece)) continue;
-            if (picture.find("Rooms/Path") != std::string::npos) return Room::Path;
+            if (picture.find("Rooms/Path") != std::string::npos) return { Room::Path, OpenSides(picture) };
             if (room == Room::Unknown) room = RoomOfIcon(picture);
             if (room == Room::Unknown) room = RoomOfName(m_ctx->Ui.GetStringId(piece));
         }
-        return isCard ? room : Room::Empty;
-    }
-
-    // A tile that fills up while one card goes away holds that card's room.
-    void LearnPlaced() {
-        std::vector<Room> gone = m_cardsBefore;
-        for (const Room card : m_state.Cards) {
-            const auto it = std::find(gone.begin(), gone.end(), card);
-            if (it != gone.end()) gone.erase(it);
-        }
-        for (int c = 0; c < Temple::kCells; ++c) {
-            if (m_state.Tiles[c].Kind != Room::Unknown) continue;
-            if (gone.size() == 1 && m_before[c].Kind == Room::Empty) m_known[c] = gone[0];
-            m_state.Tiles[c].Kind = m_known[c];
-        }
-    }
-
-    // He is always somewhere in rows 1 to 4. While his is the only room that can't be told, it is him.
-    void PlaceArchitect() {
-        if (Temple::FindArchitect(m_state.Tiles) >= 0) return;
-        int only = -1, count = 0;
-        for (int c = 0; c < Temple::kCells; ++c) {
-            if (m_state.Tiles[c].Kind != Room::Unknown) continue;
-            ++count;
-            if (Temple::Row(c) < 4) only = c;
-        }
-        if (count == 1 && only >= 0) m_known[only] = m_state.Tiles[only].Kind = Room::Architect;
+        return { isCard ? room : Room::Empty };
     }
 
     // The middle of A1 and the steps to B1 and A2 on the screen.
@@ -274,19 +259,10 @@ private:
         grid.RowStep = ImVec2((a9.x - a1.x) / steps, (a9.y - a1.y) / steps);
     }
 
-    static std::array<Room, Temple::kCells> NoneKnown() {
-        std::array<Room, Temple::kCells> none{};
-        none.fill(Room::Unknown);
-        return none;
-    }
-
     const PluginSDK::Context*                m_ctx = nullptr;
     uintptr_t                                m_console = 0;
     std::array<uintptr_t, Temple::kCells>    m_tiles{};
     State                                    m_state;
-    Board                                    m_before{};
-    std::vector<Room>                        m_cardsBefore;
-    std::array<Room, Temple::kCells>         m_known = NoneKnown();   // rooms known from watching, not from their picture
     std::chrono::steady_clock::time_point    m_searched{}, m_read{};
 };
 
