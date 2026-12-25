@@ -3241,6 +3241,11 @@ private:
             }
         }
         if (!m_expBombs.empty()) ImGui::Text("Ahead on the route: %d Remnants, %d other targets", remnants, targets);
+        if (const auto [own, carried] = PlannedRuneWeight(); m_s.RuneListTotal && own + carried > 0.f) {
+            ImGui::TextColored(ImVec4(0.40f, 0.92f, 0.45f, 1.f), "Planned rune weight: %.0f", own + carried);
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%.0f of the rewards, %.0f carried on)", own, carried);
+        }
         if (!m_expStatus.empty()) ImGui::TextDisabled("%s", m_expStatus.c_str());
         if (!m_expCounter.Trusted()) ImGui::TextDisabled("explosive count estimated");
         if (m_expNewTargets) ImGui::TextDisabled("new targets seen, used after the next explosive");
@@ -3264,6 +3269,7 @@ private:
     // The golden runes of a reward with their weights: "Power 50, Fire 20". A carried weight of its own
     // is added: "Power 50 (carried 80)".
     std::string RunesText(const PluginSDK::RuneshapeReward& reward) const {
+        if (!m_s.RuneListRuneNames) return {};
         const uint64_t runes = ExpPlan::RuneMask(reward.propagatingRunes);
         if (!runes) return reward.propagatingRunes;
         std::string out;
@@ -3276,14 +3282,16 @@ private:
         return out;
     }
 
-    // The width of a reward's rune pictures, each with its weight behind it.
-    float WeightedCells(const PluginSDK::RuneshapeReward& reward, float line) const {
-        const uint64_t runes = ExpPlan::RuneMask(reward.propagatingRunes);
-        float sum = 0.f;
-        for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
-            if (runes >> r & 1) sum += line + 1.f + ImGui::CalcTextSize(RuneWeightText(r).c_str()).x + line * 0.4f;
-        }
-        return sum;
+    // Its price for the list; empty when it has none or prices are switched off there.
+    std::string ListPrice(const PluginSDK::RuneshapeReward& reward, const PluginSDK::PriceRates& rates) const {
+        return m_s.RuneListPrice && reward.totalChaos > 0.f ? FormatRuneshapePrice(reward.totalChaos, rates) : std::string();
+    }
+
+    // The weight of all runes of a combination, as "+160".
+    std::string TotalText(const RuneshapeEntry& rs, int row) const {
+        if (!m_s.RuneListTotal) return {};
+        const long total = std::lround(RuneWeights(OwnRunes(rs, row)));
+        return total ? "+" + std::to_string(total) : std::string();
     }
 
     static const char* CaptionOf(RowKind kind) {
@@ -3319,8 +3327,8 @@ private:
         const auto width = [](const std::string& text) { return text.empty() ? 0.f : ImGui::CalcTextSize(text.c_str()).x; };
         const float font = ImGui::GetFontSize();
         const float line = std::floor(font * 1.35f), step = line + 2.f, gap = font * 0.6f;
-        float names = 0.f, prices = 0.f, runes = 0.f, height = 0.f;
-        float headName = 0.f, headPrice = 0.f, headRunes = 0.f;
+        float names = 0.f, prices = 0.f, totals = 0.f, runes = 0.f, height = 0.f;
+        float headNone = 0.f, headName = 0.f, headTotal = 0.f, headPrice = 0.f, headRunes = 0.f;
         const float caption = std::floor(font * 1.3f);
         const RowKind none = static_cast<RowKind>(-1);
         RowKind before = none;
@@ -3330,11 +3338,12 @@ private:
             g.Folded = ListFolded(rs);
             const int shown = ShownReward(rs);
             if (shown >= 0) {
-                headName = (std::max)(headName, width(RewardText(rs.Rewards[shown])));
-                headPrice = (std::max)(headPrice, width(FormatRuneshapePrice(rs.Rewards[shown].totalChaos, rates)));
-                headRunes = (std::max)(headRunes, WeightedCells(rs.Rewards[shown], line));
+                if (m_s.RuneListRewardName) headName = (std::max)(headName, width(RewardText(rs.Rewards[shown])) + gap);
+                headTotal = (std::max)(headTotal, width(TotalText(rs, shown)));
+                headPrice = (std::max)(headPrice, width(ListPrice(rs.Rewards[shown], rates)));
+                headRunes = (std::max)(headRunes, RuneCells(rs, shown, line));
             } else {
-                headName = (std::max)(headName, width("No reward known"));
+                headNone = width("No reward known");
             }
             if (g.Kind != before) height += caption;
             before = g.Kind;
@@ -3345,13 +3354,14 @@ private:
             for (size_t i = 0; i < rs.Rewards.size(); ++i) {
                 const auto& reward = rs.Rewards[i];
                 names = (std::max)(names, width(RewardText(reward)));
-                prices = (std::max)(prices, width(FormatRuneshapePrice(reward.totalChaos, rates)));
-                runes = (std::max)(runes, RuneCells(reward, line) + width(RunesText(reward)) +
+                prices = (std::max)(prices, width(ListPrice(reward, rates)));
+                totals = (std::max)(totals, width(TotalText(rs, static_cast<int>(i))));
+                runes = (std::max)(runes, RuneCells(rs, static_cast<int>(i), line) + width(RunesText(reward)) +
                                           (std::max)(width("  you picked this"), advice && advice->Reward == static_cast<int>(i) ? width(ReachText(*advice)) : 0.f));
             }
         }
-        const float heading = line * 4.9f + numbers + headName + headPrice + headRunes + width("suggested") + gap * 5.f;
-        const float content = (std::max)(heading, line * 1.4f + names + prices + runes + gap * 3.f);
+        const float heading = line * 4.9f + numbers + (std::max)(headNone, headName + headPrice + headTotal + headRunes + width("suggested") + gap * 4.f) + gap;
+        const float content = (std::max)(heading, line * 1.4f + names + prices + totals + runes + gap * 4.f);
         const float room = (std::max)(step * 6.f, ImGui::GetIO().DisplaySize.y - ImGui::GetCursorScreenPos().y - 24.f);
         const bool scrolls = height > room;
         const float bar = scrolls ? ImGui::GetStyle().ScrollbarSize : 0.f;
@@ -3432,19 +3442,14 @@ private:
             } else {
                 const auto& reward = rs.Rewards[shown];
                 RowIcon(dl, x, at.y, line, RewardIcon(reward), fade);
-                text(x, at.y, tint(ImVec4(0.95f, 0.95f, 0.98f, 1.f)), RewardText(reward));
-                x += headName + gap;
-                const std::string price = FormatRuneshapePrice(reward.totalChaos, rates);
+                if (m_s.RuneListRewardName) text(x, at.y, tint(ImVec4(0.95f, 0.95f, 0.98f, 1.f)), RewardText(reward));
+                x += headName;
+                const std::string price = ListPrice(reward, rates);
                 text(x + headPrice - width(price), at.y, tint(ImVec4(0.95f, 0.88f, 0.55f, 1.f)), price);
-                x += headPrice + gap;
-                float cell = x;
-                for (int rune = 0; rune < ExpPlan::kRuneCount; ++rune) {
-                    if (!(ExpPlan::RuneMask(reward.propagatingRunes) >> rune & 1)) continue;
-                    RuneCell(dl, cell, at.y, line, rune, true, fade);
-                    const std::string weight = RuneWeightText(rune);
-                    text(cell + line * 0.1f, at.y, tint(gold), weight);
-                    cell += width(weight) + line * 0.4f;
-                }
+                x += headPrice + (headPrice > 0.f ? gap : 0.f);
+                text(x, at.y, tint(ImVec4(0.40f, 0.92f, 0.45f, 1.f)), TotalText(rs, shown));
+                x += headTotal + (headTotal > 0.f ? gap : 0.f);
+                DrawRuneCells(dl, x, at.y, line, rs, shown, fade);
                 x += headRunes + gap * 0.5f;
                 if (picked >= 0) text(x, at.y, tint(gold), "picked");
                 else if (advice && g.Kind != RowKind::Finished) text(x, at.y, tint(green), "suggested");
@@ -3468,13 +3473,13 @@ private:
                 const bool priced = reward.totalChaos > 0.f;
                 text(cx, y, tint(priced ? ImVec4(0.92f, 0.92f, 0.96f, 1.f) : ImVec4(0.58f, 0.60f, 0.64f, 1.f)), RewardText(reward));
                 cx += names + gap;
-                const std::string price = priced ? FormatRuneshapePrice(reward.totalChaos, rates) : std::string();
+                const std::string price = ListPrice(reward, rates);
                 text(cx + prices - width(price), y, tint(ImVec4(0.95f, 0.88f, 0.55f, 1.f)), price);
-                cx += prices + gap;
-                for (int rune = 0; rune < ExpPlan::kRuneCount; ++rune) {
-                    if (ExpPlan::RuneMask(reward.propagatingRunes) >> rune & 1) RuneCell(dl, cx, y, line, rune, true, fade);
-                }
-                if (!reward.propagatingRunes.empty()) cx += font * 0.3f;
+                cx += prices + (prices > 0.f ? gap : 0.f);
+                text(cx, y, tint(ImVec4(0.40f, 0.92f, 0.45f, 1.f)), TotalText(rs, static_cast<int>(i)));
+                cx += totals + (totals > 0.f ? gap : 0.f);
+                DrawRuneCells(dl, cx, y, line, rs, static_cast<int>(i), fade);
+                cx += RuneCells(rs, static_cast<int>(i), line);
                 text(cx, y, tint(reward.propagatingHasRare ? ImVec4(0.82f, 0.45f, 1.00f, 1.f) : ImVec4(1.00f, 0.84f, 0.30f, 1.f)), RunesText(reward));
                 cx += width(RunesText(reward));
                 if (pick) text(cx, y, tint(gold), "  you picked this");
@@ -3499,9 +3504,24 @@ private:
         return "  suggested, helps " + std::to_string(advice.Later) + " later";
     }
 
-    static float RuneCells(const PluginSDK::RuneshapeReward& reward, float line) {
-        const int count = std::popcount(ExpPlan::RuneMask(reward.propagatingRunes));
-        return reward.propagatingRunes.empty() ? 0.f : static_cast<float>(count) * (line + 1.f) + line * 0.3f;
+    // The runes to draw for a combination, in its order: all, or those in the gold border alone.
+    std::vector<int> ListedRunes(const RuneshapeEntry& rs, int row) const {
+        std::vector<int> runes = RunesWith(rs, row).Slots;
+        const uint64_t golden = ExpPlan::RuneMask(rs.Rewards[row].propagatingRunes);
+        if (!m_s.RuneListAllRunes) std::erase_if(runes, [&](int r) { return r < 0 || !(golden >> r & 1); });
+        return runes;
+    }
+
+    float RuneCells(const RuneshapeEntry& rs, int row, float line) const {
+        const size_t count = ListedRunes(rs, row).size();
+        return count ? static_cast<float>(count) * (line + 1.f) + line * 0.3f : 0.f;
+    }
+
+    void DrawRuneCells(ImDrawList* dl, float x, float y, float line, const RuneshapeEntry& rs, int row, float fade) {
+        const uint64_t golden = ExpPlan::RuneMask(rs.Rewards[row].propagatingRunes);
+        for (const int rune : ListedRunes(rs, row)) {
+            RuneCell(dl, x, y, line, rune, rune >= 0 && (golden >> rune & 1), fade);
+        }
     }
 
     // One rune slot; dark while its rune is not known. The rune in the gold border carries on.
@@ -3509,7 +3529,7 @@ private:
         const ImVec2 from(x + 1.f, y + 1.f), to(x + h - 1.f, y + h - 1.f);
         const ImU32 white = ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 1.f, 1.f, fade));
         dl->AddRectFilled(from, to, IM_COL32(12, 14, 20, 200), 2.f);
-        if (auto* icon = RuneIconByRow(rune)) dl->AddImage(IconId(icon), from, to, ImVec2(0.f, 0.f), ImVec2(1.f, 1.f), white);
+        if (auto* icon = rune >= 0 ? RuneIconByRow(rune) : nullptr) dl->AddImage(IconId(icon), from, to, ImVec2(0.f, 0.f), ImVec2(1.f, 1.f), white);
         if (golden) dl->AddRect(from, to, ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 0.82f, 0.24f, fade)), 2.f, 0, 1.5f);
         x += h + 1.f;
     }
@@ -4110,7 +4130,14 @@ private:
     }
 
     // The runes a Remnant has with one of its rewards.
-    uint64_t OwnRunes(const RuneshapeEntry& rs, int row) const {
+    uint64_t OwnRunes(const RuneshapeEntry& rs, int row) const { return RunesWith(rs, row).Mask; }
+
+    struct RuneSet {
+        uint64_t         Mask = 0;
+        std::vector<int> Slots;   // in the order of the combination; -1 = not known
+    };
+
+    const RuneSet& RunesWith(const RuneshapeEntry& rs, int row) const {
         ExpRecipes::Offer offer;
         offer.Anchor = rs.Device.anchorRuneIdx;
         offer.AnchorPos = rs.Device.anchorPos;
@@ -4121,12 +4148,52 @@ private:
             offer.Size = reward.recipeSize;
             offer.Golden = ExpPlan::RuneMask(reward.propagatingRunes);
         }
-        return ExpRecipes::RunesOf(m_expRunesOfRewards, offer);
+        // Asked for in every frame, so each answer is kept.
+        std::string key = std::to_string(m_expRunesOfRewards.size()) + '|' + std::to_string(offer.Anchor) + '|' +
+                          std::to_string(offer.AnchorPos) + '|' + std::to_string(offer.Golden) + '|' +
+                          std::to_string(offer.Count) + '|' + std::to_string(offer.Size) + '|' + offer.Name;
+        const auto kept = m_expRuneSets.find(key);
+        if (kept != m_expRuneSets.end()) return kept->second;
+        if (m_expRuneSets.size() > 2000) m_expRuneSets.clear();
+        RuneSet set;
+        set.Mask = ExpRecipes::RunesOf(m_expRunesOfRewards, offer, &set.Slots);
+        if (set.Slots.empty() && row >= 0) {   // no such combination: the golden runes, then dark slots
+            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                if (offer.Golden >> r & 1) set.Slots.push_back(r);
+            }
+            if (offer.Size > static_cast<int>(set.Slots.size())) set.Slots.resize(offer.Size, -1);
+        }
+        return m_expRuneSets.emplace(std::move(key), std::move(set)).first->second;
+    }
+
+    // The settings' weights of these runes together. The same rune twice counts once.
+    float RuneWeights(uint64_t runes) const {
+        float sum = 0.f;
+        for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+            if (runes >> r & 1) sum += m_s.ExpRuneWeights[r];
+        }
+        return sum;
+    }
+
+    // The rune weight of the planned route: what the rewards taken bring, and what is carried to them.
+    std::pair<float, float> PlannedRuneWeight() const {
+        float own = 0.f, carried = 0.f;
+        for (const auto& rs : m_runeshapes) {
+            const ExpAdvice* advice = AdviceFor(rs);
+            if (!advice || !advice->OnRoute) continue;
+            const uint64_t has = OwnRunes(rs, ShownReward(rs));
+            own += RuneWeights(has);
+            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                if ((advice->Carried & ~has) >> r & 1) carried += ExpTransferWeight(r);
+            }
+        }
+        return { own, carried };
     }
 
     // What a Remnant brings with one of its rewards (-1: not known which). The route and the suggested
     // reward both go by this. Each rune of a combination brings one more wave, whose monsters drop loot
-    // besides the reward and gain from what is carried there; the Remnant weight stands for four.
+    // besides the reward and gain from every rune there, its own or carried; the Remnant weight stands
+    // for four.
     ExpPlan::Option RewardOption(const RuneshapeEntry& rs, int row, float divineInChaos, bool expensive) const {
         ExpPlan::Option o;
         const int used = row >= 0 && rs.Rewards[row].recipeSize > 0 ? rs.Rewards[row].recipeSize : rs.Device.holeCount;
@@ -4134,8 +4201,7 @@ private:
         o.Value = ExpTargetValue(m_s.ExpWeightRemnant) + m_s.ExpWeightRemnant * (o.Receives - 1.f);
         o.Own = OwnRunes(rs, row);
         if (row >= 0) o.Carries = ExpPlan::RuneMask(rs.Rewards[row].propagatingRunes);
-        const int anchor = rs.Device.anchorRuneIdx;
-        if (anchor >= 0 && anchor < ExpPlan::kRuneCount) o.Value += m_s.ExpRuneWeights[anchor];
+        o.Value += RuneWeights(o.Own) * o.Receives;
         // Half of it for a reward that is not expensive enough to go first, so that golden runes do.
         if (row >= 0 && divineInChaos > 0.f) {
             o.Value += (expensive ? 1.f : 0.5f) * ExpensiveBonus(rs.Rewards[row].totalChaos / divineInChaos);
@@ -4171,17 +4237,6 @@ private:
         }
         if (rows.empty()) rows.push_back(-1);
         for (const int row : rows) n.Options.push_back(RewardOption(rs, row, divineInChaos, expensive));
-        // The best golden rune draws the route here whichever reward it ends up with: at the last
-        // Remnant that rune does nothing more, so it must not decide the reward.
-        float golden = -1e9f;
-        for (const auto& o : n.Options) {
-            float sum = 0.f;
-            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
-                if ((o.Carries >> r & 1) && r != rs.Device.anchorRuneIdx) sum += m_s.ExpRuneWeights[r];
-            }
-            golden = (std::max)(golden, sum);
-        }
-        for (auto& o : n.Options) o.Value += golden;
         // The best of each, for what a route could still find there.
         n.Own = ~uint64_t{0};
         for (const auto& o : n.Options) {
@@ -5114,9 +5169,9 @@ private:
 
     // Why the reward is suggested, in a line or two.
     std::string AdviceReason(const ExpAdvice& advice) const {
-        if (!advice.OnRoute) return "Not on the route: best price and rune count";
+        if (!advice.OnRoute) return "Not on the route: best runes and price here";
         if (advice.Expensive) return "Expensive reward first";
-        if (!advice.Carries || advice.Later == 0) return "No rune to carry on that is new there: best price and rune count";
+        if (!advice.Carries || advice.Later == 0) return "No rune to carry on that is new there: best runes and price here";
         std::string runes;
         for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
             if (advice.Carries >> r & 1) runes += (runes.empty() ? "" : ", ") + std::string(ExpPlan::kRunes[r]) + " (weight " + std::to_string(std::lround(ExpTransferWeight(r))) + ")";
@@ -5143,7 +5198,13 @@ private:
         };
         const auto& reward = rs->Rewards[advice->Reward];
         std::vector<std::string> lines{ "Suggested: " + priced(reward), AdviceReason(*advice) };
-        if (reward.recipeSize > 0) lines.push_back(std::to_string(reward.recipeSize) + " runes: about that many waves");
+        if (reward.recipeSize > 0) {
+            float best = 0.f;
+            for (size_t i = 0; i < rs->Rewards.size(); ++i) best = (std::max)(best, RuneWeights(OwnRunes(*rs, static_cast<int>(i))));
+            const float weight = RuneWeights(OwnRunes(*rs, advice->Reward));
+            lines.push_back(std::to_string(reward.recipeSize) + " runes, total weight " + std::to_string(std::lround(weight)) +
+                            (best > weight ? " (highest here " + std::to_string(std::lround(best)) + ")" : ""));
+        }
         if (!advice->Missing.empty()) {
             lines.push_back("Not in this list: " + advice->Missing);
         } else if (rs->Rewards.front().totalChaos > reward.totalChaos) {
@@ -5357,6 +5418,15 @@ private:
         DrawKeySetting(I18n::Tr("settings_runeshape_minimize_key"), &m_s.RuneshapeMinimizeKey, false);
         Ui::Slider(I18n::TrId("settings_runeshape_scale"), &m_s.RuneshapeHudScale, 0.6f, 2.0f, "%.2f");
         Ui::Slider(I18n::TrId("settings_runeshape_alpha"), &m_s.RuneshapeHudAlpha, 0.10f, 1.0f, "%.2f");
+        ImGui::EndDisabled();
+
+        Ui::Section(I18n::Tr("sec_rune_list_shows"));
+        ImGui::BeginDisabled(!m_s.ShowRuneshapeHud);
+        Ui::Switch(I18n::TrId("settings_rune_list_name"), &m_s.RuneListRewardName);
+        Ui::Switch(I18n::TrId("settings_rune_list_price"), &m_s.RuneListPrice);
+        Ui::Switch(I18n::TrId("settings_rune_list_total"), &m_s.RuneListTotal);
+        Ui::Switch(I18n::TrId("settings_rune_list_runes"), &m_s.RuneListAllRunes);
+        Ui::Switch(I18n::TrId("settings_rune_list_rune_names"), &m_s.RuneListRuneNames);
         ImGui::EndDisabled();
 
         Ui::Section(I18n::Tr("sec_rune_marks"));
@@ -5835,6 +5905,7 @@ private:
     std::unordered_map<uint64_t, RewardPick> m_runeshapePicks;
     std::unordered_map<uint64_t, std::unordered_set<std::string>> m_runeshapeListed;   // what the game's list named
     std::vector<ExpRecipes::Recipe>       m_expRunesOfRewards;
+    mutable std::unordered_map<std::string, RuneSet> m_expRuneSets;
     bool                                  m_expRecipesAsked = false;
     std::vector<ListRow>                  m_listRows;                 // of the game's list, while it is open
     std::pair<uint64_t, std::chrono::steady_clock::time_point> m_pickCheck{};

@@ -82,7 +82,7 @@ struct Offer {
 };
 
 // The runes a Remnant surely has with that reward. Where more than one recipe fits, those they share.
-inline uint64_t RunesOf(const std::vector<Recipe>& recipes, const Offer& offer) {
+inline uint64_t RunesOf(const std::vector<Recipe>& recipes, const Offer& offer, std::vector<int>* slots = nullptr) {
     const uint64_t known = offer.Golden | (offer.Anchor >= 0 && offer.Anchor < ExpPlan::kRuneCount ? uint64_t{1} << offer.Anchor : 0);
     const std::string name = Lower(offer.Name);
     const auto mask = [](const Recipe& r) {
@@ -94,6 +94,7 @@ inline uint64_t RunesOf(const std::vector<Recipe>& recipes, const Offer& offer) 
     };
     uint64_t shared = ~uint64_t{0};
     bool found = false;
+    if (slots) slots->clear();
     for (const Recipe& r : recipes) {
         // "Uncut Skill Gem (Level 19)" is the recipe's "Uncut Skill Gem".
         const bool named = name.compare(0, r.Name.size(), r.Name) == 0 &&
@@ -105,6 +106,13 @@ inline uint64_t RunesOf(const std::vector<Recipe>& recipes, const Offer& offer) 
         const uint64_t runes = mask(r);
         if ((runes & offer.Golden) != offer.Golden) continue;
         shared &= runes;
+        if (slots && !found) *slots = r.Runes;
+        // More than one fits: only what they share is known.
+        if (slots && found) {
+            for (size_t i = 0; i < slots->size(); ++i) {
+                if (i >= r.Runes.size() || r.Runes[i] != (*slots)[i]) (*slots)[i] = -1;
+            }
+        }
         found = true;
     }
     return found ? shared | known : known;
