@@ -11,6 +11,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <ostream>
 #include <string>
@@ -119,7 +120,8 @@ public:
         for (int c = 0; c < Temple::kCells; ++c) {
             const Temple::Tile& tile = m_state.Tiles[c];
             if (tile.Kind == Room::Empty) continue;
-            out << Temple::CellName(c) << " " << Temple::Info(tile.Kind).Name << " tier " << tile.Tier << " open " << static_cast<int>(tile.Open) << "\n";
+            out << Temple::CellName(c) << " " << Temple::Info(tile.Kind).Name << " tier " << tile.Tier << " open " << static_cast<int>(tile.Open)
+                << " data " << std::hex << m_raw[static_cast<size_t>(c)] << std::dec << "\n";
         }
         for (const auto& card : m_state.Cards) out << "card " << Temple::Info(card.Kind).Name << " open " << static_cast<int>(card.Open) << "\n";
     }
@@ -173,7 +175,7 @@ private:
     }
 
     void ReadTiles() {
-        struct Place { int32_t Away, Col; uint8_t Unused[2], Room, Links; int32_t Tier; };
+        struct Place { int32_t Away, Col; uint8_t Unused[2], Room, Links, Tier, More[3]; };
         m_state.Readable = true;
         for (int c = 0; c < Temple::kCells; ++c) {
             Place place{};
@@ -181,8 +183,9 @@ private:
             const uintptr_t tile = m_tiles[static_cast<size_t>(c)];
             const bool read = m_ctx->Memory.Read(tile + kTilePlace, &place, sizeof(place)) && m_ctx->Memory.Read(tile + kTilePicture, &slot, sizeof(slot));
             if (!read || Temple::At(place.Col, Temple::kSize - 1 - place.Away) != c) { m_state.Readable = false; continue; }
+            std::memcpy(&m_raw[static_cast<size_t>(c)], reinterpret_cast<const char*>(&place) + sizeof(uint64_t), sizeof(uint64_t));
             Temple::Tile& to = m_state.Tiles[c];
-            to = { RoomOfNumber(place.Room), std::clamp(place.Tier, 1, 4) };
+            to = { RoomOfNumber(place.Room), std::clamp<int>(place.Tier, 1, 4) };
             if (to.Kind == Room::Path && c != Temple::kEntrance) to.Open = OpenSides(Picture(slot));
         }
     }
@@ -260,6 +263,7 @@ private:
     }
 
     const PluginSDK::Context*                m_ctx = nullptr;
+    std::array<uint64_t, Temple::kCells>     m_raw{};    // each tile's room, links and tier as they are, for the dump
     uintptr_t                                m_console = 0;
     std::array<uintptr_t, Temple::kCells>    m_tiles{};
     State                                    m_state;

@@ -84,6 +84,7 @@ inline ImVec4 WhyColor(Why why) {
         case Why::Chain:    return ImVec4(0.40f, 0.95f, 0.50f, 1.f);
         case Why::Road:     return ImVec4(1.00f, 0.84f, 0.35f, 1.f);
         case Why::Reach:
+        case Why::Around:
         case Why::Block:    return ImVec4(1.00f, 0.55f, 0.25f, 1.f);
         case Why::Bait:
         case Why::SpyFight: return ImVec4(0.45f, 0.75f, 1.00f, 1.f);
@@ -102,6 +103,7 @@ inline const char* WhyText(Why why) {
         case Why::Chain:    return "snake";
         case Why::Road:     return "road";
         case Why::Reach:    return "way to the Architect";
+        case Why::Around:   return "way around the red tile";
         case Why::Block:    return "blocks the Architect";
         case Why::Bait:     return "bait";
         case Why::SpyFight: return "levels up your Spymaster";
@@ -160,9 +162,17 @@ inline std::string PhaseText(const Plan& plan) {
 inline std::string AdviceText(const Plan& plan) {
     switch (plan.Now) {
         case Phase::KillArchitect:
-            return plan.ArchitectReachable ? "Kill him now. He may stay where he is: then try again."
+            return plan.ArchitectReachable ? "Kill him now. If he lands somewhere else, try again."
                                            : "Build a way to him, then kill him.";
         case Phase::MoveArchitect:
+            if (!Temple::ArchitectFits(plan.Goal)) return "He can never stand on the purple tile: only on rows 2 to 4 from Atziri, and not on the edge. Change your layout.";
+            if (std::abs(Temple::Col(plan.Goal) - Temple::Col(plan.Architect)) + std::abs(Temple::Row(plan.Goal) - Temple::Row(plan.Architect)) == 1) {
+                return "He stands beside the purple tile and can't step onto it. Kill him once, so that he moves away first.";
+            }
+            if (plan.Held) {
+                return plan.Around.empty() ? "The red tile can't fall: the way to the Architect goes over it, and there is no way around. Kill him: once he moves away, it can fall."
+                                           : "The red tile can't fall: the way to the Architect goes over it. Put paths on the dashed orange tiles, then it can.";
+            }
             if (!plan.MustFall.empty()) return "Don't kill him yet. The red crossed tiles have to fall first.";
             return "Don't kill him yet. He could still move to the small orange tiles.";
         case Phase::BuildSnake:
@@ -207,6 +217,11 @@ inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, co
         Quad(dl, p, 0, ink(255, 80, 80, 190.f * a), 2.f);
         dl->AddLine(p[0], p[2], ink(255, 80, 80, 130.f * a), 2.f);
         dl->AddLine(p[1], p[3], ink(255, 80, 80, 130.f * a), 2.f);
+    }
+    for (size_t i = 0; i < plan.Around.size(); ++i) {
+        const int c = plan.AroundAt[i];
+        DrawPath(dl, grid, grid.Center(c), 0.88f, plan.Around[i].Open, 0.55f * strength(c));
+        Dashed(dl, grid.Corners(c, 0.90f), WhyColor(Why::Around), strength(c), 3.f);
     }
     if (markLoose) {
         for (const int c : plan.AtRisk) Dashed(dl, grid.Corners(c, 0.92f), kRisk, strength(c), 3.f);
@@ -268,13 +283,17 @@ inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& boa
         if (have == Room::Path) DrawPath(dl, grid, grid.Center(c), 0.92f, board[c].Open, 0.8f);
         else if (pictures.Has(shown)) pictures.Draw(dl, shown, grid.Center(c), tile * 0.85f, have == Room::Empty ? 0.30f : 1.f);
         else if (*label) TextAt(dl, grid.Center(c), tile * 0.27f, text, label);
-        if (have != Room::Empty && board[c].Tier > 1) {
+        if (have != Room::Empty && have != Room::Path && have != Room::Architect && board[c].Tier > 1) {
             const ImVec2 at = grid.Center(c);
             TextAt(dl, ImVec2(at.x + tile * 0.30f, at.y + tile * 0.22f), tile * 0.32f, IM_COL32(255, 235, 170, 255), board[c].Tier == 2 ? "II" : board[c].Tier == 3 ? "III" : "IV");
         }
     }
     if (plan.Goal >= 0 && plan.Architect != plan.Goal) Quad(dl, grid.Corners(plan.Goal, 0.92f), 0, IM_COL32(205, 115, 255, 255), 2.f);
     for (const int c : plan.MustFall) Quad(dl, grid.Corners(c, 0.92f), 0, IM_COL32(255, 80, 80, 230), 2.f);
+    for (size_t i = 0; i < plan.Around.size(); ++i) {
+        DrawPath(dl, grid, grid.Center(plan.AroundAt[i]), 0.86f, plan.Around[i].Open, 0.8f);
+        Dashed(dl, grid.Corners(plan.AroundAt[i], 0.86f), WhyColor(Why::Around), 1.f, 1.5f);
+    }
     if (markLoose) {
         for (const int c : plan.AtRisk) Dashed(dl, grid.Corners(c, 0.86f), kRisk, 1.f, 1.5f);
         for (const int c : plan.Spare) Dashed(dl, grid.Corners(c, 0.86f), kSpare, 1.f, 1.5f);
@@ -342,8 +361,12 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width * (withBoard ? 1.8f : 1.f));
     ImGui::TextUnformatted(AdviceText(plan).c_str());
     ImGui::PopTextWrapPos();
-    if (PointedAt()) pointed = !plan.MustFall.empty() ? plan.MustFall : plan.OpenSpots;
+    if (PointedAt()) pointed = !plan.Around.empty() ? plan.AroundAt : !plan.MustFall.empty() ? plan.MustFall : plan.OpenSpots;
     const ImVec4 grey(0.65f, 0.65f, 0.70f, 1.f);
+    if (plan.Goal >= 0 && (plan.Now == Phase::MoveArchitect || plan.Now == Phase::KillArchitect)) {
+        ImGui::TextColored(plan.Chance >= 50 ? WhyColor(Why::Chain) : grey, "If you kill him now: about %d%% to land on purple", plan.Chance);
+        if (PointedAt()) pointed = { plan.Goal };
+    }
     ImGui::TextColored(grey, plan.Guide ? "Snake %d/%d" : "Rooms %d/%d", plan.ChainDone, plan.ChainSize);
     if (markLoose) {
         ImGui::TextColored(grey, "Can destabilize:");
