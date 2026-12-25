@@ -5401,7 +5401,7 @@ private:
                 if (const char* copied = ImGui::GetClipboardText()) m_s.TempleLink = std::string(copied).substr(0, sizeof(link) - 1);
             }
             Temple::Board own;
-            Ui::Hint(I18n::Tr(Temple::ReadLink(m_s.TempleLink, own) ? "hint_temple_link_ok" : "hint_temple_link_none"));
+            Ui::Hint(Temple::ReadLink(m_s.TempleLink, own) ? I18n::Tr("hint_temple_link_ok") : I18n::Tr("hint_temple_link_none"));
         }
         Ui::Switch(I18n::TrId("settings_temple_medallions"), &m_s.TempleUseMedallions);
         Ui::Switch(I18n::TrId("settings_temple_loose"), &m_s.ShowTempleLoose);
