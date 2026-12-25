@@ -136,6 +136,7 @@ public:
             tab(I18n::TrId("tab_endgame"),    [&] { DrawEndgameTab(); });
             tab(I18n::TrId("tab_radar"),      [&] { DrawRadarTab(); });
             tab(I18n::TrId("tab_expedition"), [&] { DrawExpeditionTab(); });
+            tab(I18n::TrId("tab_temple"),     [&] { DrawTempleTab(); });
             tab(I18n::TrId("tab_campaign"),   [&] { DrawCampaignTab(); });
             tab(I18n::TrId("tab_tools"),      [&] { DrawToolsTab(); });
             ImGui::EndTabBar();
@@ -1455,9 +1456,14 @@ private:
             m_templePlanner.emplace(m_templeBoard, static_cast<Temple::Goal>(m_templeGoal));
             m_templePlan = m_templePlanner->Run(m_templeCards);
         }
+        if (!m_templePictures.Image && !m_templePicturesTried) {
+            m_templePicturesTried = true;
+            m_templePictures.Image = static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(
+                IconTexture::Load(ctx()->D3DDevice, DirectoryPath() / "resources" / "temple_rooms.png")));
+        }
         if (temple.Readable && temple.Grid.Valid) {
             if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
-                TempleView::DrawOnGame(dl, temple.Grid, m_templePlan, static_cast<float>(ImGui::GetTime()));
+                TempleView::DrawOnGame(dl, temple.Grid, m_templePlan, m_templePictures, static_cast<float>(ImGui::GetTime()));
             }
         }
 
@@ -1476,8 +1482,12 @@ private:
             ImGui::SetWindowFontScale(m_s.TempleHudScale);
             ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Atziri's Temple");
             EndTitle(m_templeTitle, onTitle);
-            if (temple.Readable) TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_s.ShowTemplePlanBoard);
+            if (temple.Readable) TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_s.ShowTempleMap);
             else ImGui::TextUnformatted("The game changed: I can't read the rooms any more.");
+            // Kept on the screen when it is wider than the room it was put in.
+            const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), screen = ImGui::GetIO().DisplaySize;
+            const ImVec2 inside((std::max)(0.f, (std::min)(pos.x, screen.x - size.x)), (std::max)(0.f, (std::min)(pos.y, screen.y - size.y)));
+            if (!m_templeTitle.Held && !ImGui::IsMouseDown(0) && (inside.x != pos.x || inside.y != pos.y)) ImGui::SetWindowPos(inside);
         }
         ImGui::End();
     }
@@ -5369,7 +5379,7 @@ private:
         Ui::Switch(label, shown);
     }
 
-    void DrawTempleSettings() {
+    void DrawTempleTab() {
         Ui::Section(I18n::Tr("sec_temple"));
         Ui::Switch(I18n::TrId("settings_show_temple"), &m_s.ShowTemplePlanner);
         Ui::Hint(I18n::Tr("hint_show_temple"));
@@ -5377,7 +5387,7 @@ private:
         const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full") };
         Ui::Row(I18n::Tr("settings_temple_goal"));
         ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 2);
-        Ui::Switch(I18n::TrId("settings_temple_board"), &m_s.ShowTemplePlanBoard);
+        Ui::Switch(I18n::TrId("settings_temple_board"), &m_s.ShowTempleMap);
         Ui::Slider(I18n::TrId("settings_temple_scale"), &m_s.TempleHudScale, 0.6f, 2.0f, "%.2f");
         ImGui::EndDisabled();
     }
@@ -5386,8 +5396,6 @@ private:
         Ui::Section(I18n::Tr("sec_endgame"));
         Ui::Switch(I18n::TrId("settings_autohide_campaign_endgame"), &m_s.AutoHideCampaignInEndgame);
         Ui::Switch(I18n::TrId("settings_show_map_boss_line"),        &m_s.ShowMapBossLine);
-
-        DrawTempleSettings();
 
         Ui::Section(I18n::Tr("sec_mechanics"));
         if (ImGui::BeginTable("##mechanics", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
@@ -6037,6 +6045,8 @@ private:
     HudTitle                              m_strongboxTitle;
     HudTitle                              m_templeTitle;
     TempleReader::Reader                  m_temple;
+    TempleView::Pictures                  m_templePictures;
+    bool                                  m_templePicturesTried = false;
     std::optional<Temple::Planner>        m_templePlanner;
     Temple::Plan                          m_templePlan;
     Temple::Board                         m_templeBoard{};   // what the plan was made for
