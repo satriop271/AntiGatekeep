@@ -4731,7 +4731,7 @@ private:
             const bool next = i == m_expDone;
             if (!lineTo(b.X, b.Y, b.Z, IM_COL32(55, 225, 255, 200), sx, sy)) continue;
             float rx = 0.f, ry = 0.f;
-            if (ctx()->Render.GridToLargeMap(b.X + m_expEffBlastRadius, b.Y, b.Z - playerZ, rx, ry)) {
+            if (m_s.ShowExpMapCircles && ctx()->Render.GridToLargeMap(b.X + m_expEffBlastRadius, b.Y, b.Z - playerZ, rx, ry)) {
                 const float r = std::hypot(rx - sx, ry - sy);
                 if (r > 4.f && r < 600.f) {
                     dl->AddCircleFilled(ImVec2(sx, sy), r, (color & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, next ? 60 : 28), 32);
@@ -5644,6 +5644,9 @@ private:
         Ui::Switch(I18n::TrId("settings_exp_world_ring"),  &m_s.ShowExpWorldRing);
         Ui::Switch(I18n::TrId("settings_exp_minimap_next"), &m_s.ShowExpMinimapNext);
         Ui::Switch(I18n::TrId("settings_exp_map_route"),   &m_s.ShowExpRouteOnMap);
+        ImGui::BeginDisabled(!m_s.ShowExpRouteOnMap);
+        Ui::Switch(I18n::TrId("settings_exp_map_circles"), &m_s.ShowExpMapCircles);
+        ImGui::EndDisabled();
         Ui::Switch(I18n::TrId("settings_exp_rune_window"), &m_s.ShowExpRuneWindow);
         Ui::Switch(I18n::TrId("settings_exp_gold_frame"),  &m_s.ShowExpGoldFrame);
 

@@ -162,6 +162,7 @@
   "hint_exp_replan": "The route holds still while you walk. Newly found targets are added when you place the next explosive, or when you press this.",
   "settings_exp_minimap_next": "Show the next explosive on the minimap",
   "settings_exp_map_route": "Show the explosives on the large map (Tab)",
+  "settings_exp_map_circles": "Circles around them on the large map (off: only the line)",
   "sec_exp_ring_colors": "Ring colors",
   "legend_exp_golden": "Remnant with a new golden rune",
   "legend_exp_remnant": "Remnant without a new golden rune",

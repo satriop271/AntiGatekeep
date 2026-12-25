@@ -90,6 +90,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "settings_exp_gold_frame", "Mark the suggested reward in the game's rune list" },
     { "settings_exp_grand_charges", "Explosives in Grand Expeditions" },
     { "settings_exp_import", "Use the weights of PoeFixer's own planner" },
+    { "settings_exp_map_circles", "Circles around them on the large map (off: only the line)" },
     { "settings_exp_map_route", "Show the explosives on the large map (Tab)" },
     { "settings_exp_min_div", "Expensive from" },
     { "settings_exp_minimap_next", "Show the next explosive on the minimap" },

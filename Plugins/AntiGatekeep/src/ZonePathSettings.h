@@ -100,6 +100,7 @@ struct ZonePathSettings {
     bool  ShowExpWorldRing       = true;
     bool  ShowExpMinimapNext     = true;
     bool  ShowExpRouteOnMap      = true;    // the whole route on the large map
+    bool  ShowExpMapCircles      = true;    // its blast circles
     bool  ExpAutoScaleMods       = true;
     int   ExpCharges             = 5;
     int   ExpGrandCharges        = 15;
@@ -318,7 +319,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     }
     for (const auto& [key, value] : std::initializer_list<std::pair<const char*, bool>>{
              { "ExpPrioritizeExpensive", ExpPrioritizeExpensive }, { "ExpBiggestLast", ExpBiggestLast },
-             { "ShowExpRouteOnMap", ShowExpRouteOnMap },
+             { "ShowExpRouteOnMap", ShowExpRouteOnMap }, { "ShowExpMapCircles", ShowExpMapCircles },
              { "ShowExpRuneWindow", ShowExpRuneWindow }, { "ShowExpGoldFrame", ShowExpGoldFrame } }) {
         out << "  \"" << key << "\": " << (value ? "true" : "false") << ",\n";
     }
@@ -472,6 +473,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ExpPrioritizeExpensive = readBool("ExpPrioritizeExpensive", ExpPrioritizeExpensive);
             ExpBiggestLast         = readBool("ExpBiggestLast", ExpBiggestLast);
             ShowExpRouteOnMap      = readBool("ShowExpRouteOnMap", ShowExpRouteOnMap);
+            ShowExpMapCircles      = readBool("ShowExpMapCircles", ShowExpMapCircles);
             ShowExpRuneWindow      = readBool("ShowExpRuneWindow", ShowExpRuneWindow);
             ShowExpGoldFrame       = readBool("ShowExpGoldFrame", ShowExpGoldFrame);
             ShowLevelingHud    = readBool("ShowLevelingHud", ShowLevelingHud);
