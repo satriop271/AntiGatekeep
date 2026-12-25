@@ -68,7 +68,7 @@ inline uint64_t RuneMask(std::string_view names) {
     return mask;
 }
 
-enum class Kind { Monster, Elite, Chest, ChestCurrency, ChestRare, Strongbox, Logbook, Relic, Remnant, Other };
+enum class Kind { Monster, Elite, Chest, ChestCurrency, ChestRare, Strongbox, Logbook, Relic, Henge, Remnant, Other };
 
 // One of the rewards a Remnant offers, and what taking it brings.
 struct Option {
@@ -103,6 +103,7 @@ struct Input {
     float             Margin = 0.f;       // planned blasts count as this much smaller: nobody hits a point exactly
     std::vector<Node> Nodes;
     int               Last = -1;          // row of a target to finish on, if it can be reached
+    int               HengeRemnant = -1;  // row of the Remnant that every Henge caught before it gives a rune slot
     std::vector<std::pair<float, float>> Placed;   // in order; the first is the first explosive
     float             Transfer[64] = {};           // weight of each rune on what comes after it
     std::function<bool(float, float)> CanPlace;    // empty = anywhere
@@ -115,6 +116,7 @@ struct Bomb {
     float               Gain = 0.f;
     uint64_t            NewRunes = 0;    // glowing runes that start here
     bool                HitsRemnant = false;
+    bool                HitsHenge = false;
     std::vector<size_t> Hits;            // rows of Input::Nodes
 };
 
@@ -173,6 +175,32 @@ inline int BiggestPack(const Input& in) {
     return best;
 }
 
+// How many Henges give their Remnant a slot on a route, and on the ground already.
+struct HengeCount {
+    int  Known = 0;
+    int  Placed = 0;        // caught by explosives that are down
+    int  Planned = 0;       // and by those ahead, before the Remnant
+    bool Remnant = false;   // the Remnant is caught too
+};
+
+inline HengeCount CountHenges(const std::vector<Node>& nodes, int remnant, const std::vector<std::pair<float, float>>& placed,
+                              const std::vector<std::pair<float, float>>& ahead, float radius) {
+    HengeCount c;
+    std::vector<bool> hit(nodes.size());
+    for (const Node& n : nodes) c.Known += n.Type == Kind::Henge;
+    for (size_t k = 0; k < placed.size() + ahead.size() && !c.Remnant; ++k) {
+        const bool down = k < placed.size();
+        const auto& [x, y] = down ? placed[k] : ahead[k - placed.size()];
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (hit[i] || std::hypot(nodes[i].X - x, nodes[i].Y - y) > radius) continue;
+            hit[i] = true;
+            if (static_cast<int>(i) == remnant) c.Remnant = true;
+            if (nodes[i].Type == Kind::Henge) ++(down ? c.Placed : c.Planned);
+        }
+    }
+    return c;
+}
+
 class Solver {
 public:
     static constexpr size_t kMaxNodes = 512;
@@ -195,6 +223,8 @@ public:
         m_depth = 0;
         m_at = 0;
         m_bestArena = -1;
+        m_pass = 0;
+        m_hengesAhead.clear();
         m_running = m_in.Charges > 0 && !m_in.Nodes.empty() && m_in.PlaceDist > 1.f && m_in.BlastRadius > 1.f;
         if (!m_running) return;
 
@@ -211,7 +241,9 @@ public:
             start.Y = y;
         }
         if (m_in.Last >= static_cast<int>(m_in.Nodes.size()) || (m_in.Last >= 0 && start.Hit[m_in.Last])) m_in.Last = -1;
+        FindHenges(start);
         BuildPoints(start);
+        LinkPoints();
         m_start = start;
         m_pass = 0;
         m_beam.push_back(start);
@@ -222,7 +254,9 @@ public:
     bool Step(std::chrono::microseconds budget) {
         const auto end = std::chrono::steady_clock::now() + budget;
         while (m_running) {
-            if (m_at < m_beam.size()) {
+            if (m_hengeNext < m_hengeSets.size()) {
+                CountSteps(static_cast<uint32_t>(m_hengeNext++));
+            } else if (m_at < m_beam.size()) {
                 Expand(m_beam[m_at++]);
             } else {
                 FinishDepth();
@@ -239,6 +273,12 @@ private:
     // The search runs once for each: how strongly far targets pull at the route. No one value is
     // best on every map.
     static constexpr float  kPulls[] = { 0.3f, 0.12f, 0.05f };
+    // Runic Henges go before everything else: a slot for each caught before their Remnant, which is
+    // worth nothing without them, nor they without it.
+    static constexpr size_t kMaxHenges = 10;
+    static constexpr float  kHengeSlot = 3000.f;
+    static constexpr float  kHengeRemnant = 1500.f;   // for the Remnant, per Henge caught before it
+    static constexpr uint8_t kTooFar = 255;
 
     struct Point {
         float            X = 0.f;
@@ -303,7 +343,7 @@ private:
             const Node& n = m_in.Nodes[i];
             if (covers[i]) { p.Hits.push_back(static_cast<uint16_t>(i)); continue; }
             const float d = std::hypot(n.X - x, n.Y - y);
-            if (n.Value > 0.f && d < around) p.Around += n.Value * (1.f - d / around);
+            if (n.Value > 0.f && d < around && n.Type != Kind::Henge) p.Around += n.Value * (1.f - d / around);
         }
         m_points.push_back(std::move(p));
     }
@@ -324,6 +364,13 @@ private:
             minX = (std::min)(minX, a.X); maxX = (std::max)(maxX, a.X);
             minY = (std::min)(minY, a.Y); maxY = (std::max)(maxY, a.Y);
             AddPoint(a.X, a.Y, cells);
+            if (!m_henges.empty() && (a.Type == Kind::Henge || static_cast<int>(i) == m_in.HengeRemnant)) {
+                // Caught at the edge of the blast they cost the least way.
+                for (int k = 0; k < 12; ++k) {
+                    const float angle = static_cast<float>(k) * 0.5235988f;
+                    AddPoint(a.X + std::cos(angle) * r, a.Y + std::sin(angle) * r, cells);
+                }
+            }
             for (size_t j = i + 1; j < nodes.size(); ++j) {
                 const Node& b = nodes[j];
                 if (start.Hit[j] || b.Value <= 0.f) continue;
@@ -338,7 +385,7 @@ private:
             }
         }
         if (m_points.empty()) return;
-        constexpr float kLattice = 24.f;
+        const float kLattice = m_henges.empty() ? 24.f : 18.f;
         for (float y = minY - kLattice; y <= maxY + kLattice; y += kLattice) {
             for (float x = minX - kLattice; x <= maxX + kLattice; x += kLattice) AddPoint(x, y, cells);
         }
@@ -378,6 +425,116 @@ private:
         }
     }
 
+    // The Henges still to catch.
+    void FindHenges(const State& start) {
+        m_henges.clear();
+        m_hengeSets.clear();
+        m_hengeNext = 0;
+        const int rows = static_cast<int>(m_in.Nodes.size());
+        if (m_in.HengeRemnant < 0 || m_in.HengeRemnant >= rows) m_in.HengeRemnant = -1;
+        if (m_in.HengeRemnant >= 0 && start.Hit[m_in.HengeRemnant]) return;
+        for (int i = 0; i < rows && m_henges.size() < kMaxHenges; ++i) {
+            if (m_in.Nodes[i].Type == Kind::Henge && !m_in.Nodes[i].Never) m_henges.push_back(i);
+        }
+        if (m_henges.empty()) return;
+        for (uint32_t set = 0; set < (1u << m_henges.size()); ++set) m_hengeSets.push_back(set);
+        std::stable_sort(m_hengeSets.begin(), m_hengeSets.end(),
+                         [](uint32_t a, uint32_t b) { return std::popcount(a) > std::popcount(b); });
+    }
+
+    // Which points an explosive may be placed at after one at each point.
+    void LinkPoints() {
+        m_links.clear();
+        m_hengeSteps.clear();
+        if (m_henges.empty()) return;
+        const float place = m_in.PlaceDist * 0.98f;
+        std::vector<int> byX(m_points.size());
+        for (size_t i = 0; i < byX.size(); ++i) byX[i] = static_cast<int>(i);
+        std::sort(byX.begin(), byX.end(), [&](int a, int b) { return m_points[a].X < m_points[b].X; });
+        m_links.resize(m_points.size());
+        for (size_t i = 0; i < byX.size(); ++i) {
+            const Point& a = m_points[byX[i]];
+            for (size_t k = i + 1; k < byX.size() && m_points[byX[k]].X - a.X <= place; ++k) {
+                const Point& b = m_points[byX[k]];
+                const float dx = b.X - a.X, dy = b.Y - a.Y;
+                if (dx * dx + dy * dy > place * place) continue;
+                m_links[byX[i]].push_back(byX[k]);
+                m_links[byX[k]].push_back(byX[i]);
+            }
+        }
+        m_hengeSteps.assign((size_t{1} << m_henges.size()) * m_points.size(), kTooFar);
+    }
+
+    uint32_t HengesIn(const Cover& cover) const {
+        uint32_t set = 0;
+        for (size_t k = 0; k < m_henges.size(); ++k) set |= static_cast<uint32_t>(cover[m_henges[k]]) << k;
+        return set;
+    }
+
+    // m_hengeSteps[set * points + point]: the fewest explosives after one at `point` that catch all of
+    // `set` and then the Remnant. Works out one set, from the smaller ones.
+    void CountSteps(uint32_t set) {
+        const size_t points = m_points.size();
+        uint8_t* steps = &m_hengeSteps[set * points];
+        if (!set && m_in.HengeRemnant < 0) {
+            std::fill(steps, steps + points, uint8_t{0});
+            return;
+        }
+        const int most = (std::min)(m_in.Charges, static_cast<int>(kTooFar) - 1);
+        std::vector<std::vector<int>> from(static_cast<size_t>(most) + 1);   // by the steps after them
+        for (size_t i = 0; i < points; ++i) {
+            const bool remnant = m_in.HengeRemnant >= 0 && m_points[i].Covers[m_in.HengeRemnant];
+            const uint32_t caught = HengesIn(m_points[i].Covers) & set;
+            int after = kTooFar;
+            if (!set) after = remnant ? 0 : kTooFar;
+            else if (caught && !remnant) after = m_hengeSteps[(set & ~caught) * points + i];
+            if (after < most) from[after].push_back(static_cast<int>(i));
+        }
+        for (int after = 0; after < most; ++after) {
+            for (size_t k = 0; k < from[after].size(); ++k) {
+                for (const int before : m_links[from[after][k]]) {
+                    if (steps[before] <= after + 1) continue;
+                    steps[before] = static_cast<uint8_t>(after + 1);
+                    // An empty step on the way, unless the Remnant is caught there too early.
+                    const bool remnant = m_in.HengeRemnant >= 0 && m_points[before].Covers[m_in.HengeRemnant];
+                    if (!remnant && after + 1 < most) from[after + 1].push_back(before);
+                }
+            }
+        }
+    }
+
+    bool HengesOpen(const State& s) const {
+        return !m_henges.empty() && (m_in.HengeRemnant < 0 || !s.Hit[m_in.HengeRemnant]);
+    }
+
+    int HengesHit(const State& s) const {
+        int hit = 0;
+        for (const int row : m_henges) hit += s.Hit[row];
+        return hit;
+    }
+
+    // What the Henges and their Remnant can still bring after an explosive at a point.
+    float HengesAhead(int point, uint32_t open, int stepsLeft) const {
+        const float slot = kHengeSlot + m_in.Nodes[m_henges.front()].Value;
+        const float remnant = m_in.HengeRemnant < 0 ? 0.f : m_in.Nodes[m_in.HengeRemnant].Value;
+        const float each = m_in.HengeRemnant < 0 ? 0.f : kHengeRemnant;
+        const int had = static_cast<int>(m_henges.size()) - std::popcount(open);
+        for (const uint32_t set : m_hengeSets) {   // largest first
+            if ((set & ~open) || m_hengeSteps[set * m_points.size() + point] > stepsLeft) continue;
+            const float more = static_cast<float>(std::popcount(set));
+            return slot * more + remnant + each * (static_cast<float>(had) + more);
+        }
+        return 0.f;
+    }
+
+    // The same, kept while the search is at one depth: many routes stand at the same points.
+    float HengesAheadOf(const Cover& hit, int point, int stepsLeft) {
+        const uint32_t open = ((1u << m_henges.size()) - 1u) & ~HengesIn(hit);
+        const auto [at, fresh] = m_hengesAhead.try_emplace(static_cast<uint64_t>(point) << kMaxHenges | open, 0.f);
+        if (fresh) at->second = HengesAhead(point, open, stepsLeft);
+        return at->second;
+    }
+
     // What an explosive at `p` adds after the route of `s`, as weighed. Runes that start in this
     // blast count only for later ones.
     float Gain(const State& s, const Point& p, size_t choice, uint64_t* runes) const {
@@ -386,6 +543,8 @@ private:
             if (s.Hit[i]) continue;
             gain += m_worth[choice][i].Gain;
             if (static_cast<int>(i) == m_in.Last) gain += kLastBonus;
+            if (m_in.Nodes[i].Type == Kind::Henge && HengesOpen(s)) gain += kHengeSlot;
+            if (static_cast<int>(i) == m_in.HengeRemnant) gain += kHengeRemnant * static_cast<float>(HengesHit(s));
             if (runes) *runes |= m_worth[choice][i].Carries;
         }
         return gain;
@@ -396,10 +555,12 @@ private:
         if (stepsLeft <= 0) return 0.f;
         const float reach = m_in.PlaceDist * static_cast<float>(stepsLeft) + PlannedRadius();
         const float carried = CarriedWeight(s.Runes);
+        const bool henges = HengesOpen(s);   // these have a measure of their own
         float sum = 0.f;
         for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
             const Node& n = m_in.Nodes[i];
             if (s.Hit[i] || n.Value <= 0.f) continue;
+            if (henges && (n.Type == Kind::Henge || static_cast<int>(i) == m_in.HengeRemnant)) continue;
             const float d = std::hypot(n.X - s.X, n.Y - s.Y);
             if (d >= reach) continue;
             const float last = static_cast<int>(i) == m_in.Last ? kLastBonus : 0.f;
@@ -413,6 +574,7 @@ private:
         const float carried = CarriedWeight(s.Runes);
         const int stepsLeft = m_in.Charges - m_depth - 1;
         for (size_t choice = 0; choice < kChoices; ++choice) Weigh(s, carried, choice);
+        const bool henges = HengesOpen(s);
         m_moves.clear();
         for (size_t i = 0; i < m_points.size(); ++i) {
             const Point& p = m_points[i];
@@ -421,13 +583,19 @@ private:
             if (d2 > place * place || d2 < 1.f) continue;
             const float gain = Gain(s, p, 0, nullptr);
             // An empty step is only worth a long way.
-            if (gain <= 0.f && d2 < place * place * 0.36f) continue;
+            if (gain <= 0.f && !henges && d2 < place * place * 0.36f) continue;
             m_moves.push_back({ gain, static_cast<int>(i) });
         }
         // The best by gain, and the empty or poor steps that lead towards the rest. This first
         // choice takes what lies around a point without regard to what is hit already; Pull is exact.
         if (stepsLeft > 0) {
-            for (auto& move : m_moves) move.first += kPulls[m_pass] * m_points[move.second].Around;
+            for (auto& move : m_moves) {
+                const Point& p = m_points[move.second];
+                move.first += kPulls[m_pass] * p.Around;
+                if (henges && (m_in.HengeRemnant < 0 || !p.Covers[m_in.HengeRemnant])) {
+                    move.first += HengesAheadOf(s.Hit | p.Covers, move.second, stepsLeft);
+                }
+            }
         }
         const size_t keep = (std::min)(kPerState, m_moves.size());
         std::partial_sort(m_moves.begin(), m_moves.begin() + static_cast<std::ptrdiff_t>(keep), m_moves.end(),
@@ -458,6 +626,7 @@ private:
         n.Hit |= p.Covers;
         // A hair for shorter routes among equals.
         n.Rank = n.Score + Pull(n, stepsLeft) - 0.0005f * std::hypot(p.X - s.X, p.Y - s.Y);
+        if (HengesOpen(n)) n.Rank += HengesAheadOf(n.Hit, point, stepsLeft);
         // A route that has reached its last target ends there.
         if (m_in.Last >= 0 && !s.Hit[m_in.Last] && n.Hit[m_in.Last]) {
             if (n.Score > m_result.Score + 0.01f) {
@@ -491,6 +660,7 @@ private:
         }
         m_beam = std::move(beam);
         m_next.clear();
+        m_hengesAhead.clear();
         m_at = 0;
         ++m_depth;
         if (m_depth >= m_in.Charges || m_beam.empty()) {
@@ -534,6 +704,7 @@ private:
                 if (s.Hit[i]) continue;
                 b.Hits.push_back(i);
                 if (n.Type == Kind::Remnant) b.HitsRemnant = true;
+                if (n.Type == Kind::Henge) b.HitsHenge = true;
             }
             if (p.Hits.empty()) {
                 for (const Node& n : m_in.Nodes) {
@@ -555,6 +726,12 @@ private:
     std::vector<State> m_next;
     std::vector<std::pair<float, int>> m_moves;
     std::vector<Worth> m_worth[kChoices];
+    std::vector<int>      m_henges;       // their rows
+    std::vector<uint32_t> m_hengeSets;    // every set of them, largest first
+    size_t                m_hengeNext = 0;   // the set to work out next
+    std::vector<uint8_t>  m_hengeSteps;
+    std::vector<std::vector<int>> m_links;
+    std::unordered_map<uint64_t, float> m_hengesAhead;
     State              m_start;
     size_t             m_pass = 0;
     int                m_depth = 0;

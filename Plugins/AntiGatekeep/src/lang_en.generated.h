@@ -49,6 +49,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "hint_temple_link_ok", "Layout read. The overlay now builds this temple." },
     { "hint_temple_loose", "Dashed white: spare, safe to sacrifice. Dashed pink: could destabilize too, but your plan needs it." },
     { "legend_exp_golden", "Remnant with a new golden rune" },
+    { "legend_exp_henge", "Runic Henge (Moor of Fallen Skies)" },
     { "legend_exp_other", "Chests, monsters and other targets only" },
     { "legend_exp_remnant", "Remnant without a new golden rune" },
     { "sec_campaign", "Leveling guide (Acts 1-4)" },
