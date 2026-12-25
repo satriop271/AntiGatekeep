@@ -79,6 +79,7 @@ struct Node {
     bool        Never = false;     // no planned blast may touch it
     float       Receives = 0.f;    // share of the carried runes' transfer weights it adds
     float       Size = 0.f;        // rune slots of a Remnant
+    uint64_t    Own = 0;           // runes it has itself: carried to it, they add nothing
     uint64_t    Carries = 0;       // glowing runes it passes on to later explosives
     uint64_t    EntityId = 0;
     std::string Label;
@@ -334,13 +335,19 @@ private:
         return sum;
     }
 
+    // The weight of the carried runes that a target does not have already.
+    float NewTo(const Node& n, uint64_t runes, float carried) const {
+        const uint64_t twice = n.Own & runes;
+        return twice ? carried - CarriedWeight(twice) : carried;
+    }
+
     // What an explosive at `p` adds after the route of `s`. Runes that start in this blast count
     // only for later ones.
     float Gain(const State& s, const Point& p, float carried, uint64_t* runes) const {
         float gain = 0.f;
         for (const uint16_t i : p.Hits) {
             if (s.Hit[i]) continue;
-            gain += m_in.Nodes[i].Value + m_in.Nodes[i].Receives * carried;
+            gain += m_in.Nodes[i].Value + m_in.Nodes[i].Receives * NewTo(m_in.Nodes[i], s.Runes, carried);
             if (static_cast<int>(i) == m_in.Last) gain += kLastBonus;
             if (runes) *runes |= m_in.Nodes[i].Carries;
         }
@@ -359,7 +366,7 @@ private:
             const float d = std::hypot(n.X - s.X, n.Y - s.Y);
             if (d >= reach) continue;
             const float last = static_cast<int>(i) == m_in.Last ? kLastBonus : 0.f;
-            sum += (n.Value + last + n.Receives * carried) * (1.f - d / reach);
+            sum += (n.Value + last + n.Receives * NewTo(n, s.Runes, carried)) * (1.f - d / reach);
         }
         return sum * kPulls[m_pass];
     }

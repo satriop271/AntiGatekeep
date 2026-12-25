@@ -12,6 +12,7 @@
 #include "lang_en.generated.h"   // once per DLL, after PluginSDK.h
 
 #include "ExpeditionPlanner.h"
+#include "ExpeditionRecipes.h"
 #include "IconTexture.h"
 #include "LevelingGuide.h"
 #include "Pathfinder.h"
@@ -24,6 +25,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cctype>
@@ -3080,15 +3082,22 @@ private:
                     ImGui::ColorConvertFloat4ToU32(ImVec4(0.05f, 0.05f, 0.08f, color.w)), text.c_str());
     }
 
+    // How far each rune would be carried from here: only to what does not have it already.
+    struct RuneReach {
+        std::array<float, ExpPlan::kRuneCount> Gain{};       // share of its weight it adds there
+        std::array<int, ExpPlan::kRuneCount>   Remnants{};
+        int All = 0;                                         // Remnants still to come
+    };
+
     // The reward suggested at a Remnant; see AdviseReward.
     struct ExpAdvice {
         int      Reward = -1;     // row of RuneshapeEntry::Rewards
         uint64_t Carries = 0;     // its new golden runes
-        int      Later = 0;       // Remnants they reach
+        int      Later = 0;       // Remnants that gain from them
         bool     Expensive = false;
         bool     OnRoute = false;
-        uint64_t Carried = 0;     // what it was worked out from: runes there already, and the worth of what follows
-        float    Receives = 0.f;
+        uint64_t Carried = 0;     // what it was worked out from: runes there already, and what follows
+        RuneReach Reach;
         std::string Missing;      // the first choice, when the game's list does not have it
     };
 
@@ -4107,15 +4116,39 @@ private:
         return best;
     }
 
-    // The reward to take at a Remnant, given the runes that are carried to it already and how much
-    // comes after it. The same rune does not stack, so it carries only what is new; with nothing to
-    // carry, the dearest reward.
+    void LoadRecipesOnce() {
+        if (m_expRecipesAsked) return;
+        m_expRecipesAsked = true;
+        std::ifstream in(DirectoryPath().parent_path().parent_path() / "Resources" / "runeshape" / "expedition2_recipes.json", std::ios::binary);
+        const std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        m_expRunesOfRewards = ExpRecipes::Parse(json);
+        LogExpedition("recipes read: " + std::to_string(m_expRunesOfRewards.size()));
+    }
+
+    // The runes a Remnant has with one of its rewards.
+    uint64_t OwnRunes(const RuneshapeEntry& rs, int row) const {
+        ExpRecipes::Offer offer;
+        offer.Anchor = rs.Device.anchorRuneIdx;
+        offer.AnchorPos = rs.Device.anchorPos;
+        if (row >= 0) {
+            const auto& reward = rs.Rewards[row];
+            offer.Name = reward.name;
+            offer.Count = reward.count;
+            offer.Size = reward.recipeSize;
+            offer.Golden = ExpPlan::RuneMask(reward.propagatingRunes);
+        }
+        return ExpRecipes::RunesOf(m_expRunesOfRewards, offer);
+    }
+
+    // The reward to take at a Remnant, given the runes that are carried to it already and what comes
+    // after it. The same rune does not stack, so it carries only what is new, and only to Remnants
+    // that do not have it themselves; with nothing to carry, the dearest reward.
     // `shown`: only these rows can be taken; empty = all.
-    ExpAdvice AdviseReward(const RuneshapeEntry& rs, uint64_t carried, float receives, float divineInChaos,
+    ExpAdvice AdviseReward(const RuneshapeEntry& rs, uint64_t carried, const RuneReach& reach, float divineInChaos,
                            const std::vector<bool>& shown = {}) const {
         ExpAdvice best;
         best.Carried = carried;
-        best.Receives = receives;
+        best.Reach = reach;
         const auto can = [&](size_t i) { return shown.empty() || (i < shown.size() && shown[i]); };
         float dearest = 0.f;
         for (size_t i = 0; i < rs.Rewards.size(); ++i) {
@@ -4129,13 +4162,16 @@ private:
             const uint64_t fresh = ExpPlan::RuneMask(rs.Rewards[i].propagatingRunes) & ~carried;
             float gain = 0.f;
             for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
-                if (fresh >> r & 1) gain += ExpTransferWeight(r) * receives;
+                if ((fresh >> r & 1) && reach.Remnants[r]) gain += ExpTransferWeight(r) * reach.Gain[r];
             }
             if (gain <= bestGain) continue;
             bestGain = gain;
             best.Reward = static_cast<int>(i);
             best.Carries = fresh;
             if (best.Expensive) break;
+        }
+        for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+            if (best.Carries >> r & 1) best.Later = (std::max)(best.Later, reach.Remnants[r]);
         }
         return best;
     }
@@ -4154,15 +4190,15 @@ private:
     // Goes through the explosives on the ground and the route after them, in order.
     void AdviseExpedition() {
         if (m_expBombs.empty() && m_expSolver.Running()) return;   // the last advice stands until the route is ready
-        struct Stage { std::vector<uint64_t> Remnants; float Receives = 0.f; ExpPlan::Bomb* Bomb = nullptr; };
+        struct Target { uint64_t Remnant = 0; float Receives = 0.f; };
+        struct Stage { std::vector<Target> Targets; ExpPlan::Bomb* Bomb = nullptr; };
         std::vector<Stage> stages;
         std::unordered_set<uint64_t> taken;
         for (const auto& p : m_expPlaced) {
             Stage stage;
             for (const auto& [id, n] : m_expRemnants) {
                 if (std::hypot(n.X - p.X, n.Y - p.Y) > m_expEffBlastRadius || !taken.insert(id).second) continue;
-                stage.Remnants.push_back(id);
-                stage.Receives += n.Receives;
+                stage.Targets.push_back({ id, n.Receives });
             }
             stages.push_back(std::move(stage));
         }
@@ -4172,8 +4208,7 @@ private:
             for (const size_t row : m_expBombs[i].Hits) {
                 const ExpPlan::Node& n = m_expNodes[row];
                 if (n.Type == ExpPlan::Kind::Remnant && !taken.insert(n.EntityId).second) continue;
-                if (n.Type == ExpPlan::Kind::Remnant) stage.Remnants.push_back(n.EntityId);
-                stage.Receives += n.Receives;
+                stage.Targets.push_back({ n.Type == ExpPlan::Kind::Remnant ? n.EntityId : 0, n.Receives });
             }
             stages.push_back(std::move(stage));
         }
@@ -4183,33 +4218,56 @@ private:
         std::unordered_map<uint64_t, const RuneshapeEntry*> entries;
         for (const auto& rs : m_runeshapes) {
             entries[rs.Device.entityId] = &rs;
-            m_expAdvice[rs.Device.entityId] = AdviseReward(rs, 0, 0.f, divine, ListedRewards(rs));   // off the route: the dearest
+            m_expAdvice[rs.Device.entityId] = AdviseReward(rs, 0, {}, divine, ListedRewards(rs));   // off the route: the dearest
         }
-        float receives = 0.f;
-        int later = 0;
-        for (const Stage& stage : stages) {
-            receives += stage.Receives;
-            later += static_cast<int>(stage.Remnants.size());
+        // What a Remnant has itself depends on the reward taken there, and that on what comes after it:
+        // begin with its own rune alone and repeat until the suggestions agree.
+        std::unordered_map<uint64_t, uint64_t> own;
+        for (const auto& [id, rs] : entries) own[id] = OwnRunes(*rs, PickedReward(*rs));
+        for (int pass = 0; pass < 4; ++pass) {
+            const auto before = own;
+            AdviseStages(stages, entries, own, divine);
+            if (own == before) break;
         }
+    }
+
+    // One pass of AdviseExpedition over the explosives; `own` takes the runes of what is suggested.
+    template <typename Stages, typename Entries>
+    void AdviseStages(const Stages& stages, const Entries& entries, std::unordered_map<uint64_t, uint64_t>& own, float divine) {
+        const auto had = own;
         uint64_t carried = 0;
-        for (const Stage& stage : stages) {
-            receives = (std::max)(0.f, receives - stage.Receives);
-            later -= static_cast<int>(stage.Remnants.size());
+        for (size_t i = 0; i < stages.size(); ++i) {
+            RuneReach reach;
+            for (size_t k = i + 1; k < stages.size(); ++k) {
+                for (const auto& target : stages[k].Targets) {
+                    const auto has = had.find(target.Remnant);
+                    const uint64_t runes = has == had.end() ? 0 : has->second;
+                    reach.All += target.Remnant != 0;
+                    for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                        if (runes >> r & 1) continue;
+                        reach.Gain[r] += target.Receives;
+                        reach.Remnants[r] += target.Remnant != 0;
+                    }
+                }
+            }
             const uint64_t before = carried;
-            for (const uint64_t id : stage.Remnants) {
-                const auto rs = entries.find(id);
-                if (rs == entries.end()) continue;
-                ExpAdvice advice = AdviseReward(*rs->second, carried, later > 0 ? receives : 0.f, divine, ListedRewards(*rs->second));
-                advice.Later = later;
+            bool known = true;
+            for (const auto& target : stages[i].Targets) {
+                if (!target.Remnant) continue;
+                const auto rs = entries.find(target.Remnant);
+                if (rs == entries.end()) {
+                    known = false;
+                    continue;
+                }
+                ExpAdvice advice = AdviseReward(*rs->second, carried, reach, divine, ListedRewards(*rs->second));
                 advice.OnRoute = true;
                 const int picked = PickedReward(*rs->second);
                 carried |= picked < 0 ? advice.Carries : ExpPlan::RuneMask(rs->second->Rewards[picked].propagatingRunes);
-                m_expAdvice[id] = advice;
+                own[target.Remnant] = OwnRunes(*rs->second, picked < 0 ? advice.Reward : picked);
+                m_expAdvice[target.Remnant] = advice;
             }
             // The rings and the rune window show what the suggested rewards carry.
-            if (stage.Bomb && std::all_of(stage.Remnants.begin(), stage.Remnants.end(), [&](uint64_t id) { return entries.count(id); })) {
-                stage.Bomb->NewRunes = carried & ~before;
-            }
+            if (stages[i].Bomb && known) stages[i].Bomb->NewRunes = carried & ~before;
         }
     }
 
@@ -4218,6 +4276,7 @@ private:
         if (now - m_lastExpPlanTime >= std::chrono::milliseconds(500)) {
             m_lastExpPlanTime = now;
             ScanExpedition();
+            LoadRecipesOnce();
             PrepareExpeditionPlan();
             AdviseExpedition();
         }
@@ -4354,6 +4413,7 @@ private:
             n.Receives = std::clamp(slots / 4.f, 0.5f, 3.f);
             n.Size = slots;
             n.Carries = recipe.Runes;
+            n.Own = OwnRunes(rs, recipe.Reward);
             n.EntityId = rs.Device.entityId;
             m_expRemnants[rs.Device.entityId] = std::move(n);
         }
@@ -4442,6 +4502,7 @@ private:
             mix(targets, number(n.Value));
             mix(targets, number(n.Receives * 64.f));
             mix(targets, n.Carries);
+            mix(targets, n.Own);
             mix(targets, n.Never);
         }
         for (const float w : in.Transfer) mix(settings, number(w));
@@ -4879,23 +4940,6 @@ private:
         return reward.count <= 1 && text == AsciiLower(reward.name);
     }
 
-    // Without the game's markup: "[Rarity|Unique] Jewellery" reads "Unique Jewellery".
-    static std::string PlainText(const std::string& text) {
-        std::string out;
-        for (size_t i = 0; i < text.size(); ++i) {
-            const size_t end = text[i] == '[' ? text.find(']', i) : std::string::npos;
-            if (end == std::string::npos) {
-                out += text[i];
-                continue;
-            }
-            const size_t bar = text.rfind('|', end);
-            const size_t from = bar != std::string::npos && bar > i ? bar + 1 : i + 1;
-            out += text.substr(from, end - from);
-            i = end;
-        }
-        return out;
-    }
-
     // The visible texts below a control, top down.
     std::vector<ListText> TextsBelow(uintptr_t root) const {
         std::vector<ListText> out;
@@ -4903,7 +4947,7 @@ private:
         for (size_t at = 0; at < queue.size() && at < 1500; ++at) {
             if (!ctx()->Ui.IsVisible(queue[at])) continue;
             std::string text = ctx()->Ui.GetStringId(queue[at]);
-            if (!text.empty() && text.size() < 200) out.push_back({ queue[at], AsciiLower(PlainText(text)) });
+            if (!text.empty() && text.size() < 200) out.push_back({ queue[at], AsciiLower(ExpRecipes::PlainText(text)) });
             for (const uintptr_t child : ctx()->Ui.GetChildren(queue[at])) queue.push_back(child);
         }
         return out;
@@ -5001,8 +5045,7 @@ private:
             return;
         }
         if (!shown[advice->Reward]) {
-            ExpAdvice other = AdviseReward(*whose, advice->Carried, advice->Receives, ctx()->Prices.GetRates().divineInChaos, shown);
-            other.Later = advice->Later;
+            ExpAdvice other = AdviseReward(*whose, advice->Carried, advice->Reach, ctx()->Prices.GetRates().divineInChaos, shown);
             other.OnRoute = advice->OnRoute;
             other.Missing = RuneshapeLabel(whose->Rewards[advice->Reward]);
             HoldAdvice(*whose, other);
@@ -5029,12 +5072,14 @@ private:
     static std::string AdviceReason(const ExpAdvice& advice) {
         if (!advice.OnRoute) return "Not on the route: highest price";
         if (advice.Expensive) return "Expensive reward first";
-        if (!advice.Carries || advice.Later == 0) return "No new rune to carry on: highest price";
+        if (!advice.Carries || advice.Later == 0) return "No rune to carry on that is new there: highest price";
         std::string runes;
         for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
             if (advice.Carries >> r & 1) runes += (runes.empty() ? "" : ", ") + std::string(ExpPlan::kRunes[r]);
         }
-        return runes + " carries on to " + std::to_string(advice.Later) + (advice.Later == 1 ? " Remnant" : " Remnants");
+        const int have = advice.Reach.All - advice.Later;
+        return runes + " carries on to " + std::to_string(advice.Later) + (advice.Later == 1 ? " Remnant" : " Remnants") +
+               (have > 0 ? ", " + std::to_string(have) + " more already " + (have == 1 ? "has" : "have") + " it" : "");
     }
 
     // Marks the suggested reward in the game's own list, with a note beside the list. In green, as the
@@ -5744,6 +5789,8 @@ private:
     std::unordered_map<uint64_t, RuneshapeOffer> m_runeshapeOffers;
     std::unordered_map<uint64_t, RewardPick> m_runeshapePicks;
     std::unordered_map<uint64_t, std::unordered_set<std::string>> m_runeshapeListed;   // what the game's list named
+    std::vector<ExpRecipes::Recipe>       m_expRunesOfRewards;
+    bool                                  m_expRecipesAsked = false;
     std::vector<ListRow>                  m_listRows;                 // of the game's list, while it is open
     std::pair<uint64_t, std::chrono::steady_clock::time_point> m_pickCheck{};
     bool                                  m_pickButtonWasDown = false;
