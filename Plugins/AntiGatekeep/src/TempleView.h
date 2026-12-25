@@ -292,8 +292,8 @@ inline void DrawCards(const Board& after, const Plan& plan, const Pictures& pict
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddText(ImVec2(at.x, at.y + line * 0.5f), Tint(l.Color, 1.f), l.Lead.c_str());
         const ImVec2 middle(at.x + left + size * 0.5f, at.y + size * 0.5f);
-        const Lattice small{ middle, ImVec2(size * 0.52f, size * 0.45f), ImVec2(-size * 0.52f, size * 0.45f), true };
-        if (l.Kind == Room::Path) DrawPath(dl, small, middle, 1.f, l.Open, l.Where < 0 ? 0.5f : 1.f);
+        const Lattice own{ middle, ImVec2(size * 0.52f, size * 0.45f), ImVec2(-size * 0.52f, size * 0.45f), true };
+        if (l.Kind == Room::Path) DrawPath(dl, own, middle, 1.f, l.Open, l.Where < 0 ? 0.5f : 1.f);
         else if (pictures.Has(l.Kind)) pictures.Draw(dl, l.Kind, middle, size, l.Where < 0 ? 0.5f : 1.f);
         else TextAt(dl, middle, line * 0.8f, IM_COL32(200, 185, 140, 255), Temple::Info(l.Kind).Short);
         const float text = at.x + left + size + line * 0.4f;
