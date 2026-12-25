@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0
+
+**New**
+- Temple planner (own tab): in the Temple Console it shows where each room card goes, for one of two ready layouts or one from a simulator link. It marks rooms that can destabilize or be sacrificed, uses your medallions, and shows a way around a tile that holds the Architect's path.
+- Moor of Fallen Skies: the Expedition route catches as many of the 8 Runic Henges as your explosives allow, then the Remnant they add rune slots to. The Expedition window counts them, for example "3 placed, 5 ahead = 8 of 8", and their rings are green.
+
+**Good to know**
+- The game only lists henges near you: walk the map before you place the first explosive.
+- The henge route has been tested on simulated maps, not in the game yet. That the Remnant should come after the henges is our reading of how Expeditions work.
+- The Architect's movement rules in the temple planner come from players, not from the game's own data.
+
 ## 1.4.0
 
 **New**
