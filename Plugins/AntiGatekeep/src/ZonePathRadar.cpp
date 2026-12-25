@@ -3773,14 +3773,6 @@ private:
         float    WorldY = 0.f;
     };
 
-    // The combination the route counts on for a Remnant.
-    struct ExpRecipe {
-        int      Reward = -1;     // row of RuneshapeEntry::Rewards
-        uint64_t Runes = 0;       // its glowing runes
-        float    Value = 0.f;     // rune weights
-        bool     Expensive = false;
-    };
-
     static std::string AsciiLower(const std::string& text) {
         std::string out = text;
         for (char& c : out) {
@@ -3814,7 +3806,7 @@ private:
         m_expMarksBefore.clear();
         m_expDetonators.clear();
         m_expDetonated.clear();
-        m_expRecipes.clear();
+        m_expRemnantsNear = 0;
         m_expAdvice.clear();
         m_expHeldDevice = 0;
         m_expFrameDevice = 0;
@@ -4081,46 +4073,6 @@ private:
     // never over 2000. An equal bonus for all would tell nothing apart once most rewards count.
     static float ExpensiveBonus(float divines) { return divines > 0.f ? 2000.f * divines / (divines + 1.f) : 0.f; }
 
-    // What the waves of a combination are worth: each rune brings one more, and their monsters drop loot
-    // whatever the reward is. The Remnant weight stands for one of four runes.
-    float WaveValue(int runes) const { return m_s.ExpWeightRemnant * 0.25f * static_cast<float>((std::max)(0, runes)); }
-
-    // The combination with the best runes. A reward worth "Expensive from" goes first, if wanted.
-    ExpRecipe ChooseExpeditionRecipe(const RuneshapeEntry& rs, float divineInChaos) const {
-        ExpRecipe best;
-        const bool dear = m_s.ExpPrioritizeExpensive && divineInChaos > 0.f && !rs.Rewards.empty() &&
-                          rs.BestChaos >= m_s.ExpMinDivPriority * divineInChaos && rs.BestChaos > 0.f;
-        float bestRank = -1e9f;
-        for (size_t i = 0; i < rs.Rewards.size(); ++i) {
-            const uint64_t runes = ExpPlan::RuneMask(rs.Rewards[i].propagatingRunes);
-            float own = 0.f, transfer = 0.f;
-            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
-                if (!(runes >> r & 1)) continue;
-                own += m_s.ExpRuneWeights[r];
-                transfer += ExpTransferWeight(r);
-            }
-            // Rewards come dearest first, so equal runes keep the dearer one.
-            const float rank = own + 2.f * transfer + WaveValue(rs.Rewards[i].recipeSize);
-            if (rank > bestRank) {
-                bestRank = rank;
-                best = { static_cast<int>(i), runes, own, dear };
-            }
-            if (dear) break;
-        }
-        if (const int picked = PickedReward(rs); picked >= 0) {
-            best = { picked, ExpPlan::RuneMask(rs.Rewards[picked].propagatingRunes), 0.f, false };
-            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
-                if (best.Runes >> r & 1) best.Value += m_s.ExpRuneWeights[r];
-            }
-            best.Expensive = dear && rs.Rewards[picked].totalChaos >= m_s.ExpMinDivPriority * divineInChaos;
-        }
-        const int anchor = rs.Device.anchorRuneIdx;
-        if (anchor >= 0 && anchor < ExpPlan::kRuneCount && !(best.Runes >> anchor & 1)) {
-            best.Value += m_s.ExpRuneWeights[anchor];
-        }
-        return best;
-    }
-
     void LoadRecipesOnce() {
         if (m_expRecipesAsked) return;
         m_expRecipesAsked = true;
@@ -4145,37 +4097,101 @@ private:
         return ExpRecipes::RunesOf(m_expRunesOfRewards, offer);
     }
 
+    // What a Remnant brings with one of its rewards (-1: not known which). The route and the suggested
+    // reward both go by this. Each rune of a combination brings one more wave, whose monsters drop loot
+    // besides the reward and gain from what is carried there; the Remnant weight stands for four.
+    ExpPlan::Option RewardOption(const RuneshapeEntry& rs, int row, float divineInChaos, bool expensive) const {
+        ExpPlan::Option o;
+        const int used = row >= 0 && rs.Rewards[row].recipeSize > 0 ? rs.Rewards[row].recipeSize : rs.Device.holeCount;
+        o.Receives = std::clamp(static_cast<float>(used) / 4.f, 0.5f, 3.f);
+        o.Value = ExpTargetValue(m_s.ExpWeightRemnant) + m_s.ExpWeightRemnant * (o.Receives - 1.f);
+        o.Own = OwnRunes(rs, row);
+        if (row >= 0) o.Carries = ExpPlan::RuneMask(rs.Rewards[row].propagatingRunes);
+        const int anchor = rs.Device.anchorRuneIdx;
+        if (anchor >= 0 && anchor < ExpPlan::kRuneCount) o.Value += m_s.ExpRuneWeights[anchor];
+        // Half of it for a reward that is not expensive enough to go first, so that golden runes do.
+        if (row >= 0 && divineInChaos > 0.f) {
+            o.Value += (expensive ? 1.f : 0.5f) * ExpensiveBonus(rs.Rewards[row].totalChaos / divineInChaos);
+        }
+        return o;
+    }
+
+    // The rewards to choose from: those `shown` (empty = all), or the dearest alone when it is
+    // expensive enough to go first.
+    std::vector<int> RewardChoices(const RuneshapeEntry& rs, float divineInChaos, const std::vector<bool>& shown, bool& expensive) const {
+        std::vector<int> rows;
+        for (size_t i = 0; i < rs.Rewards.size(); ++i) {   // dearest first
+            if (shown.empty() || (i < shown.size() && shown[i])) rows.push_back(static_cast<int>(i));
+        }
+        const float dearest = rows.empty() ? 0.f : rs.Rewards[rows.front()].totalChaos;
+        expensive = m_s.ExpPrioritizeExpensive && divineInChaos > 0.f && dearest > 0.f && dearest >= m_s.ExpMinDivPriority * divineInChaos;
+        if (expensive) rows.resize(1);
+        return rows;
+    }
+
+    // A Remnant as a target of the route, with every reward it can be taken with.
+    ExpPlan::Node RemnantNode(const RuneshapeEntry& rs, float divineInChaos) const {
+        ExpPlan::Node n;
+        n.Type = ExpPlan::Kind::Remnant;
+        n.EntityId = rs.Device.entityId;
+        n.Size = static_cast<float>((std::max)(1, rs.Device.holeCount));
+        bool expensive = false;
+        std::vector<int> rows = RewardChoices(rs, divineInChaos, ListedRewards(rs), expensive);
+        const int picked = PickedReward(rs);
+        if (picked >= 0) {
+            expensive = m_s.ExpPrioritizeExpensive && divineInChaos > 0.f && rs.Rewards[picked].totalChaos >= m_s.ExpMinDivPriority * divineInChaos;
+            rows.assign(1, picked);
+        }
+        if (rows.empty()) rows.push_back(-1);
+        for (const int row : rows) n.Options.push_back(RewardOption(rs, row, divineInChaos, expensive));
+        // The best golden rune draws the route here whichever reward it ends up with: at the last
+        // Remnant that rune does nothing more, so it must not decide the reward.
+        float golden = -1e9f;
+        for (const auto& o : n.Options) {
+            float sum = 0.f;
+            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                if ((o.Carries >> r & 1) && r != rs.Device.anchorRuneIdx) sum += m_s.ExpRuneWeights[r];
+            }
+            golden = (std::max)(golden, sum);
+        }
+        for (auto& o : n.Options) o.Value += golden;
+        // The best of each, for what a route could still find there.
+        n.Own = ~uint64_t{0};
+        for (const auto& o : n.Options) {
+            n.Value = (std::max)(n.Value, o.Value);
+            n.Receives = (std::max)(n.Receives, o.Receives);
+            n.Own &= o.Own;
+        }
+        // With an explosive beside it already, it passes on what is suggested there.
+        const auto advice = m_expAdvice.find(rs.Device.entityId);
+        const int taken = picked >= 0 ? picked : advice == m_expAdvice.end() ? -1 : advice->second.Reward;
+        if (taken >= 0 && taken < static_cast<int>(rs.Rewards.size())) n.Carries = ExpPlan::RuneMask(rs.Rewards[taken].propagatingRunes);
+        return n;
+    }
+
     // The reward to take at a Remnant, given the runes that are carried to it already and what comes
     // after it. The same rune does not stack, so it carries only what is new, and only to Remnants
-    // that do not have it themselves. More runes bring more waves, and the price counts for a quarter
-    // of what it adds to a route, so that a golden rune with a way to go comes first.
+    // that do not have it themselves.
     // `shown`: only these rows can be taken; empty = all.
     ExpAdvice AdviseReward(const RuneshapeEntry& rs, uint64_t carried, const RuneReach& reach, float divineInChaos,
                            const std::vector<bool>& shown = {}) const {
         ExpAdvice best;
         best.Carried = carried;
         best.Reach = reach;
-        const auto can = [&](size_t i) { return shown.empty() || (i < shown.size() && shown[i]); };
-        float dearest = 0.f;
-        for (size_t i = 0; i < rs.Rewards.size(); ++i) {
-            if (can(i)) dearest = (std::max)(dearest, rs.Rewards[i].totalChaos);
-        }
-        best.Expensive = m_s.ExpPrioritizeExpensive && divineInChaos > 0.f && dearest > 0.f &&
-                         dearest >= m_s.ExpMinDivPriority * divineInChaos;
-        float bestGain = -1.f;
-        for (size_t i = 0; i < rs.Rewards.size(); ++i) {   // dearest first
-            if (!can(i)) continue;
-            const uint64_t fresh = ExpPlan::RuneMask(rs.Rewards[i].propagatingRunes) & ~carried;
-            float gain = WaveValue(rs.Rewards[i].recipeSize);
-            if (divineInChaos > 0.f) gain += 0.25f * ExpensiveBonus(rs.Rewards[i].totalChaos / divineInChaos);
+        const std::vector<int> rows = RewardChoices(rs, divineInChaos, shown, best.Expensive);
+        float bestGain = -1e9f;
+        for (const int row : rows) {
+            const ExpPlan::Option o = RewardOption(rs, row, divineInChaos, best.Expensive);
+            const uint64_t fresh = o.Carries & ~carried, received = carried & ~o.Own;
+            float gain = o.Value;
             for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                if (received >> r & 1) gain += ExpTransferWeight(r) * o.Receives;
                 if ((fresh >> r & 1) && reach.Remnants[r]) gain += ExpTransferWeight(r) * reach.Gain[r];
             }
             if (gain <= bestGain) continue;
             bestGain = gain;
-            best.Reward = static_cast<int>(i);
+            best.Reward = row;
             best.Carries = fresh;
-            if (best.Expensive) break;
         }
         for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
             if (best.Carries >> r & 1) best.Later = (std::max)(best.Later, reach.Remnants[r]);
@@ -4402,29 +4418,16 @@ private:
             return grand || std::hypot(x - in.StartX, y - in.StartY) <= m_s.ExpTargetRadius;
         };
         const float divine = ctx()->Prices.GetRates().divineInChaos;
-        m_expRecipes.clear();
+        m_expRemnantsNear = 0;
         for (const auto& rs : m_runeshapes) {
             const auto pos = m_runeshapePos.find(rs.Device.entityId);
             if (rs.Device.completed) m_expRemnants.erase(rs.Device.entityId);
             if (rs.Device.completed || pos == m_runeshapePos.end() || !inRange(pos->second.GridX, pos->second.GridY)) continue;
-            const ExpRecipe recipe = ChooseExpeditionRecipe(rs, divine);
-            m_expRecipes[rs.Device.entityId] = recipe;
-            ExpPlan::Node n;
+            ++m_expRemnantsNear;
+            ExpPlan::Node n = RemnantNode(rs, divine);
             n.X = pos->second.GridX;
             n.Y = pos->second.GridY;
             n.Z = pos->second.TerrainZ;
-            n.Type = ExpPlan::Kind::Remnant;
-            // Waves come with the runes of the combination taken; more of them drop more, and gain more
-            // from what is carried there.
-            const float slots = static_cast<float>((std::max)(1, rs.Device.holeCount));
-            const int used = recipe.Reward >= 0 ? rs.Rewards[recipe.Reward].recipeSize : 0;
-            const float waves = std::clamp((used > 0 ? static_cast<float>(used) : slots) / 4.f, 0.5f, 3.f);
-            n.Value = ExpTargetValue(m_s.ExpWeightRemnant) * waves + recipe.Value + (recipe.Expensive ? ExpensiveBonus(rs.Rewards[recipe.Reward].totalChaos / divine) : 0.f);
-            n.Receives = waves;
-            n.Size = slots;
-            n.Carries = recipe.Runes;
-            n.Own = OwnRunes(rs, recipe.Reward);
-            n.EntityId = rs.Device.entityId;
             m_expRemnants[rs.Device.entityId] = std::move(n);
         }
         for (const auto& [id, n] : m_expRemnants) {
@@ -4511,8 +4514,12 @@ private:
             mix(targets, number(n.Y));
             mix(targets, number(n.Value));
             mix(targets, number(n.Receives * 64.f));
-            mix(targets, n.Carries);
-            mix(targets, n.Own);
+            for (const auto& o : n.Options) {
+                mix(targets, number(o.Value));
+                mix(targets, number(o.Receives * 64.f));
+                mix(targets, o.Carries);
+                mix(targets, o.Own);
+            }
             mix(targets, n.Never);
         }
         for (const float w : in.Transfer) mix(settings, number(w));
@@ -5595,7 +5602,7 @@ private:
         Ui::Slider(I18n::TrId("settings_exp_target_radius"), &m_s.ExpTargetRadius, 100.f, 1000.f, "%.0f");
         ImGui::EndDisabled();
         ImGui::TextDisabled("%d targets | %d explosives (%+d%%), distance %.0f (%+d%%), radius %.0f (%+d%%)",
-            static_cast<int>(m_expMarks.size() + m_expRecipes.size()), m_expEffCharges, m_expModChargePct,
+            static_cast<int>(m_expMarks.size()) + m_expRemnantsNear, m_expEffCharges, m_expModChargePct,
             m_expEffPlaceDist, m_expModPlacePct, m_expEffBlastRadius, m_expModRadiusPct);
         if (!m_expStatus.empty()) ImGui::TextDisabled("%s", m_expStatus.c_str());
     }
@@ -5846,7 +5853,7 @@ private:
     bool                                  m_expSettled = false;        // see ExpPlan::Change
     bool                                  m_expNewTargets = false;     // not in the route shown
     std::vector<std::string>              m_expReplans;                // when and why it was computed
-    std::unordered_map<uint64_t, ExpRecipe> m_expRecipes;
+    int                                   m_expRemnantsNear = 0;
     ExpPoint                              m_expStart;
     float                                 m_expPlayerX = 0.f;
     float                                 m_expPlayerY = 0.f;

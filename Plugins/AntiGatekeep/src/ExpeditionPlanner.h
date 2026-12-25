@@ -70,6 +70,14 @@ inline uint64_t RuneMask(std::string_view names) {
 
 enum class Kind { Monster, Elite, Chest, ChestCurrency, ChestRare, Strongbox, Logbook, Relic, Remnant, Other };
 
+// One of the rewards a Remnant offers, and what taking it brings.
+struct Option {
+    float    Value = 0.f;       // for unearthing the Remnant with it
+    float    Receives = 0.f;    // share of the carried runes' transfer weights it adds
+    uint64_t Own = 0;           // runes it has itself: carried to it, they add nothing
+    uint64_t Carries = 0;       // glowing runes it passes on to later explosives
+};
+
 struct Node {
     float       X = 0.f;
     float       Y = 0.f;
@@ -83,6 +91,7 @@ struct Node {
     uint64_t    Carries = 0;       // glowing runes it passes on to later explosives
     uint64_t    EntityId = 0;
     std::string Label;
+    std::vector<Option> Options;   // to choose from; without any, the fields above are the only one
 };
 
 struct Input {
@@ -246,9 +255,15 @@ private:
         uint64_t Runes = 0;
         int      Arena = -1;
         int      Point = -1;
+        int      Choice = 0;
         Cover    Hit;
     };
-    struct Link { int Point = -1; int Parent = -1; };
+    struct Link { int Point = -1; int Parent = -1; int Choice = 0; };
+    // What each target brings a route, by how much the runes it passes on count in the choice of its
+    // reward: early Remnants are for their golden rune, late ones for what they give themselves.
+    static constexpr float kCarryCounts[] = { 1.5f, 0.f, 5.f };
+    static constexpr size_t kChoices = std::size(kCarryCounts);
+    struct Worth { float Gain = 0.f; uint64_t Carries = 0; };
 
     float PlannedRadius() const { return (std::max)(1.f, m_in.BlastRadius - m_in.Margin); }
 
@@ -336,20 +351,42 @@ private:
     }
 
     // The weight of the carried runes that a target does not have already.
-    float NewTo(const Node& n, uint64_t runes, float carried) const {
-        const uint64_t twice = n.Own & runes;
+    float NewTo(uint64_t own, uint64_t runes, float carried) const {
+        const uint64_t twice = own & runes;
         return twice ? carried - CarriedWeight(twice) : carried;
     }
 
-    // What an explosive at `p` adds after the route of `s`. Runes that start in this blast count
-    // only for later ones.
-    float Gain(const State& s, const Point& p, float carried, uint64_t* runes) const {
+    // Chooses each target's reward for the route of `s`, for one of kCarryCounts.
+    void Weigh(const State& s, float carried, size_t choice) {
+        auto& worth = m_worth[choice];
+        worth.resize(m_in.Nodes.size());
+        for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
+            if (s.Hit[i]) continue;
+            const Node& n = m_in.Nodes[i];
+            if (n.Options.empty()) {
+                worth[i] = { n.Value + n.Receives * NewTo(n.Own, s.Runes, carried), n.Carries };
+                continue;
+            }
+            float best = -1e9f;
+            for (const Option& o : n.Options) {
+                const float gain = o.Value + o.Receives * NewTo(o.Own, s.Runes, carried);
+                const float rank = gain + kCarryCounts[choice] * CarriedWeight(o.Carries & ~s.Runes);
+                if (rank <= best) continue;
+                best = rank;
+                worth[i] = { gain, o.Carries };
+            }
+        }
+    }
+
+    // What an explosive at `p` adds after the route of `s`, as weighed. Runes that start in this
+    // blast count only for later ones.
+    float Gain(const State& s, const Point& p, size_t choice, uint64_t* runes) const {
         float gain = 0.f;
         for (const uint16_t i : p.Hits) {
             if (s.Hit[i]) continue;
-            gain += m_in.Nodes[i].Value + m_in.Nodes[i].Receives * NewTo(m_in.Nodes[i], s.Runes, carried);
+            gain += m_worth[choice][i].Gain;
             if (static_cast<int>(i) == m_in.Last) gain += kLastBonus;
-            if (runes) *runes |= m_in.Nodes[i].Carries;
+            if (runes) *runes |= m_worth[choice][i].Carries;
         }
         return gain;
     }
@@ -366,7 +403,7 @@ private:
             const float d = std::hypot(n.X - s.X, n.Y - s.Y);
             if (d >= reach) continue;
             const float last = static_cast<int>(i) == m_in.Last ? kLastBonus : 0.f;
-            sum += (n.Value + last + n.Receives * NewTo(n, s.Runes, carried)) * (1.f - d / reach);
+            sum += (n.Value + last + n.Receives * NewTo(n.Own, s.Runes, carried)) * (1.f - d / reach);
         }
         return sum * kPulls[m_pass];
     }
@@ -375,13 +412,14 @@ private:
         const float place = m_in.PlaceDist * 0.98f;
         const float carried = CarriedWeight(s.Runes);
         const int stepsLeft = m_in.Charges - m_depth - 1;
+        for (size_t choice = 0; choice < kChoices; ++choice) Weigh(s, carried, choice);
         m_moves.clear();
         for (size_t i = 0; i < m_points.size(); ++i) {
             const Point& p = m_points[i];
             const float dx = p.X - s.X, dy = p.Y - s.Y;
             const float d2 = dx * dx + dy * dy;
             if (d2 > place * place || d2 < 1.f) continue;
-            const float gain = Gain(s, p, carried, nullptr);
+            const float gain = Gain(s, p, 0, nullptr);
             // An empty step is only worth a long way.
             if (gain <= 0.f && d2 < place * place * 0.36f) continue;
             m_moves.push_back({ gain, static_cast<int>(i) });
@@ -396,25 +434,40 @@ private:
                           [](const auto& a, const auto& b) { return a.first > b.first; });
         for (size_t k = 0; k < keep; ++k) {
             const Point& p = m_points[m_moves[k].second];
-            State n = s;
-            n.Score = s.Score + Gain(s, p, carried, &n.Runes);
-            n.X = p.X;
-            n.Y = p.Y;
-            n.Point = m_moves[k].second;
-            n.Hit |= p.Covers;
-            // A hair for shorter routes among equals.
-            n.Rank = n.Score + Pull(n, stepsLeft) - 0.0005f * std::hypot(p.X - s.X, p.Y - s.Y);
-            // A route that has reached its last target ends there.
-            if (m_in.Last >= 0 && !s.Hit[m_in.Last] && n.Hit[m_in.Last]) {
-                if (n.Score > m_result.Score + 0.01f) {
-                    m_result.Score = n.Score;
-                    m_arena.push_back({ n.Point, n.Arena });
-                    m_bestArena = static_cast<int>(m_arena.size()) - 1;
-                }
-                continue;
+            float scores[kChoices];
+            uint64_t runes[kChoices];
+            for (size_t choice = 0; choice < kChoices; ++choice) {
+                runes[choice] = s.Runes;
+                scores[choice] = s.Score + Gain(s, p, choice, &runes[choice]);
+                // Not worth a route of its own when another choice gives as much of both.
+                bool same = false;
+                for (size_t c = 0; c < choice; ++c) same = same || (scores[c] >= scores[choice] && (runes[c] | runes[choice]) == runes[c]);
+                if (!same) AddState(s, p, m_moves[k].second, static_cast<int>(choice), scores[choice], runes[choice], stepsLeft);
             }
-            m_next.push_back(std::move(n));
         }
+    }
+
+    void AddState(const State& s, const Point& p, int point, int choice, float score, uint64_t runes, int stepsLeft) {
+        State n = s;
+        n.Score = score;
+        n.Runes = runes;
+        n.X = p.X;
+        n.Y = p.Y;
+        n.Point = point;
+        n.Choice = choice;
+        n.Hit |= p.Covers;
+        // A hair for shorter routes among equals.
+        n.Rank = n.Score + Pull(n, stepsLeft) - 0.0005f * std::hypot(p.X - s.X, p.Y - s.Y);
+        // A route that has reached its last target ends there.
+        if (m_in.Last >= 0 && !s.Hit[m_in.Last] && n.Hit[m_in.Last]) {
+            if (n.Score > m_result.Score + 0.01f) {
+                m_result.Score = n.Score;
+                m_arena.push_back({ n.Point, n.Arena, n.Choice });
+                m_bestArena = static_cast<int>(m_arena.size()) - 1;
+            }
+            return;
+        }
+        m_next.push_back(std::move(n));
     }
 
     void FinishDepth() {
@@ -425,10 +478,10 @@ private:
             // The same targets in a like order from nearly the same place: one of them is enough.
             const bool twin = std::any_of(beam.begin(), beam.end(), [&](const State& b) {
                 return b.Hit == n.Hit && std::fabs(b.X - n.X) < 12.f && std::fabs(b.Y - n.Y) < 12.f &&
-                       b.Score >= n.Score;
+                       b.Score >= n.Score && (b.Runes | n.Runes) == b.Runes;
             });
             if (twin) continue;
-            m_arena.push_back({ n.Point, n.Arena });
+            m_arena.push_back({ n.Point, n.Arena, n.Choice });
             n.Arena = static_cast<int>(m_arena.size()) - 1;
             if (n.Score > m_result.Score + 0.01f) {
                 m_result.Score = n.Score;
@@ -453,8 +506,8 @@ private:
     }
 
     void BuildResult() {
-        std::vector<int> route;
-        for (int a = m_bestArena; a >= 0; a = m_arena[a].Parent) route.push_back(m_arena[a].Point);
+        std::vector<Link> route;
+        for (int a = m_bestArena; a >= 0; a = m_arena[a].Parent) route.push_back(m_arena[a]);
         std::reverse(route.begin(), route.end());
         State s;
         for (const auto& [x, y] : m_in.Placed) {
@@ -464,13 +517,14 @@ private:
             }
             s.Hit |= fresh;
         }
-        for (const int row : route) {
-            const Point& p = m_points[row];
+        for (const Link& link : route) {
+            const Point& p = m_points[link.Point];
             Bomb b;
             b.X = p.X;
             b.Y = p.Y;
             uint64_t runes = s.Runes;
-            b.Gain = Gain(s, p, CarriedWeight(s.Runes), &runes);
+            Weigh(s, CarriedWeight(s.Runes), static_cast<size_t>(link.Choice));
+            b.Gain = Gain(s, p, static_cast<size_t>(link.Choice), &runes);
             b.NewRunes = runes & ~s.Runes;
             float nearest = 1e9f;
             for (const uint16_t i : p.Hits) {
@@ -500,6 +554,7 @@ private:
     std::vector<State> m_beam;
     std::vector<State> m_next;
     std::vector<std::pair<float, int>> m_moves;
+    std::vector<Worth> m_worth[kChoices];
     State              m_start;
     size_t             m_pass = 0;
     int                m_depth = 0;
