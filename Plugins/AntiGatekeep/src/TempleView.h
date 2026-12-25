@@ -87,9 +87,13 @@ inline ImVec4 WhyColor(Why why) {
         case Why::Block:    return ImVec4(1.00f, 0.55f, 0.25f, 1.f);
         case Why::Bait:
         case Why::SpyFight: return ImVec4(0.45f, 0.75f, 1.00f, 1.f);
+        case Why::Sacrifice: return ImVec4(0.95f, 0.95f, 0.95f, 1.f);
         default:            return ImVec4(0.65f, 0.65f, 0.68f, 1.f);
     }
 }
+
+inline constexpr ImVec4 kRisk{ 1.00f, 0.42f, 0.55f, 1.f };     // can destabilize, and is needed
+inline constexpr ImVec4 kSpare{ 0.95f, 0.95f, 0.95f, 1.f };    // can destabilize or be sacrificed
 
 inline constexpr ImVec4 kShield{ 0.35f, 0.95f, 0.95f, 1.f };   // rooms to protect with a medallion
 
@@ -104,6 +108,7 @@ inline const char* WhyText(Why why) {
         case Why::KeepSpy:  return "leave: would fight your tier 1 Spymaster";
         case Why::SpyDone:  return "leave: your Spymaster is tier 3";
         case Why::NoPlace:  return "leave: no good tile";
+        case Why::Sacrifice: return "sacrifice the room there";
     }
     return "";
 }
@@ -126,13 +131,27 @@ inline void TextAt(ImDrawList* dl, const ImVec2& center, float size, ImU32 color
     dl->AddText(ImGui::GetFont(), size, at, color, text);
 }
 
+// A dashed outline: a tile that can destabilize.
+inline void Dashed(ImDrawList* dl, const std::array<ImVec2, 4>& p, const ImVec4& color, float alpha, float thick) {
+    constexpr int kDashes = 4;
+    for (size_t i = 0; i < p.size(); ++i) {
+        const ImVec2 a = p[i], b = p[(i + 1) % p.size()];
+        for (int d = 0; d < kDashes; ++d) {
+            const float from = (d + 0.2f) / kDashes, to = (d + 0.8f) / kDashes;
+            const ImVec2 x(a.x + (b.x - a.x) * from, a.y + (b.y - a.y) * from), y(a.x + (b.x - a.x) * to, a.y + (b.y - a.y) * to);
+            dl->AddLine(x, y, IM_COL32(0, 0, 0, static_cast<int>(160.f * alpha)), thick + 2.f);
+            dl->AddLine(x, y, Tint(color, alpha), thick);
+        }
+    }
+}
+
 inline std::string PhaseText(const Plan& plan) {
     switch (plan.Now) {
         case Phase::FindArchitect: return "I can't see the Architect on the grid";
         case Phase::MoveArchitect: return "Step 1: move the Architect to the purple tile";
         case Phase::KillArchitect: return "Step 1: the purple tile is his only free spot";
-        case Phase::BuildSnake:    return "Step 2: build the snake to the Architect";
-        case Phase::SnakeDone:     return "Snake finished: don't kill the Architect";
+        case Phase::BuildSnake:    return plan.Guide ? "Step 2: build the snake to the Architect" : "Build your layout";
+        case Phase::SnakeDone:     return plan.Guide ? "Snake finished: don't kill the Architect" : "Your layout is finished";
     }
     return "";
 }
@@ -148,7 +167,7 @@ inline std::string AdviceText(const Plan& plan) {
             return "Don't kill him yet. He could still move to the small orange tiles.";
         case Phase::BuildSnake:
             if (!plan.MustFall.empty()) return "The red crossed tiles are in the way. Wait until they fall.";
-            return "Don't kill the Architect any more.";
+            return plan.Goal < 0 ? "Your layout has no Architect, so he can stay where he is." : "Don't kill the Architect any more.";
         case Phase::SnakeDone:
             return plan.BaitCount < 9 ? "Add bait: keep at least 9 spare rooms." : "Keep the bait topped up.";
         default: return "";
@@ -168,16 +187,16 @@ inline void Highlight(ImDrawList* dl, const Lattice& grid, int cell, float time)
 
 // The game's grid is under this: only what to do is drawn, so the rooms stay readable. While `focus`
 // names tiles, they stand out and everything else fades.
-inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, const Pictures& pictures, const std::vector<int>& focus, float time) {
+inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, const Pictures& pictures, const std::vector<int>& focus, float time, bool markLoose) {
     const float tile = std::hypot(grid.ColStep.x, grid.ColStep.y);
     const float pulse = 0.5f + 0.5f * std::sin(time * 4.f);
     const auto strength = [&](int cell) { return focus.empty() || Contains(focus, cell) ? 1.f : 0.25f; };
     const auto ink = [](int r, int g, int b, float alpha) { return IM_COL32(r, g, b, static_cast<int>(alpha)); };
     if (plan.Now == Phase::MoveArchitect || plan.Now == Phase::KillArchitect) {
         const ImVec4 purple(0.80f, 0.45f, 1.00f, 1.f);
-        const float a = strength(Temple::kGoal);
-        Quad(dl, grid.Corners(Temple::kGoal, 0.86f), Tint(purple, 0.18f * a), Tint(purple, 0.95f * a), 3.f);
-        const ImVec2 at = grid.Center(Temple::kGoal);
+        const float a = strength(plan.Goal);
+        Quad(dl, grid.Corners(plan.Goal, 0.86f), Tint(purple, 0.18f * a), Tint(purple, 0.95f * a), 3.f);
+        const ImVec2 at = grid.Center(plan.Goal);
         if (pictures.Has(Room::Architect)) pictures.Draw(dl, Room::Architect, at, tile * 0.75f, 0.55f * a);
         if (a == 1.f) TextAt(dl, ImVec2(at.x, at.y + tile * 0.30f), tile * 0.24f, Tint(purple, 1.f), "Architect");
         for (const int c : plan.OpenSpots) Quad(dl, grid.Corners(c, 0.55f), 0, Tint(WhyColor(Why::Block), 0.55f * strength(c)), 1.5f);
@@ -188,6 +207,10 @@ inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, co
         Quad(dl, p, 0, ink(255, 80, 80, 190.f * a), 2.f);
         dl->AddLine(p[0], p[2], ink(255, 80, 80, 130.f * a), 2.f);
         dl->AddLine(p[1], p[3], ink(255, 80, 80, 130.f * a), 2.f);
+    }
+    if (markLoose) {
+        for (const int c : plan.AtRisk) Dashed(dl, grid.Corners(c, 0.92f), kRisk, strength(c), 3.f);
+        for (const int c : plan.Spare) Dashed(dl, grid.Corners(c, 0.92f), kSpare, strength(c), 2.f);
     }
     int number = 0;
     for (const auto& m : plan.Moves) {
@@ -223,7 +246,7 @@ inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, co
 
 // The small copy: the rooms there are, the snake to come (dim), and the numbered cards.
 inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& board, const Temple::Planner& planner, const Plan& plan,
-                           const Pictures& pictures) {
+                           const Pictures& pictures, bool markLoose) {
     const float tile = std::hypot(grid.ColStep.x, grid.ColStep.y);
     for (int c = 0; c < Temple::kCells; ++c) {
         const Room have = board[c].Kind, want = planner.Wanted(c);
@@ -250,8 +273,12 @@ inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& boa
             TextAt(dl, ImVec2(at.x + tile * 0.30f, at.y + tile * 0.22f), tile * 0.32f, IM_COL32(255, 235, 170, 255), board[c].Tier == 2 ? "II" : board[c].Tier == 3 ? "III" : "IV");
         }
     }
-    if (plan.Architect != Temple::kGoal) Quad(dl, grid.Corners(Temple::kGoal, 0.92f), 0, IM_COL32(205, 115, 255, 255), 2.f);
+    if (plan.Goal >= 0 && plan.Architect != plan.Goal) Quad(dl, grid.Corners(plan.Goal, 0.92f), 0, IM_COL32(205, 115, 255, 255), 2.f);
     for (const int c : plan.MustFall) Quad(dl, grid.Corners(c, 0.92f), 0, IM_COL32(255, 80, 80, 230), 2.f);
+    if (markLoose) {
+        for (const int c : plan.AtRisk) Dashed(dl, grid.Corners(c, 0.86f), kRisk, 1.f, 1.5f);
+        for (const int c : plan.Spare) Dashed(dl, grid.Corners(c, 0.86f), kSpare, 1.f, 1.5f);
+    }
     int number = 0;
     for (const auto& m : plan.Moves) {
         if (m.Where < 0) continue;
@@ -279,7 +306,7 @@ inline void DrawCards(const Board& after, const Plan& plan, const Pictures& pict
     int number = 0;
     for (const auto& m : plan.Moves) {
         lines.push_back({ m.Where < 0 ? "-" : std::to_string(++number), m.Kind, nameOf(m.Kind),
-                          std::string(WhyText(m.Reason)) + (m.Medallion ? ", from your medallion" : ""), WhyColor(m.Reason), m.Where, m.Open });
+                          std::string(m.Kind == Room::Sacrifice && m.Where < 0 ? "leave: no spare room to give up" : WhyText(m.Reason)) + (m.Medallion ? ", from your medallion" : ""), WhyColor(m.Reason), m.Where, m.Open });
     }
     if (lines.empty()) ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "No room cards to place");
     for (const int c : plan.Protect) lines.push_back({ "+", after[c].Kind, nameOf(after[c].Kind), "protect it with Juatalotli's Medallion", kShield, c });
@@ -307,21 +334,35 @@ inline void DrawCards(const Board& after, const Plan& plan, const Pictures& pict
 // The contents of the plan's window. `focus`: the tiles to highlight now. Returns those the mouse asks for.
 // The small copy is on the left, the cards on the right.
 inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& planner, const Plan& plan, const Pictures& pictures,
-                                   const std::vector<int>& focus, float time, bool withBoard) {
+                                   const std::vector<int>& focus, float time, bool withBoard, bool markLoose) {
     std::vector<int> pointed;
     ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "%s", PhaseText(plan).c_str());
-    if (PointedAt() && plan.Now < Phase::BuildSnake) pointed = { Temple::kGoal };
+    if (PointedAt() && plan.Now < Phase::BuildSnake) pointed = { plan.Goal };
     const float width = ImGui::GetFontSize() * 23.f;
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width * (withBoard ? 1.8f : 1.f));
     ImGui::TextUnformatted(AdviceText(plan).c_str());
     ImGui::PopTextWrapPos();
     if (PointedAt()) pointed = !plan.MustFall.empty() ? plan.MustFall : plan.OpenSpots;
-    ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "Snake %d/%d", plan.ChainDone, plan.ChainSize);
-    ImGui::SameLine();
-    const int loose = static_cast<int>(plan.LooseSnake.size());
-    ImGui::TextColored(loose > plan.LooseBait ? ImVec4(1.f, 0.45f, 0.40f, 1.f) : ImVec4(0.65f, 0.65f, 0.70f, 1.f),
-                       "  Can fall next: %d spare, %d snake", plan.LooseBait, loose);
-    if (PointedAt()) pointed = plan.LooseSnake;
+    const ImVec4 grey(0.65f, 0.65f, 0.70f, 1.f);
+    ImGui::TextColored(grey, plan.Guide ? "Snake %d/%d" : "Rooms %d/%d", plan.ChainDone, plan.ChainSize);
+    if (markLoose) {
+        ImGui::TextColored(grey, "Can destabilize:");
+        ImGui::SameLine();
+        ImGui::TextColored(plan.AtRisk.empty() ? grey : kRisk, "%d needed", static_cast<int>(plan.AtRisk.size()));
+        if (PointedAt()) pointed = plan.AtRisk;
+        ImGui::SameLine();
+        ImGui::TextColored(kSpare, "%d spare", static_cast<int>(plan.Spare.size()));
+        if (PointedAt()) pointed = plan.Spare;
+        if (!plan.Spare.empty()) {
+            const Temple::Tile& best = board[plan.Spare.front()];
+            const auto& info = Temple::Info(best.Kind);
+            const char* name = info.Tiers[static_cast<size_t>(std::clamp(best.Tier, 1, 4) - 1)];
+            ImGui::TextColored(kSpare, "Safe to sacrifice: the spare ones, best is %s", name ? name : info.Name);
+            if (PointedAt()) pointed = { plan.Spare.front() };
+        } else {
+            ImGui::TextColored(grey, "Safe to sacrifice: nothing yet");
+        }
+    }
     if (withBoard) {
         const float half = width / 20.f;                    // half of a tile's diagonal
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -331,7 +372,7 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
         grid.RowStep = ImVec2(-half, half);
         grid.Valid = true;
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        DrawSmallBoard(dl, grid, board, planner, plan, pictures);
+        DrawSmallBoard(dl, grid, board, planner, plan, pictures, markLoose);
         for (const int c : focus) Highlight(dl, grid, c, time);
         ImGui::Dummy(ImVec2(width, half * 18.2f));
         ImGui::SameLine();

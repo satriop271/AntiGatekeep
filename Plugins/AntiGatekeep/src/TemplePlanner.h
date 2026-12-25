@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,7 +23,9 @@ namespace Temple {
 enum class Room : uint8_t {
     Empty, Path, Garrison, Commander, Armoury, Smithy, Generator, Spymaster, Legion, Synthflesh,
     Surgeon, Transcendent, Alchemy, Thaumaturge, Golem, Corruption, Sacrificial, Vault,
-    Architect, Restricted, Unknown, Count
+    Architect, Restricted, Unknown,
+    Sacrifice,                      // the Sacrifice Room card: takes a room away and raises the Sacrificial Chamber
+    Count
 };
 
 struct RoomInfo {
@@ -54,6 +57,7 @@ inline const RoomInfo& Info(Room room) {
         { "Architect", "ARCH", { "Architect's Chamber" } },
         { "Restricted room", "Restr", {} },
         { "Unknown room", "?", {} },
+        { "Sacrifice Room", "Sacr", { "Sacrifice Room" } },
     } };
     return kInfo[static_cast<size_t>(room)];
 }
@@ -70,7 +74,7 @@ inline std::string CellName(int cell) {
 }
 
 inline constexpr int kEntrance = Cell("E9");
-inline constexpr int kGoal     = Cell("F4");   // where the Architect has to stand
+inline constexpr int kGoal     = Cell("F4");   // where the Architect has to stand in the guide's snakes
 
 inline std::vector<int> Neighbours(int cell) {
     std::vector<int> out;
@@ -147,9 +151,10 @@ inline bool TakesOnlyOne(Room target, Room source) {
            (target == Room::Legion && source == Room::Spymaster);
 }
 
-// A Garrison beside a Spymaster turns into a Legion Barracks, so either stands for the other.
+// A Garrison beside a Spymaster turns into a Legion Barracks, beside a Synthflesh Lab into a
+// Transcendent Barracks, so each stands for the others.
 inline bool SameRoom(Room have, Room want) {
-    const auto plain = [](Room r) { return r == Room::Legion ? Room::Garrison : r; };
+    const auto plain = [](Room r) { return r == Room::Legion || r == Room::Transcendent ? Room::Garrison : r; };
     return plain(have) == plain(want);
 }
 
@@ -195,7 +200,7 @@ inline bool CanPlace(const Board& board, const std::array<bool, kCells>& reachab
     return false;
 }
 
-enum class Goal : int { Lock = 0, Full = 1 };
+enum class Goal : int { Lock = 0, Full = 1, Own = 2 };      // Own: read from a simulator link
 
 struct Step {
     int  Where;
@@ -251,6 +256,87 @@ inline const std::vector<int>& Road() {
     return kRoad;
 }
 
+// What to build: the rooms in the order to place them, each hanging on an earlier one.
+struct Layout {
+    static constexpr int kFromEntrance = -1, kLoose = -2;
+
+    std::vector<Step> Steps;
+    std::vector<int>  Parent;       // for each step the one it hangs on, or one of the two above
+    int               Goal = -1;    // the Architect's tile, -1: anywhere
+    int               LeadsToGoal = kLoose; // the step beside him that the way to him goes through
+    bool              Guide = false;        // one of the guide's snakes, not a layout of the user's
+};
+
+inline Layout GuideLayout(Goal goal) {
+    Layout out{ Chain(goal), {}, kGoal, 0, true };
+    for (size_t i = 0; i < out.Steps.size(); ++i) out.Parent.push_back(static_cast<int>(i) - 1);
+    out.LeadsToGoal = static_cast<int>(out.Steps.size()) - 1;
+    return out;
+}
+
+// A layout from a tree of rooms: followed from the entrance, nearest rooms first.
+inline Layout LayoutOf(const Board& board) {
+    Layout out;
+    std::array<int, kCells> order{};
+    order.fill(Layout::kLoose);
+    order[kEntrance] = Layout::kFromEntrance;
+    std::vector<int> queue{ kEntrance };
+    for (int c = 0; c < kCells; ++c) if (board[c].Kind == Room::Architect) out.Goal = c;
+    const auto add = [&](int cell, int parent) {
+        order[cell] = static_cast<int>(out.Steps.size());
+        out.Steps.push_back({ cell, board[cell].Kind });
+        out.Parent.push_back(parent);
+    };
+    const auto wanted = [&](int c) { return board[c].Kind != Room::Empty && c != out.Goal && c != kEntrance; };
+    for (size_t i = 0; i < queue.size(); ++i) {
+        for (const int n : Neighbours(queue[i])) {
+            if (n == out.Goal && queue[i] != kEntrance) out.LeadsToGoal = order[queue[i]];
+            if (!wanted(n) || order[n] != Layout::kLoose || !Linked(board[queue[i]].Kind, board[n].Kind)) continue;
+            add(n, order[queue[i]]);
+            queue.push_back(n);
+        }
+    }
+    for (int c = 0; c < kCells; ++c) if (wanted(c) && order[c] == Layout::kLoose) add(c, Layout::kLoose);
+    return out;
+}
+
+// Reads a link of the temple simulator (sulozor.github.io/#/atziri-temple?t=...). The part after "t="
+// is base64url: one byte of flags, then one byte per tile from A1 on, the room in the upper five bits
+// and the tier in the lower three. False when there is no layout in the text.
+inline bool ReadLink(const std::string& text, Board& board) {
+    size_t at = text.find("?t=");
+    if (at == std::string::npos) at = text.find("&t=");
+    if (at == std::string::npos) return false;
+    std::vector<int> bytes;
+    int bits = 0, held = 0;
+    for (size_t i = at + 3; i < text.size() && bytes.size() <= static_cast<size_t>(kCells); ++i) {
+        const char c = text[i];
+        const int value = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
+                        : c == '-' || c == '+' ? 62 : c == '_' || c == '/' ? 63 : -1;
+        if (value < 0) break;
+        bits = (bits << 6 | value) & 0xFFFF;
+        held += 6;
+        if (held >= 8) { held -= 8; bytes.push_back(bits >> held & 0xFF); }
+    }
+    bytes.resize(static_cast<size_t>(kCells) + 1, 0);    // the simulator takes missing tiles as empty too
+    static constexpr Room kRooms[] = {
+        Room::Empty, Room::Path, Room::Garrison, Room::Transcendent, Room::Legion, Room::Commander, Room::Armoury, Room::Smithy,
+        Room::Generator, Room::Spymaster, Room::Synthflesh, Room::Surgeon, Room::Golem, Room::Alchemy, Room::Thaumaturge,
+        Room::Corruption, Room::Sacrificial, Room::Empty, Room::Vault, Room::Architect, Room::Empty,
+    };
+    Board read{};
+    int rooms = 0;
+    for (int c = 0; c < kCells; ++c) {
+        const size_t room = static_cast<size_t>(bytes[static_cast<size_t>(c) + 1] >> 3);
+        if (room < std::size(kRooms)) read[c] = { kRooms[room], (bytes[static_cast<size_t>(c) + 1] & 7) + 1 };
+        if (c != kEntrance && read[c].Kind != Room::Empty && read[c].Kind != Room::Architect) ++rooms;
+    }
+    read[kEntrance] = { Room::Path, 1 };
+    if (!rooms) return false;
+    board = read;
+    return true;
+}
+
 inline int FindArchitect(const Board& board) {
     for (int c = 0; c < kCells; ++c) if (board[c].Kind == Room::Architect) return c;
     return -1;
@@ -279,6 +365,7 @@ enum class Why : uint8_t {
     NoPlace,        // no tile helps: leave the card
     KeepSpy,        // would fight the snake's Spymaster while that is still tier 1
     SpyDone,        // the snake's Spymaster is tier 3 already
+    Sacrifice,      // the room to give up for the Sacrifice Room card
 };
 
 struct Move {
@@ -302,6 +389,8 @@ enum class Phase : uint8_t { FindArchitect, MoveArchitect, KillArchitect, BuildS
 struct Plan {
     Phase             Now = Phase::FindArchitect;
     int               Architect = -1;
+    int               Goal = -1;    // where he has to stand, -1: anywhere
+    bool              Guide = true; // the guide's snake, not a layout of the user's
     bool              ArchitectReachable = false;
     std::vector<int>  OpenSpots;    // free spots of his besides F4, after the moves
     std::vector<int>  MustFall;     // tiles that have to go before he can stand on F4, or before the snake fits
@@ -312,11 +401,16 @@ struct Plan {
     std::vector<int>  LooseSnake;   // pieces of the snake that can fall when the temple closes
     int               LooseBait = 0;    // spare tiles that can fall instead
     std::vector<int>  Protect;      // the rooms to use the protecting medallions on
+    // As the temple is now, before the cards are placed: what can destabilize, since nothing hangs on it.
+    std::vector<int>  AtRisk;       // needed for the plan
+    std::vector<int>  Spare;        // not needed: these can be sacrificed, best first
 };
 
 class Planner {
 public:
-    Planner(const Board& board, Goal goal) : m_board(board), m_chain(Chain(goal)) {
+    Planner(const Board& board, Goal goal) : Planner(board, GuideLayout(goal)) {}
+
+    Planner(const Board& board, Layout layout) : m_board(board), m_layout(std::move(layout)), m_chain(m_layout.Steps), m_goal(m_layout.Goal) {
         m_want.fill(Room::Empty);
         m_order.fill(-1);
         for (size_t i = 0; i < m_chain.size(); ++i) {
@@ -324,8 +418,10 @@ public:
             m_order[m_chain[i].Where] = static_cast<int>(i);
         }
         m_road.fill(false);
-        for (const int c : Road()) m_road[c] = true;
+        if (m_goal == kGoal) for (const int c : Road()) m_road[c] = true;     // it only works for that tile
     }
+    Planner(const Planner&) = delete;                    // m_chain points into m_layout
+    Planner& operator=(const Planner&) = delete;
 
     // Rooms from medallions are used like cards, but only where they make the snake longer: they are
     // kept otherwise. Their numbers in Move::Card go on after the cards'.
@@ -334,13 +430,17 @@ public:
         for (const Room room : held.Rooms) cards.push_back({ room });
         Plan plan;
         plan.Architect = FindArchitect(m_board);
-        m_moving = plan.Architect != kGoal;
+        plan.Goal = m_goal;
+        plan.Guide = m_layout.Guide;
+        m_moving = m_goal >= 0 && plan.Architect != m_goal;
         m_architect = plan.Architect;
+        FindSpare(plan);
 
         std::vector<bool> used(cards.size(), false);
         for (size_t round = 0; round < cards.size(); ++round) {
             m_reachable = Reachable(m_board);
             m_toArchitect = m_architect < 0 ? 0 : Nearest(m_architect);
+            FindDetour();
             Move best;
             int bestScore = 0;
             for (size_t i = 0; i < cards.size(); ++i) {
@@ -364,6 +464,12 @@ public:
             plan.Moves.push_back(best);
         }
         for (size_t i = 0; i < dealt; ++i) {
+            if (used[i] || cards[i].Kind != Room::Sacrifice || plan.Spare.empty()) continue;
+            used[i] = true;
+            plan.Moves.push_back({ static_cast<int>(i), Room::Sacrifice, plan.Spare.front(), Why::Sacrifice });
+            break;                                       // one at a time: what hangs loose changes with it
+        }
+        for (size_t i = 0; i < dealt; ++i) {
             if (!used[i]) plan.Moves.push_back({ static_cast<int>(i), cards[i].Kind, -1, LeaveReason(cards[i].Kind), cards[i].Open });
         }
         Describe(plan);
@@ -376,26 +482,28 @@ public:
     int  Order(int cell) const { return m_order[cell]; }
 
 private:
+    static constexpr int kNoWay = 99;
     static constexpr int kGrows = 2500;      // scores from here on join on to the snake
 
-    // F4 and everything around it stays clear until he is there; after that only his four sides, where
+    // The Architect's tile and everything around it stays clear until he is there; after that only his four sides, where
     // any tile would join him and give the snake a second way in.
     bool KeepClear(int cell) const {
-        const int dx = std::abs(Col(cell) - Col(kGoal)), dy = std::abs(Row(cell) - Row(kGoal));
+        if (m_goal < 0) return false;
+        const int dx = std::abs(Col(cell) - Col(m_goal)), dy = std::abs(Row(cell) - Row(m_goal));
         if (m_moving) return dx <= 1 && dy <= 1;
         return dx + dy <= 1;
     }
 
     int Score(const Card& card, int cell, Why& why) const {
         const Room room = card.Kind;
-        if (room == Room::Empty || room == Room::Unknown || room == Room::Architect || room == Room::Restricted) return 0;
+        if (room == Room::Empty || room == Room::Unknown || room == Room::Architect || room == Room::Restricted || room == Room::Sacrifice) return 0;
         if (!CanPlace(m_board, m_reachable, card, cell)) return 0;
 
         if (m_want[cell] != Room::Empty && SameRoom(room, m_want[cell]) && Leads(room, card.Open, m_order[cell]) && !(m_moving && KeepClear(cell))) {
             why = Why::Chain;
             const int at = m_order[cell];
             // Next to a piece of the chain that stands already, it makes that piece longer.
-            const bool grows = (at > 0 && Stands(at - 1)) || at == 0 || (at + 1 < static_cast<int>(m_chain.size()) && Stands(at + 1));
+            const bool grows = ParentStands(at) || AnyChild(at, [&](int child) { return Stands(child); });
             return (grows ? kGrows + kCells : 2000) - at;
         }
         if (KeepClear(cell)) return 0;
@@ -406,6 +514,10 @@ private:
                 const int along = RoadEnds(cell, card.Open);
                 if (along == 2) { why = Why::Road; return 1500 + RoadRank(cell) + (card.Open == kAllSides ? 0 : 1); }
             }
+        }
+        if (room == Room::Path && OnDetour(cell, card.Open)) {
+            why = Why::Road;
+            return 1450 + (card.Open == kAllSides ? 1 : 0);
         }
         if (m_moving && m_architect >= 0 && !m_reachable[m_architect] && room == Room::Path &&
             Distance(cell, m_architect) < m_toArchitect && OpensTowards(cell, card.Open, m_architect)) {
@@ -440,13 +552,27 @@ private:
         return SameRoom(m_board[s.Where].Kind, s.Want) && Leads(s.Want, m_board[s.Where].Open, order);
     }
 
-    // A path in the snake has to be open to the piece before it and the piece after it.
+    int Parent(int order) const { return m_layout.Parent[static_cast<size_t>(order)]; }
+    int Where(int order) const { return m_chain[static_cast<size_t>(order)].Where; }
+
+    bool ParentStands(int order) const {
+        const int parent = Parent(order);
+        return parent == Layout::kFromEntrance || (parent >= 0 && Stands(parent));
+    }
+
+    template <typename Test>
+    bool AnyChild(int order, Test test) const {
+        for (int i = order + 1; i < static_cast<int>(m_chain.size()); ++i) if (Parent(i) == order && test(i)) return true;
+        return false;
+    }
+
+    // A path in the snake has to be open to the piece before it and the pieces after it.
     bool Leads(Room room, Sides open, int order) const {
         if (room != Room::Path) return true;
-        const int here = m_chain[static_cast<size_t>(order)].Where;
-        const int before = order > 0 ? m_chain[static_cast<size_t>(order) - 1].Where : kEntrance;
-        const int after = order + 1 < static_cast<int>(m_chain.size()) ? m_chain[static_cast<size_t>(order) + 1].Where : kGoal;
-        return (open & SideTo(here, before)) && (open & SideTo(here, after));
+        const int here = Where(order), parent = Parent(order);
+        if (parent != Layout::kLoose && !(open & SideTo(here, parent < 0 ? kEntrance : Where(parent)))) return false;
+        if (m_layout.LeadsToGoal == order && !(open & SideTo(here, m_goal))) return false;
+        return !AnyChild(order, [&](int child) { return !(open & SideTo(here, Where(child))); });
     }
 
     // How many of the road's two directions this shape is open to on this tile.
@@ -460,6 +586,52 @@ private:
     // Whether the shape has an exit that leads closer to a tile.
     static bool OpensTowards(int cell, Sides open, int to) {
         for (const int n : Neighbours(cell)) if ((open & SideTo(cell, n)) && Distance(n, to) < Distance(cell, to)) return true;
+        return false;
+    }
+
+    // A room of the user's layout may fit there and still not join: a Smithy, for one, takes a single
+    // Golem Works, so a row of both needs a path beside it. This finds the shortest way for such a path:
+    // the steps from each tile to the first room that waits for one.
+    void FindDetour() {
+        m_detour.fill(kNoWay);
+        m_detourStart = kNoWay;
+        if (m_layout.Guide) return;                      // the guide has its road
+        for (int i = 0; i < static_cast<int>(m_chain.size()); ++i) {
+            const int to = Where(i);
+            if (m_board[to].Kind != Room::Empty || (m_moving && KeepClear(to)) || !ParentStands(i)) continue;
+            if (CanPlace(m_board, m_reachable, { m_want[to] }, to)) continue;
+            // Rather over tiles that stay empty; else over later rooms' tiles, where it has to fall again.
+            if (DetourTo(to, false) || DetourTo(to, true)) return;
+        }
+        m_detour.fill(kNoWay);
+    }
+
+    bool DetourTo(int to, bool overRooms) {
+        std::vector<int> queue{ to };
+        m_detour.fill(kNoWay);
+        m_detour[to] = 0;
+        for (size_t q = 0; q < queue.size(); ++q) {
+            for (const int n : Neighbours(queue[q])) {
+                if (m_detour[n] != kNoWay || m_board[n].Kind != Room::Empty || KeepClear(n)) continue;
+                if (m_want[n] != Room::Empty && m_want[n] != Room::Path && !overRooms) continue;
+                m_detour[n] = m_detour[queue[q]] + 1;
+                if (CanPlace(m_board, m_reachable, { Room::Path }, n)) m_detourStart = (std::min)(m_detourStart, m_detour[n]);
+                queue.push_back(n);
+            }
+        }
+        return m_detourStart != kNoWay;
+    }
+
+    bool OnDetour(int cell, Sides open) const {
+        if (m_detourStart == kNoWay || m_detour[cell] != m_detourStart) return false;
+        for (const int n : Neighbours(cell)) if ((open & SideTo(cell, n)) && m_detour[n] < m_detour[cell]) return true;
+        return false;
+    }
+
+    // Whether the detour goes on from this path.
+    bool LeadsToDetour(int cell) const {
+        if (m_detourStart == kNoWay) return false;
+        for (const int n : Neighbours(cell)) if (m_detour[n] == m_detourStart && (m_board[cell].Open & SideTo(cell, n))) return true;
         return false;
     }
 
@@ -505,9 +677,9 @@ private:
 
     int Closes(int cell) const {
         Board after = m_board;
-        const auto open = [](const Board& b) {
+        const auto open = [&](const Board& b) {
             const auto spots = ArchitectSpots(b);
-            return static_cast<int>(std::count_if(spots.begin(), spots.end(), [](int c) { return c != kGoal; }));
+            return static_cast<int>(std::count_if(spots.begin(), spots.end(), [&](int c) { return c != m_goal; }));
         };
         const int before = open(after);
         after[cell] = { Room::Path, 1 };
@@ -519,7 +691,7 @@ private:
         const auto spots = ArchitectSpots(m_board);
         int gain = 0;
         for (const int spot : spots) {
-            if (spot == kGoal) continue;
+            if (spot == m_goal) continue;
             if (Distance(cell, spot) < Nearest(spot)) gain = (std::max)(gain, 30 - Distance(cell, spot));
         }
         return gain;
@@ -543,21 +715,20 @@ private:
     // The board with the whole snake on it, without the road, which goes away on its own.
     Board Finished() const {
         Board b = m_board;
-        for (const int c : Road()) if (b[c].Kind == Room::Path && m_want[c] != Room::Path) b[c] = {};
+        for (int c = 0; c < kCells; ++c) if (m_road[c] && b[c].Kind == Room::Path && m_want[c] != Room::Path) b[c] = {};
         for (const auto& s : m_chain) b[s.Where] = { s.Want, 1 };
-        if (!m_moving) b[kGoal] = { Room::Architect, 1 };
+        if (!m_moving && m_goal >= 0) b[m_goal] = { Room::Architect, 1 };
         return b;
     }
 
     // Links of the snake that have another way around them.
     int WeakLinks(const Board& b) const {
         int weak = 0;
-        int previous = kEntrance;
-        for (const auto& s : m_chain) {
-            if (JoinedWithout(b, previous, s.Where)) ++weak;
-            previous = s.Where;
+        for (int i = 0; i < static_cast<int>(m_chain.size()); ++i) {
+            const int parent = Parent(i);
+            if (parent != Layout::kLoose && JoinedWithout(b, parent < 0 ? kEntrance : Where(parent), Where(i))) ++weak;
         }
-        if (!m_moving && JoinedWithout(b, previous, kGoal)) ++weak;
+        if (!m_moving && m_layout.LeadsToGoal >= 0 && JoinedWithout(b, Where(m_layout.LeadsToGoal), m_goal)) ++weak;
         return weak;
     }
 
@@ -586,12 +757,38 @@ private:
         return mine.Tier >= 3 ? Why::SpyDone : Why::KeepSpy;
     }
 
-    // Closing the temple takes rooms that hang loose: those whose loss cuts nothing else off. The
-    // snake's far end is one until it reaches the Architect, so that is what a medallion protects.
+    // Closing the temple takes rooms that hang loose: those whose loss cuts nothing else off.
+    bool Loose(int cell) const {
+        const Room kind = m_board[cell].Kind;
+        if (kind == Room::Empty || kind == Room::Architect || kind == Room::Restricted || cell == kEntrance) return false;
+        return !m_reachable[cell] || !CutsOff(cell);
+    }
+
+    bool InPlace(int cell) const { return m_want[cell] != Room::Empty && Stands(m_order[cell]); }
+
+    void FindSpare(Plan& plan) {
+        m_reachable = Reachable(m_board);
+        m_toArchitect = m_architect < 0 ? 0 : Nearest(m_architect);
+        FindDetour();
+        const auto inTheWay = [&](int c) { return m_moving ? Distance(c, m_goal) <= 1 : m_want[c] != Room::Empty || KeepClear(c); };
+        for (int c = 0; c < kCells; ++c) {
+            if (!Loose(c)) continue;
+            // The road's end, and the way to the Architect as far as it goes.
+            const bool road = m_board[c].Kind == Room::Path && m_road[c] && RoadHelps(c);
+            const bool way = m_moving && m_architect >= 0 && m_reachable[c] && !m_reachable[m_architect] && Distance(c, m_architect) == m_toArchitect;
+            (InPlace(c) || (m_board[c].Kind == Room::Path && LeadsToDetour(c)) || ((road || way) && !inTheWay(c)) ? plan.AtRisk : plan.Spare).push_back(c);
+        }
+        // First what stands in the way, then paths, then the lowest tier.
+        const auto worth = [&](int c) { return inTheWay(c) ? 0 : m_board[c].Kind == Room::Path ? 1 : 1 + m_board[c].Tier; };
+        std::stable_sort(plan.Spare.begin(), plan.Spare.end(), [&](int a, int b) { return worth(a) < worth(b); });
+    }
+
+    // After the cards. The snake's far end is loose until it reaches the Architect, so that is what a
+    // medallion protects.
     void FindLoose(Plan& plan, int medallions) const {
         for (int c = 0; c < kCells; ++c) {
-            if (!m_reachable[c] || c == kEntrance || m_board[c].Kind == Room::Architect || CutsOff(c)) continue;
-            if (m_want[c] != Room::Empty && Stands(m_order[c])) plan.LooseSnake.push_back(c);
+            if (!m_reachable[c] || !Loose(c)) continue;
+            if (InPlace(c)) plan.LooseSnake.push_back(c);
             else ++plan.LooseBait;
         }
         if (plan.Now != Phase::BuildSnake) return;
@@ -604,7 +801,7 @@ private:
 
     int StandsBefore(int cell) const {
         int count = 0;
-        for (int i = m_order[cell] - 1; i >= 0 && Stands(i); --i) ++count;
+        for (int i = Parent(m_order[cell]); i >= 0 && Stands(i); i = Parent(i)) ++count;
         return count;
     }
 
@@ -623,9 +820,8 @@ private:
         for (int c = 0; c < kCells; ++c) {
             const Room kind = m_board[c].Kind;
             if (kind == Room::Empty || kind == Room::Architect || c == kEntrance) continue;
-            const bool inChain = m_want[c] != Room::Empty && Stands(m_order[c]);
-            if (inChain) continue;
-            if (m_moving ? Distance(c, kGoal) <= 1 : (m_want[c] != Room::Empty || KeepClear(c))) plan.MustFall.push_back(c);
+            if (InPlace(c)) continue;
+            if (m_moving ? Distance(c, m_goal) <= 1 : (m_want[c] != Room::Empty || KeepClear(c))) plan.MustFall.push_back(c);
             if (m_reachable[c]) ++plan.BaitCount;
         }
         if (plan.Architect < 0) return;
@@ -635,17 +831,21 @@ private:
             plan.Now = done ? Phase::SnakeDone : Phase::BuildSnake;
             return;
         }
-        for (const int c : ArchitectSpots(m_board)) if (c != kGoal) plan.OpenSpots.push_back(c);
+        for (const int c : ArchitectSpots(m_board)) if (c != m_goal) plan.OpenSpots.push_back(c);
         const bool ready = plan.OpenSpots.empty() && plan.MustFall.empty();
         plan.Now = ready ? Phase::KillArchitect : Phase::MoveArchitect;
     }
 
     Board                    m_board;
+    Layout                   m_layout;
     const std::vector<Step>& m_chain;
+    int                      m_goal = -1;
     std::array<Room, kCells> m_want{};
     std::array<int, kCells>  m_order{};
     std::array<bool, kCells> m_road{};
     std::array<bool, kCells> m_reachable{};
+    std::array<int, kCells>  m_detour{};
+    int                      m_detourStart = kNoWay;
     int                      m_architect = -1;
     int                      m_toArchitect = 0;
     bool                     m_moving = true;

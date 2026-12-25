@@ -32,7 +32,7 @@ inline Room RoomOfIcon(const std::string& picture) {
         { "Spymaster", Room::Spymaster },     { "Legion", Room::Legion },         { "Synthflesh", Room::Synthflesh },
         { "FleshSurgeon", Room::Surgeon },    { "Transcendent", Room::Transcendent }, { "Alchemy", Room::Alchemy },
         { "Thaumaturge", Room::Thaumaturge }, { "Golem", Room::Golem },           { "Corruption", Room::Corruption },
-        { "Sacrific", Room::Sacrificial },    { "Vault", Room::Vault },           { "Architect", Room::Architect },
+        { "SacrificeRoom", Room::Sacrifice }, { "Sacrific", Room::Sacrificial },    { "Vault", Room::Vault },           { "Architect", Room::Architect },
     };
     for (const auto& [name, room] : kIcons) if (picture.find(name, at) != std::string::npos) return room;
     return Room::Unknown;

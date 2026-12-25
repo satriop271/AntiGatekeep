@@ -1444,12 +1444,16 @@ private:
         const TempleReader::State& temple = m_temple.Update(*ctx());
         if (!temple.Open) return;
         const Temple::Medallions held = m_s.TempleUseMedallions ? temple.Held : Temple::Medallions{};
-        if (temple.Readable && (!m_templePlanner || m_templeGoal != m_s.TempleGoal || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != held)) {
+        if (temple.Readable && (!m_templePlanner || m_templeGoal != m_s.TempleGoal || m_templeLink != m_s.TempleLink || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != held)) {
             m_templeGoal = m_s.TempleGoal;
             m_templeBoard = temple.Tiles;
             m_templeCards = temple.Cards;
             m_templeHeld = held;
-            m_templePlanner.emplace(m_templeBoard, static_cast<Temple::Goal>(m_templeGoal));
+            m_templeLink = m_s.TempleLink;
+            Temple::Board own;
+            const auto goal = static_cast<Temple::Goal>(m_templeGoal);
+            if (goal == Temple::Goal::Own && Temple::ReadLink(m_templeLink, own)) m_templePlanner.emplace(m_templeBoard, Temple::LayoutOf(own));
+            else m_templePlanner.emplace(m_templeBoard, goal == Temple::Goal::Own ? Temple::Goal::Lock : goal);
             m_templePlan = m_templePlanner->Run(m_templeCards, m_templeHeld);
         }
         if (!m_templePictures.Image && !m_templePicturesTried) {
@@ -1463,9 +1467,10 @@ private:
             const int card = m_templeFocus.empty() ? m_temple.CardAt(ImGui::GetIO().MousePos) : -1;
             for (const auto& move : m_templePlan.Moves) if (card >= 0 && move.Card == card && move.Where >= 0) m_templeFocus = { move.Where };
             if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
-                TempleView::DrawOnGame(dl, temple.Grid, m_templePlan, m_templePictures, m_templeFocus, now);
+                TempleView::DrawOnGame(dl, temple.Grid, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleLoose);
             }
         }
+        if (!m_s.ShowTempleSteps) { m_templeFocus.clear(); return; }
 
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
         const bool onTitle = GrabTitle(m_templeTitle);
@@ -1482,7 +1487,7 @@ private:
             ImGui::SetWindowFontScale(m_s.TempleHudScale);
             ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Atziri's Temple");
             EndTitle(m_templeTitle, onTitle);
-            if (temple.Readable) m_templeFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleMap);
+            if (temple.Readable) m_templeFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleMap, m_s.ShowTempleLoose);
             else ImGui::TextUnformatted("The game changed: I can't read the rooms any more.");
             // Kept on the screen when it is wider than the room it was put in.
             const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), screen = ImGui::GetIO().DisplaySize;
@@ -5384,12 +5389,28 @@ private:
         Ui::Switch(I18n::TrId("settings_show_temple"), &m_s.ShowTemplePlanner);
         Ui::Hint(I18n::Tr("hint_show_temple"));
         ImGui::BeginDisabled(!m_s.ShowTemplePlanner);
-        const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full") };
+        const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full"), I18n::Tr("temple_goal_link") };
         Ui::Row(I18n::Tr("settings_temple_goal"));
-        ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 2);
+        ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 3);
+        if (m_s.TempleGoal == static_cast<int>(Temple::Goal::Own)) {
+            char link[512];
+            snprintf(link, sizeof(link), "%s", m_s.TempleLink.c_str());
+            Ui::Row(I18n::Tr("settings_temple_link"));
+            if (ImGui::InputText("##temple_link", link, sizeof(link))) m_s.TempleLink = link;
+            if (ImGui::Button(I18n::TrId("btn_temple_paste"))) {
+                if (const char* copied = ImGui::GetClipboardText()) m_s.TempleLink = std::string(copied).substr(0, sizeof(link) - 1);
+            }
+            Temple::Board own;
+            Ui::Hint(I18n::Tr(Temple::ReadLink(m_s.TempleLink, own) ? "hint_temple_link_ok" : "hint_temple_link_none"));
+        }
         Ui::Switch(I18n::TrId("settings_temple_medallions"), &m_s.TempleUseMedallions);
+        Ui::Switch(I18n::TrId("settings_temple_loose"), &m_s.ShowTempleLoose);
+        Ui::Hint(I18n::Tr("hint_temple_loose"));
+        Ui::Switch(I18n::TrId("settings_temple_steps"), &m_s.ShowTempleSteps);
+        ImGui::BeginDisabled(!m_s.ShowTempleSteps);
         Ui::Switch(I18n::TrId("settings_temple_board"), &m_s.ShowTempleMap);
         Ui::Slider(I18n::TrId("settings_temple_scale"), &m_s.TempleHudScale, 0.6f, 2.0f, "%.2f");
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
     }
 
@@ -6055,6 +6076,7 @@ private:
     std::vector<Temple::Card>             m_templeCards;
     Temple::Medallions                    m_templeHeld;
     int                                   m_templeGoal = -1;
+    std::string                           m_templeLink;
     ImVec2                                m_hoveredRowMin{ 0.f, 0.f };
     ImVec2                                m_hoveredRowMax{ 0.f, 0.f };
     std::unordered_set<uint64_t>          m_toggledRuneshapes;
