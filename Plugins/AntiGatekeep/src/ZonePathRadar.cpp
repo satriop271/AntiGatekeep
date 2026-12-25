@@ -15,6 +15,7 @@
 #include "ExpeditionRecipes.h"
 #include "IconTexture.h"
 #include "LevelingGuide.h"
+#include "ManaWindow.h"
 #include "Pathfinder.h"
 #include "SettingsWidgets.h"
 #include "Strongbox.h"
@@ -160,6 +161,7 @@ public:
         }
 
         AppendSleepingDumpWhenReady();
+        UpdateManaWindow();
 
         const bool gridChanged = RefreshTerrainCaches();
         const bool roomsChanged = RefreshAreaRooms();
@@ -180,6 +182,7 @@ public:
         DrawLeagueRewardHud();
         DrawExpeditionWindow();
         DrawTemplePlan();
+        DrawManaWindow();
         CheckVendorWindowAndApplyRegex();
 
         RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
@@ -1434,6 +1437,55 @@ private:
                     ImGui::TextColored(WispColor(row.Box->Spirit.Kind), "+ %s", row.Box->Spirit.Name.c_str());
                 }
             }
+        }
+        ImGui::End();
+    }
+
+    // Mana is read every frame, since it can dip below the line for a moment only; the buff, which
+    // says whether the support is in use, ten times a second.
+    void UpdateManaWindow() {
+        if (!m_s.ShowManaWindow) return;
+        const auto now = std::chrono::steady_clock::now();
+        const float seconds = std::chrono::duration<float>(now - m_manaWindowTime).count();
+        m_manaWindowTime = now;
+        const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
+        const PluginSDK::Life life = player.Components.Life ? ctx()->Components.ReadLife(player.Components.Life) : PluginSDK::Life{};
+        const bool known = life.Valid && life.Mana.Valid;
+        m_manaWindow.Update(known ? life.Mana.Current : 0, known ? life.Mana.Total : 0, seconds, m_s.ManaWindowSeconds);
+        if (now - m_manaBuffTime < std::chrono::milliseconds(100)) return;
+        m_manaBuffTime = now;
+        m_manaBuffOn = false;
+        if (!player.Components.HasBuffs()) return;
+        for (const auto& buff : ctx()->Components.EnumerateBuffs(player.Components.Buffs)) {
+            if (buff.Name.rfind(ManaWindow::kBuffName, 0) == 0) { m_manaBuffOn = true; break; }
+        }
+    }
+
+    // The seconds left, only while there are any. With the menu open an example can be dragged.
+    void DrawManaWindow() {
+        if (!m_s.ShowManaWindow) return;
+        const bool placing = ctx()->Game.IsMenuVisible();
+        const float left = m_manaBuffOn ? m_manaWindow.Left() : 0.f;
+        if (left <= 0.f && !placing) return;
+        const float shown = left > 0.f ? left : m_s.ManaWindowSeconds;
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings |
+                                 ImGuiWindowFlags_NoFocusOnAppearing;
+        if (!placing) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        ImGui::SetNextWindowPos(ImVec2(m_s.ManaWindowPosX, m_s.ManaWindowPosY), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(0.55f);
+        if (ImGui::Begin("##AntiGatekeepManaWindow", nullptr, flags)) {
+            if (placing) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                m_s.ManaWindowPosX = pos.x;
+                m_s.ManaWindowPosY = pos.y;
+            }
+            ImGui::SetWindowFontScale(m_s.ManaWindowScale);
+            const ImVec4 color = shown > 1.f ? ImVec4(0.45f, 0.75f, 1.f, 1.f) : ImVec4(1.f, 0.45f, 0.35f, 1.f);
+            ImGui::TextColored(color, "%.1f", shown);
+            const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+            const float part = (std::min)(1.f, shown / m_s.ManaWindowSeconds);
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(min.x, max.y), ImVec2(min.x + (max.x - min.x) * part, max.y + 3.f),
+                                                      ImGui::ColorConvertFloat4ToU32(color));
         }
         ImGui::End();
     }
@@ -5875,6 +5927,14 @@ private:
         Ui::Slider(I18n::TrId("settings_league_hud_scale"), &m_s.LeagueHudScale, 1.0f, 3.0f, "%.1fx");
         ImGui::EndDisabled();
 
+        Ui::Section(I18n::Tr("sec_mana_window"));
+        Ui::Switch(I18n::TrId("settings_show_mana_window"), &m_s.ShowManaWindow);
+        Ui::Hint(I18n::Tr("hint_mana_window"));
+        ImGui::BeginDisabled(!m_s.ShowManaWindow);
+        Ui::Slider(I18n::TrId("settings_mana_window_seconds"), &m_s.ManaWindowSeconds, 1.0f, 15.0f, "%.1f s");
+        Ui::Slider(I18n::TrId("settings_mana_window_scale"), &m_s.ManaWindowScale, 0.8f, 5.0f, "%.1fx");
+        ImGui::EndDisabled();
+
         Ui::Section(I18n::Tr("sec_vendor"));
         Ui::Switch(I18n::TrId("settings_vendor_regex_enable"), &m_s.VendorRegexEnabled);
         ImGui::BeginDisabled(!m_s.VendorRegexEnabled);
@@ -6214,6 +6274,10 @@ private:
     HudTitle                              m_runeTitle;
     HudTitle                              m_strongboxTitle;
     HudTitle                              m_templeTitle;
+    ManaWindow::Timer                     m_manaWindow;
+    std::chrono::steady_clock::time_point m_manaWindowTime{};
+    std::chrono::steady_clock::time_point m_manaBuffTime{};
+    bool                                  m_manaBuffOn = false;
     TempleReader::Reader                  m_temple;
     TempleView::Pictures                  m_templePictures;
     bool                                  m_templePicturesTried = false;
