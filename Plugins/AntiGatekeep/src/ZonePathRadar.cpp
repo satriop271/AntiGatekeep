@@ -4705,7 +4705,7 @@ private:
     }
 
     void DrawExpeditionPlanOnMap(ImDrawList* dl, float playerZ) const {
-        if (!m_s.ShowExpeditionPlanner || m_expStart.Id == 0) return;
+        if (!m_s.ShowExpeditionPlanner || !m_s.ShowExpRouteOnMap || m_expStart.Id == 0) return;
         if (m_expBombs.empty() && m_expPlaced.empty()) return;
         float px = 0.f, py = 0.f;
         bool hasPrev = ctx()->Render.GridToLargeMap(m_expStart.X, m_expStart.Y, m_expStart.Z - playerZ, px, py);
@@ -4744,7 +4744,7 @@ private:
 
         // The numbers go beside their points in square tags, clear of the round reward numbers.
         std::vector<ExpPlan::Box> taken = RuneshapeTagBoxes(playerZ);
-        if (m_s.ShowExpMinimapNext && m_expDone < m_expBombs.size()) PointAtNextOnMap(dl, playerZ, taken);
+        if (m_expDone < m_expBombs.size()) PointAtNextOnMap(dl, playerZ, taken);
         for (const auto& l : labels) {
             const ImU32 color = ExpBombColor(m_expBombs[l.Row]);
             const bool next = l.Row == m_expDone;
@@ -5643,6 +5643,7 @@ private:
         ImGui::BeginDisabled(!m_s.ShowExpeditionPlanner);
         Ui::Switch(I18n::TrId("settings_exp_world_ring"),  &m_s.ShowExpWorldRing);
         Ui::Switch(I18n::TrId("settings_exp_minimap_next"), &m_s.ShowExpMinimapNext);
+        Ui::Switch(I18n::TrId("settings_exp_map_route"),   &m_s.ShowExpRouteOnMap);
         Ui::Switch(I18n::TrId("settings_exp_rune_window"), &m_s.ShowExpRuneWindow);
         Ui::Switch(I18n::TrId("settings_exp_gold_frame"),  &m_s.ShowExpGoldFrame);
 
