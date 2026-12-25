@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.0
+
+**New**
+- Switches for the route on the large map (Tab), its blast circles, and the next explosive on the minimap. With the circles off, the line, points and numbers stay.
+
+**Changed**
+- The Expedition settings are grouped: Display holds everything that is shown, by the place where it shows, and Route holds how the route is worked out. The rune list's own tab is gone; saved settings carry over.
+- Explosives, placement distance and blast radius are set apart for normal maps and Grand Expeditions.
+
+**Fixed**
+- On normal maps the blast radius and placement distance were those of Grand Expeditions, so circles were too big and steps too long. They are now 28 and 90.
+- Tablet bonuses to blast area and placement distance are counted.
+
+**Good to know**
+- The new values were measured in the game by the authors of ExpeditionIcons, not by us. If a circle does not match yours, adjust it under Expedition > Route.
+
 ## 1.3.0
 
 **New**
