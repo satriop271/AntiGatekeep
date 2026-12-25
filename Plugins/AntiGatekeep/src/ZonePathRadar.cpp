@@ -18,6 +18,7 @@
 #include "Pathfinder.h"
 #include "SettingsWidgets.h"
 #include "Strongbox.h"
+#include "TempleDump.h"
 #include "WispInfo.h"
 #include "ExpeditionRelics.h"
 #include "ZonePathSettings.h"
@@ -1652,6 +1653,12 @@ private:
                 << " count=" << r.count << " " << r.text << "\n";
         }
         out << "=== END OF SLEEPING ENTITIES ===\n";
+    }
+
+    // The game's visible interface, for reading the temple console. In its own file: it is long.
+    void DumpInterface() {
+        std::ofstream out(DirectoryPath() / "config" / "temple_dump.txt");
+        if (out.is_open()) TempleDump::Writer(*ctx(), out).Run();
     }
 
     void DumpCurrentZone() {
@@ -5652,6 +5659,7 @@ private:
         if (ImGui::Button(I18n::TrId("btn_dump_zone"))) {
             DumpCurrentZone();
             RequestSleepingDump();
+            DumpInterface();
         }
         const std::string summary = I18n::TrF("status_summary", {
             { "area",    m_areaId.empty() ? "-" : m_areaId },
