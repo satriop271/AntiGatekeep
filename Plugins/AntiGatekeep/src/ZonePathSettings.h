@@ -82,6 +82,11 @@ struct ZonePathSettings {
     float TempleHudScale       = 1.0f;
     float TempleHudPosX        = 1290.f;
     float TempleHudPosY        = 90.f;
+    bool  ShowManaWindow       = true;    // time left of the Atmospheric Mana support
+    float ManaWindowSeconds    = 4.0f;
+    float ManaWindowScale      = 2.2f;
+    float ManaWindowPosX       = 636.f;
+    float ManaWindowPosY       = 527.f;
     bool  ShowMapBossLine    = true;
 
     bool  ShowRuneshapeHud       = true;
@@ -304,6 +309,11 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"TempleHudScale\": "     << TempleHudScale << ",\n";
     out << "  \"TempleHudPosX\": "      << TempleHudPosX << ",\n";
     out << "  \"TempleHudPosY\": "      << TempleHudPosY << ",\n";
+    out << "  \"ShowManaWindow\": "     << (ShowManaWindow ? "true" : "false") << ",\n";
+    out << "  \"ManaWindowSeconds\": "  << ManaWindowSeconds << ",\n";
+    out << "  \"ManaWindowScale\": "    << ManaWindowScale << ",\n";
+    out << "  \"ManaWindowPosX\": "     << ManaWindowPosX << ",\n";
+    out << "  \"ManaWindowPosY\": "     << ManaWindowPosY << ",\n";
     out << "  \"ShowMapBossLine\": "  << (ShowMapBossLine  ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeHud\": "       << (ShowRuneshapeHud       ? "true" : "false") << ",\n";
     out << "  \"ShowRuneshapeMapTags\": "   << (ShowRuneshapeMapTags   ? "true" : "false") << ",\n";
@@ -484,6 +494,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             TempleUseMedallions = readBool("TempleUseMedallions", TempleUseMedallions);
             ShowTempleSteps = readBool("ShowTempleSteps", ShowTempleSteps);
             ShowTempleLoose = readBool("ShowTempleLoose", ShowTempleLoose);
+            ShowManaWindow     = readBool("ShowManaWindow", ShowManaWindow);
             ShowMapBossLine    = readBool("ShowMapBossLine", ShowMapBossLine);
             ShowRuneshapeHud       = readBool("ShowRuneshapeHud", ShowRuneshapeHud);
             ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);
@@ -639,6 +650,10 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
                 TempleGoal = static_cast<int>(goal);
             }
             readFloat("TempleHudScale", 0.6f, 2.5f, TempleHudScale);
+            readFloat("ManaWindowSeconds", 1.0f, 15.0f, ManaWindowSeconds);
+            readFloat("ManaWindowScale", 0.8f, 5.0f, ManaWindowScale);
+            readFloat("ManaWindowPosX", 0.f, 10000.f, ManaWindowPosX);
+            readFloat("ManaWindowPosY", 0.f, 10000.f, ManaWindowPosY);
             readFloat("TempleHudPosX", 0.0f, 7680.0f, TempleHudPosX);
             readFloat("TempleHudPosY", 0.0f, 4320.0f, TempleHudPosY);
 
