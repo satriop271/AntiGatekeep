@@ -145,7 +145,7 @@
   "sec_mechanics": "League mechanics",
   "sec_temple": "Atziri's Temple",
   "settings_show_temple": "Show where to place room cards",
-  "hint_show_temple": "While the Temple Console is open: first moves the Architect to F4, then builds the snake to him.",
+  "hint_show_temple": "While the Temple Console is open: first moves the Architect to the right tile, then builds the snake to him. Point at a step or a card to see its tile.",
   "settings_temple_goal": "Goal",
   "temple_goal_lock": "Lock the temple (39 rooms)",
   "temple_goal_full": "Full snake (53 rooms)",

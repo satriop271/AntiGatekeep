@@ -1461,9 +1461,13 @@ private:
             m_templePictures.Image = static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(
                 IconTexture::Load(ctx()->D3DDevice, DirectoryPath() / "resources" / "temple_rooms.png")));
         }
+        const float now = static_cast<float>(ImGui::GetTime());
         if (temple.Readable && temple.Grid.Valid) {
+            // The same step lights up when the mouse is on the card in the game's list.
+            const int card = m_templeFocus.empty() ? m_temple.CardAt(ImGui::GetIO().MousePos) : -1;
+            for (const auto& move : m_templePlan.Moves) if (card >= 0 && move.Card == card && move.Where >= 0) m_templeFocus = { move.Where };
             if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
-                TempleView::DrawOnGame(dl, temple.Grid, m_templePlan, m_templePictures, static_cast<float>(ImGui::GetTime()));
+                TempleView::DrawOnGame(dl, temple.Grid, m_templePlan, m_templePictures, m_templeFocus, now);
             }
         }
 
@@ -1482,7 +1486,7 @@ private:
             ImGui::SetWindowFontScale(m_s.TempleHudScale);
             ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Atziri's Temple");
             EndTitle(m_templeTitle, onTitle);
-            if (temple.Readable) TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_s.ShowTempleMap);
+            if (temple.Readable) m_templeFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleMap);
             else ImGui::TextUnformatted("The game changed: I can't read the rooms any more.");
             // Kept on the screen when it is wider than the room it was put in.
             const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), screen = ImGui::GetIO().DisplaySize;
@@ -6049,6 +6053,7 @@ private:
     bool                                  m_templePicturesTried = false;
     std::optional<Temple::Planner>        m_templePlanner;
     Temple::Plan                          m_templePlan;
+    std::vector<int>                      m_templeFocus;     // the tiles of the step the mouse is on
     Temple::Board                         m_templeBoard{};   // what the plan was made for
     std::vector<Temple::Room>             m_templeCards;
     int                                   m_templeGoal = -1;

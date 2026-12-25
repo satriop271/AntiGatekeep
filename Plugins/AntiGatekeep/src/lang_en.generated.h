@@ -43,7 +43,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "hint_exp_biggest_last", "The route ends on the Remnant with the most rune slots, so it receives every golden rune collected before it." },
     { "hint_exp_replan", "The route holds still while you walk. Newly found targets are added when you place the next explosive, or when you press this." },
     { "hint_exp_targets", "0 ignores a target, 100 always goes for it." },
-    { "hint_show_temple", "While the Temple Console is open: first moves the Architect to F4, then builds the snake to him." },
+    { "hint_show_temple", "While the Temple Console is open: first moves the Architect to the right tile, then builds the snake to him. Point at a step or a card to see its tile." },
     { "legend_exp_golden", "Remnant with a new golden rune" },
     { "legend_exp_other", "Chests, monsters and other targets only" },
     { "legend_exp_remnant", "Remnant without a new golden rune" },

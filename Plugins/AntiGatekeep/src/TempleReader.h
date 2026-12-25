@@ -51,6 +51,7 @@ struct State {
     bool                Readable = false;   // and its tiles are where they are expected in memory
     Board               Tiles{};
     std::vector<Room>   Cards;
+    std::vector<uintptr_t> CardParts;       // their elements, in the same order
     int                 Unread = 0;         // rooms whose picture was not found
     TempleView::Lattice Grid;
 };
@@ -76,6 +77,16 @@ public:
         }
         ReadLattice();
         return m_state;
+    }
+
+    // The card in the game's own list that the point is on, or -1.
+    int CardAt(const ImVec2& point) const {
+        for (size_t i = 0; i < m_state.CardParts.size(); ++i) {
+            float x = 0, y = 0, w = 0, h = 0;
+            if (!m_ctx->Ui.ComputeScreenRect(m_state.CardParts[i], x, y, w, h)) continue;
+            if (point.x >= x && point.x < x + w && point.y >= y && point.y < y + h) return static_cast<int>(i);
+        }
+        return -1;
     }
 
     // What the console's memory holds around a room that could not be told.
@@ -165,13 +176,16 @@ private:
     void ReadCards() {
         m_cardsBefore = std::move(m_state.Cards);
         m_state.Cards.clear();
+        m_state.CardParts.clear();
         for (const uintptr_t part : m_ctx->Ui.GetChildren(m_console)) {
             for (const uintptr_t list : m_ctx->Ui.GetChildren(part)) {
                 if (!m_ctx->Ui.IsVisible(list)) continue;
                 for (const uintptr_t card : m_ctx->Ui.GetChildren(list)) {
                     if (!m_ctx->Ui.IsVisible(card)) continue;
                     const Room room = CardRoom(card);
-                    if (room != Room::Empty) m_state.Cards.push_back(room);
+                    if (room == Room::Empty) continue;
+                    m_state.Cards.push_back(room);
+                    m_state.CardParts.push_back(card);
                 }
             }
         }
