@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.3.0
+
+**New**
+- The Expedition window sorts Remnants into "Will detonate", "Next on the route", "Not on the route" and "Finished", with a burning bomb on those a placed explosive will set off.
+- Each heading stands for the suggested reward, and for the one you picked once you click it in the game's list.
+- Every rune of a combination is shown as an icon, with the total weight of its runes and the weight of the gold runes. The top of the window shows the rune weight of the whole planned route.
+- Switches for what the lists show: reward name, prices, total weight, all runes, gold rune names (Expedition > Rune list).
+
+**Changed**
+- The route and the rewards are chosen together: early Remnants for the gold rune they pass on, late ones for what they give themselves.
+- Every rune of a combination counts by its weight, and more runes count as more waves. Routes can lean more towards Remnants than before.
+- A carried rune adds nothing at a Remnant that already has it.
+- The total weight in the lists comes from this plugin's rune weights, no longer from PoeFixer's own.
+
+**Fixed**
+- The suggested reward was missing in some of the game's lists.
+- The planner's log could record lines of other players' chat. Old lines stay in config\expedition_log.txt until you delete them.
+
+**Good to know**
+- Picking up your click in the game's list and the new reward choice have not been fully tested in game yet.
+
 ## 1.2.0
 
 **New**

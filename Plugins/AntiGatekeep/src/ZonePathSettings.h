@@ -83,6 +83,12 @@ struct ZonePathSettings {
     bool  OverlayHoldShows       = false;  // held it shows the overlay, else it hides it
     int   RuneshapeMinimizeKey   = 0x77;   // Windows key code, F8; 0 = none
     bool  RuneshapeHideCompleted = false;
+    // What the reward lists show.
+    bool  RuneListRewardName = false;
+    bool  RuneListPrice = true;
+    bool  RuneListTotal = true;
+    bool  RuneListAllRunes = true;
+    bool  RuneListRuneNames = true;
     int   RuneshapeCurrency      = 0;      // 0=Auto (Div/Ex), 1=Div, 2=Ex, 3=Chaos
     float RuneshapeMinExalt      = 0.0f;
     float RuneshapeHudScale      = 1.0f;
@@ -283,6 +289,11 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"OverlayHoldShows\": "       << (OverlayHoldShows ? "true" : "false") << ",\n";
     out << "  \"RuneshapeMinimizeKey\": "   << RuneshapeMinimizeKey << ",\n";
     out << "  \"RuneshapeHideCompleted\": " << (RuneshapeHideCompleted ? "true" : "false") << ",\n";
+    out << "  \"RuneListRewardName\": " << (RuneListRewardName ? "true" : "false") << ",\n";
+    out << "  \"RuneListPrice\": " << (RuneListPrice ? "true" : "false") << ",\n";
+    out << "  \"RuneListTotal\": " << (RuneListTotal ? "true" : "false") << ",\n";
+    out << "  \"RuneListAllRunes\": " << (RuneListAllRunes ? "true" : "false") << ",\n";
+    out << "  \"RuneListRuneNames\": " << (RuneListRuneNames ? "true" : "false") << ",\n";
     out << "  \"RuneshapeCurrency\": "      << RuneshapeCurrency << ",\n";
     out << "  \"RuneshapeMinExalt\": "      << RuneshapeMinExalt << ",\n";
     out << "  \"RuneshapeHudScale\": "      << RuneshapeHudScale << ",\n";
@@ -447,6 +458,11 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             RuneshapeHudMinimized  = readBool("RuneshapeHudMinimized", RuneshapeHudMinimized);
             RuneshapeListsFolded   = readBool("RuneshapeListsFolded", RuneshapeListsFolded);
             RuneshapeHideCompleted = readBool("RuneshapeHideCompleted", RuneshapeHideCompleted);
+            RuneListRewardName = readBool("RuneListRewardName", RuneListRewardName);
+            RuneListPrice = readBool("RuneListPrice", RuneListPrice);
+            RuneListTotal = readBool("RuneListTotal", RuneListTotal);
+            RuneListAllRunes = readBool("RuneListAllRunes", RuneListAllRunes);
+            RuneListRuneNames = readBool("RuneListRuneNames", RuneListRuneNames);
             ShowExpeditionPlanner  = readBool("ShowExpeditionPlanner", ShowExpeditionPlanner);
             ShowExpWorldRing       = readBool("ShowExpWorldRing", ShowExpWorldRing);
             ShowExpMinimapNext     = readBool("ShowExpMinimapNext", ShowExpMinimapNext);
