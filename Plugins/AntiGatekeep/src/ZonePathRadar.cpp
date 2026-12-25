@@ -4081,6 +4081,10 @@ private:
     // never over 2000. An equal bonus for all would tell nothing apart once most rewards count.
     static float ExpensiveBonus(float divines) { return divines > 0.f ? 2000.f * divines / (divines + 1.f) : 0.f; }
 
+    // What the waves of a combination are worth: each rune brings one more, and their monsters drop loot
+    // whatever the reward is. The Remnant weight stands for one of four runes.
+    float WaveValue(int runes) const { return m_s.ExpWeightRemnant * 0.25f * static_cast<float>((std::max)(0, runes)); }
+
     // The combination with the best runes. A reward worth "Expensive from" goes first, if wanted.
     ExpRecipe ChooseExpeditionRecipe(const RuneshapeEntry& rs, float divineInChaos) const {
         ExpRecipe best;
@@ -4096,8 +4100,9 @@ private:
                 transfer += ExpTransferWeight(r);
             }
             // Rewards come dearest first, so equal runes keep the dearer one.
-            if (own + 2.f * transfer > bestRank) {
-                bestRank = own + 2.f * transfer;
+            const float rank = own + 2.f * transfer + WaveValue(rs.Rewards[i].recipeSize);
+            if (rank > bestRank) {
+                bestRank = rank;
                 best = { static_cast<int>(i), runes, own, dear };
             }
             if (dear) break;
@@ -4142,7 +4147,8 @@ private:
 
     // The reward to take at a Remnant, given the runes that are carried to it already and what comes
     // after it. The same rune does not stack, so it carries only what is new, and only to Remnants
-    // that do not have it themselves; with nothing to carry, the dearest reward.
+    // that do not have it themselves. More runes bring more waves, and the price counts for a quarter
+    // of what it adds to a route, so that a golden rune with a way to go comes first.
     // `shown`: only these rows can be taken; empty = all.
     ExpAdvice AdviseReward(const RuneshapeEntry& rs, uint64_t carried, const RuneReach& reach, float divineInChaos,
                            const std::vector<bool>& shown = {}) const {
@@ -4160,7 +4166,8 @@ private:
         for (size_t i = 0; i < rs.Rewards.size(); ++i) {   // dearest first
             if (!can(i)) continue;
             const uint64_t fresh = ExpPlan::RuneMask(rs.Rewards[i].propagatingRunes) & ~carried;
-            float gain = 0.f;
+            float gain = WaveValue(rs.Rewards[i].recipeSize);
+            if (divineInChaos > 0.f) gain += 0.25f * ExpensiveBonus(rs.Rewards[i].totalChaos / divineInChaos);
             for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
                 if ((fresh >> r & 1) && reach.Remnants[r]) gain += ExpTransferWeight(r) * reach.Gain[r];
             }
@@ -4407,10 +4414,13 @@ private:
             n.Y = pos->second.GridY;
             n.Z = pos->second.TerrainZ;
             n.Type = ExpPlan::Kind::Remnant;
-            n.Value = ExpTargetValue(m_s.ExpWeightRemnant) + recipe.Value + (recipe.Expensive ? ExpensiveBonus(rs.Rewards[recipe.Reward].totalChaos / divine) : 0.f);
-            // A Remnant with more slots brings more waves, so it gains more from what is carried to it.
+            // Waves come with the runes of the combination taken; more of them drop more, and gain more
+            // from what is carried there.
             const float slots = static_cast<float>((std::max)(1, rs.Device.holeCount));
-            n.Receives = std::clamp(slots / 4.f, 0.5f, 3.f);
+            const int used = recipe.Reward >= 0 ? rs.Rewards[recipe.Reward].recipeSize : 0;
+            const float waves = std::clamp((used > 0 ? static_cast<float>(used) : slots) / 4.f, 0.5f, 3.f);
+            n.Value = ExpTargetValue(m_s.ExpWeightRemnant) * waves + recipe.Value + (recipe.Expensive ? ExpensiveBonus(rs.Rewards[recipe.Reward].totalChaos / divine) : 0.f);
+            n.Receives = waves;
             n.Size = slots;
             n.Carries = recipe.Runes;
             n.Own = OwnRunes(rs, recipe.Reward);
@@ -5070,9 +5080,9 @@ private:
 
     // Why the reward is suggested, in a line or two.
     static std::string AdviceReason(const ExpAdvice& advice) {
-        if (!advice.OnRoute) return "Not on the route: highest price";
+        if (!advice.OnRoute) return "Not on the route: best price and rune count";
         if (advice.Expensive) return "Expensive reward first";
-        if (!advice.Carries || advice.Later == 0) return "No rune to carry on that is new there: highest price";
+        if (!advice.Carries || advice.Later == 0) return "No rune to carry on that is new there: best price and rune count";
         std::string runes;
         for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
             if (advice.Carries >> r & 1) runes += (runes.empty() ? "" : ", ") + std::string(ExpPlan::kRunes[r]);
@@ -5099,6 +5109,7 @@ private:
         };
         const auto& reward = rs->Rewards[advice->Reward];
         std::vector<std::string> lines{ "Suggested: " + priced(reward), AdviceReason(*advice) };
+        if (reward.recipeSize > 0) lines.push_back(std::to_string(reward.recipeSize) + " runes: about that many waves");
         if (!advice->Missing.empty()) {
             lines.push_back("Not in this list: " + advice->Missing);
         } else if (rs->Rewards.front().totalChaos > reward.totalChaos) {
