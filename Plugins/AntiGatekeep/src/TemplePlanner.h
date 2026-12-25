@@ -261,6 +261,14 @@ struct Move {
     Room Kind  = Room::Empty;
     int  Where = -1;                // -1: don't place it
     Why  Reason = Why::NoPlace;
+    bool Medallion = false;         // the room comes from a medallion, not from a card
+};
+
+// The medallions held that the plan can use.
+struct Medallions {
+    std::vector<Room> Rooms;        // each adds this room (Uromoti's)
+    int               Protect = 0;  // each keeps one room from falling once (Juatalotli's)
+    bool operator==(const Medallions&) const = default;
 };
 
 enum class Phase : uint8_t { FindArchitect, MoveArchitect, KillArchitect, BuildSnake, SnakeDone };
@@ -275,6 +283,9 @@ struct Plan {
     int               ChainDone = 0;
     int               ChainSize = 0;
     int               BaitCount = 0;
+    std::vector<int>  LooseSnake;   // pieces of the snake that can fall when the temple closes
+    int               LooseBait = 0;    // spare tiles that can fall instead
+    std::vector<int>  Protect;      // the rooms to use the protecting medallions on
 };
 
 class Planner {
@@ -290,7 +301,11 @@ public:
         for (const int c : Road()) m_road[c] = true;
     }
 
-    Plan Run(const std::vector<Room>& cards) {
+    // Rooms from medallions are used like cards, but only where they make the snake longer: they are
+    // kept otherwise. Their numbers in Move::Card go on after the cards'.
+    Plan Run(std::vector<Room> cards, const Medallions& held = {}) {
+        const size_t dealt = cards.size();
+        cards.insert(cards.end(), held.Rooms.begin(), held.Rooms.end());
         Plan plan;
         plan.Architect = FindArchitect(m_board);
         m_moving = plan.Architect != kGoal;
@@ -310,9 +325,10 @@ public:
                 for (int c = 0; c < kCells; ++c) {
                     Why why = Why::NoPlace;
                     const int score = Score(cards[i], c, why);
+                    if (i >= dealt && (why != Why::Chain || score < kGrows)) continue;
                     if (score > bestScore) {
                         bestScore = score;
-                        best = { static_cast<int>(i), cards[i], c, why };
+                        best = { static_cast<int>(i), cards[i], c, why, i >= dealt };
                     }
                 }
             }
@@ -321,10 +337,11 @@ public:
             m_board[best.Where] = { best.Kind, 1 };
             plan.Moves.push_back(best);
         }
-        for (size_t i = 0; i < cards.size(); ++i) {
+        for (size_t i = 0; i < dealt; ++i) {
             if (!used[i]) plan.Moves.push_back({ static_cast<int>(i), cards[i], -1, LeaveReason(cards[i]) });
         }
         Describe(plan);
+        FindLoose(plan, held.Protect);
         return plan;
     }
 
@@ -333,6 +350,8 @@ public:
     int  Order(int cell) const { return m_order[cell]; }
 
 private:
+    static constexpr int kGrows = 2500;      // scores from here on join on to the snake
+
     // F4 and everything around it stays clear until he is there; after that only his four sides, where
     // any tile would join him and give the snake a second way in.
     bool KeepClear(int cell) const {
@@ -350,7 +369,7 @@ private:
             const int at = m_order[cell];
             // Next to a piece of the chain that stands already, it makes that piece longer.
             const bool grows = (at > 0 && Stands(at - 1)) || at == 0 || (at + 1 < static_cast<int>(m_chain.size()) && Stands(at + 1));
-            return 2000 + (grows ? 500 : 0) - at;
+            return (grows ? kGrows + kCells : 2000) - at;
         }
         if (KeepClear(cell)) return 0;
 
@@ -511,6 +530,36 @@ private:
         const Tile& mine = m_board[SpyCell()];
         if (mine.Kind != Room::Spymaster) return Why::NoPlace;
         return mine.Tier >= 3 ? Why::SpyDone : Why::KeepSpy;
+    }
+
+    // Closing the temple takes rooms that hang loose: those whose loss cuts nothing else off. The
+    // snake's far end is one until it reaches the Architect, so that is what a medallion protects.
+    void FindLoose(Plan& plan, int medallions) const {
+        for (int c = 0; c < kCells; ++c) {
+            if (!m_reachable[c] || c == kEntrance || m_board[c].Kind == Room::Architect || CutsOff(c)) continue;
+            if (m_want[c] != Room::Empty && SameRoom(m_board[c].Kind, m_want[c])) plan.LooseSnake.push_back(c);
+            else ++plan.LooseBait;
+        }
+        if (plan.Now != Phase::BuildSnake) return;
+        // The longer the piece of the snake behind it, the more there is to lose.
+        plan.Protect = plan.LooseSnake;
+        std::sort(plan.Protect.begin(), plan.Protect.end(), [&](int a, int b) { return StandsBefore(a) > StandsBefore(b); });
+        std::erase_if(plan.Protect, [&](int c) { return StandsBefore(c) < 3; });
+        if (plan.Protect.size() > static_cast<size_t>(medallions)) plan.Protect.resize(static_cast<size_t>(medallions));
+    }
+
+    int StandsBefore(int cell) const {
+        int count = 0;
+        for (int i = m_order[cell] - 1; i >= 0 && Stands(i); --i) ++count;
+        return count;
+    }
+
+    bool CutsOff(int cell) const {
+        Board without = m_board;
+        without[cell] = {};
+        const auto still = Reachable(without);
+        for (int c = 0; c < kCells; ++c) if (c != cell && m_reachable[c] && !still[c]) return true;
+        return false;
     }
 
     void Describe(Plan& plan) {

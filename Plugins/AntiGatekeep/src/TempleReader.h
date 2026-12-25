@@ -51,7 +51,8 @@ struct State {
     bool                Readable = false;   // and its tiles are where they are expected in memory
     Board               Tiles{};
     std::vector<Room>   Cards;
-    std::vector<uintptr_t> CardParts;       // their elements, in the same order
+    Temple::Medallions  Held;
+    std::vector<uintptr_t> CardParts;       // the elements of the cards, then of the medallions with a room
     int                 Unread = 0;         // rooms whose picture was not found
     TempleView::Lattice Grid;
 };
@@ -109,6 +110,7 @@ private:
     static constexpr size_t kTileIcons    = 0x528;      // from here on the pictures on top
     static constexpr size_t kTileEnd      = 0x600;
     static constexpr size_t kCardPicture  = 0x238;
+    static constexpr size_t kMedallion    = 0x528;
 
     // The tiles carry their place as a name: "(0, 4)" is the entrance, the first number counts away from it.
     static std::string TileName(int cell) {
@@ -177,11 +179,17 @@ private:
         m_cardsBefore = std::move(m_state.Cards);
         m_state.Cards.clear();
         m_state.CardParts.clear();
+        m_state.Held = {};
+        std::vector<uintptr_t> medallions;
         for (const uintptr_t part : m_ctx->Ui.GetChildren(m_console)) {
             for (const uintptr_t list : m_ctx->Ui.GetChildren(part)) {
                 if (!m_ctx->Ui.IsVisible(list)) continue;
                 for (const uintptr_t card : m_ctx->Ui.GetChildren(list)) {
                     if (!m_ctx->Ui.IsVisible(card)) continue;
+                    if (ReadMedallion(card)) {
+                        if (medallions.size() < m_state.Held.Rooms.size()) medallions.push_back(card);
+                        continue;
+                    }
                     const Room room = CardRoom(card);
                     if (room == Room::Empty) continue;
                     m_state.Cards.push_back(room);
@@ -189,6 +197,20 @@ private:
                 }
             }
         }
+        m_state.CardParts.insert(m_state.CardParts.end(), medallions.begin(), medallions.end());
+    }
+
+    bool ReadMedallion(uintptr_t part) {
+        std::array<uint64_t, 3> slots{};                    // the medallion, and two steps on its room
+        if (!m_ctx->Memory.Read(part + kMedallion, slots.data(), sizeof(slots))) return false;
+        const std::string picture = Picture(slots[0]);
+        if (picture.find("Incursion2/Medallion") == std::string::npos) return false;
+        if (picture.find("PreventDeletion") != std::string::npos) ++m_state.Held.Protect;
+        if (picture.find("BonusRoom") != std::string::npos) {
+            const Room room = RoomOfIcon(Picture(slots[2]));
+            if (room != Room::Unknown) m_state.Held.Rooms.push_back(room);
+        }
+        return true;
     }
 
     // Empty when it is no card. A card shows the ground or the path, the room's icon and its name.

@@ -74,6 +74,7 @@ struct ZonePathSettings {
     float StrongboxHudPosY     = 420.f;
     bool  ShowTemplePlanner    = true;
     bool  ShowTempleMap        = true;
+    bool  TempleUseMedallions  = true;
     int   TempleGoal           = 0;       // 0: the short snake that locks the temple, 1: the full one
     float TempleHudScale       = 1.0f;
     float TempleHudPosX        = 1290.f;
@@ -293,6 +294,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"StrongboxHudPosY\": "   << StrongboxHudPosY << ",\n";
     out << "  \"ShowTemplePlanner\": "  << (ShowTemplePlanner ? "true" : "false") << ",\n";
     out << "  \"ShowTempleMap\": " << (ShowTempleMap ? "true" : "false") << ",\n";
+    out << "  \"TempleUseMedallions\": " << (TempleUseMedallions ? "true" : "false") << ",\n";
     out << "  \"TempleGoal\": "         << TempleGoal << ",\n";
     out << "  \"TempleHudScale\": "     << TempleHudScale << ",\n";
     out << "  \"TempleHudPosX\": "      << TempleHudPosX << ",\n";
@@ -473,6 +475,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowStrongboxHud   = readBool("ShowStrongboxHud", ShowStrongboxHud);
             ShowTemplePlanner   = readBool("ShowTemplePlanner", ShowTemplePlanner);
             ShowTempleMap = readBool("ShowTempleMap", ShowTempleMap);
+            TempleUseMedallions = readBool("TempleUseMedallions", TempleUseMedallions);
             ShowMapBossLine    = readBool("ShowMapBossLine", ShowMapBossLine);
             ShowRuneshapeHud       = readBool("ShowRuneshapeHud", ShowRuneshapeHud);
             ShowRuneshapeMapTags   = readBool("ShowRuneshapeMapTags", ShowRuneshapeMapTags);

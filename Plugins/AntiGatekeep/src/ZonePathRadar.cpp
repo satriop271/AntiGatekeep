@@ -1449,12 +1449,14 @@ private:
             std::ofstream out(DirectoryPath() / "config" / "temple_rooms.txt");
             if (out.is_open()) m_temple.WriteDetails(out);
         }
-        if (temple.Readable && (!m_templePlanner || m_templeGoal != m_s.TempleGoal || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards)) {
+        const Temple::Medallions held = m_s.TempleUseMedallions ? temple.Held : Temple::Medallions{};
+        if (temple.Readable && (!m_templePlanner || m_templeGoal != m_s.TempleGoal || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != held)) {
             m_templeGoal = m_s.TempleGoal;
             m_templeBoard = temple.Tiles;
             m_templeCards = temple.Cards;
+            m_templeHeld = held;
             m_templePlanner.emplace(m_templeBoard, static_cast<Temple::Goal>(m_templeGoal));
-            m_templePlan = m_templePlanner->Run(m_templeCards);
+            m_templePlan = m_templePlanner->Run(m_templeCards, m_templeHeld);
         }
         if (!m_templePictures.Image && !m_templePicturesTried) {
             m_templePicturesTried = true;
@@ -5391,6 +5393,7 @@ private:
         const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full") };
         Ui::Row(I18n::Tr("settings_temple_goal"));
         ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 2);
+        Ui::Switch(I18n::TrId("settings_temple_medallions"), &m_s.TempleUseMedallions);
         Ui::Switch(I18n::TrId("settings_temple_board"), &m_s.ShowTempleMap);
         Ui::Slider(I18n::TrId("settings_temple_scale"), &m_s.TempleHudScale, 0.6f, 2.0f, "%.2f");
         ImGui::EndDisabled();
@@ -6056,6 +6059,7 @@ private:
     std::vector<int>                      m_templeFocus;     // the tiles of the step the mouse is on
     Temple::Board                         m_templeBoard{};   // what the plan was made for
     std::vector<Temple::Room>             m_templeCards;
+    Temple::Medallions                    m_templeHeld;
     int                                   m_templeGoal = -1;
     int                                   m_templeUnread = 0;
     ImVec2                                m_hoveredRowMin{ 0.f, 0.f };

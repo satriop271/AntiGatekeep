@@ -69,6 +69,8 @@ inline ImVec4 WhyColor(Why why) {
     }
 }
 
+inline constexpr ImVec4 kShield{ 0.35f, 0.95f, 0.95f, 1.f };   // rooms to protect with a medallion
+
 inline const char* WhyText(Why why) {
     switch (why) {
         case Why::Chain:    return "snake";
@@ -187,6 +189,12 @@ inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, co
             TextAt(dl, ImVec2(at.x, at.y + tile * 0.20f), tile * 0.24f, Tint(color, 1.f), Temple::Info(m.Kind).Short);
         }
     }
+    for (const int c : plan.Protect) {
+        const float a = strength(c);
+        for (const float size : { 1.00f, 0.84f }) Quad(dl, grid.Corners(c, size), 0, Tint(kShield, a), 2.5f);
+        const ImVec2 at = grid.Center(c);
+        if (a == 1.f) TextAt(dl, ImVec2(at.x, at.y + tile * 0.30f), tile * 0.22f, Tint(kShield, 1.f), "Protect");
+    }
     for (const int c : focus) Highlight(dl, grid, c, time);
 }
 
@@ -234,31 +242,36 @@ inline bool PointedAt() {
     return true;
 }
 
-// One line per card: its number, picture and name, and below that what it is for.
-// A step or line that the mouse is on puts its tiles into `pointed`.
-inline void DrawCards(const Plan& plan, const Pictures& pictures, std::vector<int>& pointed) {
-    const float line = ImGui::GetTextLineHeight(), size = line * 2.f;
-    const auto nameOf = [](Room room) { const auto& info = Temple::Info(room); return info.Tiers[0] ? info.Tiers[0] : info.Name; };
-    float wide = 0.f;                                       // all lines alike, so the mouse finds them anywhere
-    for (const auto& m : plan.Moves) wide = (std::max)({ wide, ImGui::CalcTextSize(nameOf(m.Kind)).x, ImGui::CalcTextSize(WhyText(m.Reason)).x });
+// One line per card: its number, picture and name, and below that what it is for. Then the medallions
+// to use. A line that the mouse is on puts its tile into `pointed`.
+inline void DrawCards(const Board& after, const Plan& plan, const Pictures& pictures, std::vector<int>& pointed) {
+    struct Line { std::string Lead; Room Kind; std::string Name, Text; ImVec4 Color; int Where; };
+    std::vector<Line> lines;
+    const auto nameOf = [](Room room) { const auto& info = Temple::Info(room); return std::string(info.Tiers[0] ? info.Tiers[0] : info.Name); };
     int number = 0;
     for (const auto& m : plan.Moves) {
-        const auto& info = Temple::Info(m.Kind);
-        const std::string lead = m.Where < 0 ? "-" : std::to_string(++number);
+        lines.push_back({ m.Where < 0 ? "-" : std::to_string(++number), m.Kind, nameOf(m.Kind),
+                          std::string(WhyText(m.Reason)) + (m.Medallion ? ", from your medallion" : ""), WhyColor(m.Reason), m.Where });
+    }
+    if (lines.empty()) ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "No room cards to place");
+    for (const int c : plan.Protect) lines.push_back({ "+", after[c].Kind, nameOf(after[c].Kind), "protect it with Juatalotli's Medallion", kShield, c });
+
+    const float line = ImGui::GetTextLineHeight(), size = line * 2.f, left = line * 1.3f;
+    float wide = 0.f;                                       // all lines alike, so the mouse finds them anywhere
+    for (const auto& l : lines) wide = (std::max)({ wide, ImGui::CalcTextSize(l.Name.c_str()).x, ImGui::CalcTextSize(l.Text.c_str()).x });
+    for (const auto& l : lines) {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddText(ImVec2(at.x, at.y + line * 0.5f), Tint(WhyColor(m.Reason), 1.f), lead.c_str());
-        const float left = line * 1.3f;
+        dl->AddText(ImVec2(at.x, at.y + line * 0.5f), Tint(l.Color, 1.f), l.Lead.c_str());
         const ImVec2 middle(at.x + left + size * 0.5f, at.y + size * 0.5f);
-        if (pictures.Has(m.Kind)) pictures.Draw(dl, m.Kind, middle, size, m.Where < 0 ? 0.5f : 1.f);
-        else TextAt(dl, middle, line * 0.8f, IM_COL32(200, 185, 140, 255), info.Short);
+        if (pictures.Has(l.Kind)) pictures.Draw(dl, l.Kind, middle, size, l.Where < 0 ? 0.5f : 1.f);
+        else TextAt(dl, middle, line * 0.8f, IM_COL32(200, 185, 140, 255), Temple::Info(l.Kind).Short);
         const float text = at.x + left + size + line * 0.4f;
-        dl->AddText(ImVec2(text, at.y), IM_COL32(235, 235, 235, 255), nameOf(m.Kind));
-        dl->AddText(ImVec2(text, at.y + line), Tint(WhyColor(m.Reason), 0.85f), WhyText(m.Reason));
+        dl->AddText(ImVec2(text, at.y), IM_COL32(235, 235, 235, 255), l.Name.c_str());
+        dl->AddText(ImVec2(text, at.y + line), Tint(l.Color, 0.85f), l.Text.c_str());
         ImGui::Dummy(ImVec2(text - at.x + wide, size));
-        if (m.Where >= 0 && PointedAt()) pointed = { m.Where };
+        if (l.Where >= 0 && PointedAt()) pointed = { l.Where };
     }
-    if (plan.Moves.empty()) ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "No room cards to place");
 }
 
 // The contents of the plan's window. `focus`: the tiles to highlight now. Returns those the mouse asks for.
@@ -273,7 +286,12 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
     ImGui::TextUnformatted(AdviceText(plan).c_str());
     ImGui::PopTextWrapPos();
     if (PointedAt()) pointed = !plan.MustFall.empty() ? plan.MustFall : plan.OpenSpots;
-    ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "Snake %d/%d   Spare tiles %d", plan.ChainDone, plan.ChainSize, plan.BaitCount);
+    ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "Snake %d/%d", plan.ChainDone, plan.ChainSize);
+    ImGui::SameLine();
+    const int loose = static_cast<int>(plan.LooseSnake.size());
+    ImGui::TextColored(loose > plan.LooseBait ? ImVec4(1.f, 0.45f, 0.40f, 1.f) : ImVec4(0.65f, 0.65f, 0.70f, 1.f),
+                       "  Can fall next: %d spare, %d snake", plan.LooseBait, loose);
+    if (PointedAt()) pointed = plan.LooseSnake;
     if (withBoard) {
         const float half = width / 20.f;                    // half of a tile's diagonal
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -289,7 +307,7 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
         ImGui::SameLine();
     }
     ImGui::BeginGroup();
-    DrawCards(plan, pictures, pointed);
+    DrawCards(planner.After(), plan, pictures, pointed);
     ImGui::EndGroup();
     return pointed;
 }

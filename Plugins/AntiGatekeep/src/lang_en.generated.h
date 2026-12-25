@@ -167,6 +167,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "settings_strongbox_scale", "Strongbox list scale" },
     { "settings_temple_board", "Show the small temple map" },
     { "settings_temple_goal", "Goal" },
+    { "settings_temple_medallions", "Use my medallions in the plan" },
     { "settings_temple_scale", "Window size" },
     { "settings_vendor_regex_enable", "Auto-paste regex when opening NPC vendor" },
     { "settings_vendor_regex_pattern", "Vendor regex" },
