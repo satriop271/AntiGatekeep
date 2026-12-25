@@ -18,6 +18,10 @@
 #include "Pathfinder.h"
 #include "SettingsWidgets.h"
 #include "Strongbox.h"
+#include "TempleDump.h"
+#include "TemplePlanner.h"
+#include "TempleReader.h"
+#include "TempleView.h"
 #include "WispInfo.h"
 #include "ExpeditionRelics.h"
 #include "ZonePathSettings.h"
@@ -38,6 +42,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -131,6 +136,7 @@ public:
             tab(I18n::TrId("tab_endgame"),    [&] { DrawEndgameTab(); });
             tab(I18n::TrId("tab_radar"),      [&] { DrawRadarTab(); });
             tab(I18n::TrId("tab_expedition"), [&] { DrawExpeditionTab(); });
+            tab(I18n::TrId("tab_temple"),     [&] { DrawTempleTab(); });
             tab(I18n::TrId("tab_campaign"),   [&] { DrawCampaignTab(); });
             tab(I18n::TrId("tab_tools"),      [&] { DrawToolsTab(); });
             ImGui::EndTabBar();
@@ -173,6 +179,7 @@ public:
         DrawStatusMiniHud();
         DrawLeagueRewardHud();
         DrawExpeditionWindow();
+        DrawTemplePlan();
         CheckVendorWindowAndApplyRegex();
 
         RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
@@ -1431,6 +1438,65 @@ private:
         ImGui::End();
     }
 
+    // While the Temple Console is open: where each room card goes, on the game's grid and as a list.
+    void DrawTemplePlan() {
+        if (!m_s.ShowTemplePlanner) return;
+        const TempleReader::State& temple = m_temple.Update(*ctx());
+        if (!temple.Open) return;
+        const Temple::Medallions held = m_s.TempleUseMedallions ? temple.Held : Temple::Medallions{};
+        if (temple.Readable && (!m_templePlanner || m_templeGoal != m_s.TempleGoal || m_templeLink != m_s.TempleLink || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != held)) {
+            m_templeGoal = m_s.TempleGoal;
+            m_templeBoard = temple.Tiles;
+            m_templeCards = temple.Cards;
+            m_templeHeld = held;
+            m_templeLink = m_s.TempleLink;
+            Temple::Board own;
+            const auto goal = static_cast<Temple::Goal>(m_templeGoal);
+            if (goal == Temple::Goal::Own && Temple::ReadLink(m_templeLink, own)) m_templePlanner.emplace(m_templeBoard, Temple::LayoutOf(own));
+            else m_templePlanner.emplace(m_templeBoard, goal == Temple::Goal::Own ? Temple::Goal::Lock : goal);
+            m_templePlan = m_templePlanner->Run(m_templeCards, m_templeHeld);
+        }
+        if (!m_templePictures.Image && !m_templePicturesTried) {
+            m_templePicturesTried = true;
+            m_templePictures.Image = static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(
+                IconTexture::Load(ctx()->D3DDevice, DirectoryPath() / "resources" / "temple_rooms.png")));
+        }
+        const float now = static_cast<float>(ImGui::GetTime());
+        if (temple.Readable && temple.Grid.Valid) {
+            // The same step lights up when the mouse is on the card in the game's list.
+            const int card = m_templeFocus.empty() ? m_temple.CardAt(ImGui::GetIO().MousePos) : -1;
+            for (const auto& move : m_templePlan.Moves) if (card >= 0 && move.Card == card && move.Where >= 0) m_templeFocus = { move.Where };
+            if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
+                TempleView::DrawOnGame(dl, temple.Grid, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleLoose);
+            }
+        }
+        if (!m_s.ShowTempleSteps) { m_templeFocus.clear(); return; }
+
+        const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
+        const bool onTitle = GrabTitle(m_templeTitle);
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings;
+        if (!interactive && !onTitle) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        ImGui::SetNextWindowPos(ImVec2(m_s.TempleHudPosX, m_s.TempleHudPosY), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(0.88f);
+        if (ImGui::Begin("##AntiGatekeepTemple", nullptr, flags)) {
+            if (interactive || onTitle) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                m_s.TempleHudPosX = pos.x;
+                m_s.TempleHudPosY = pos.y;
+            }
+            ImGui::SetWindowFontScale(m_s.TempleHudScale);
+            ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Atziri's Temple");
+            EndTitle(m_templeTitle, onTitle);
+            if (temple.Readable) m_templeFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleMap, m_s.ShowTempleLoose);
+            else ImGui::TextUnformatted("The game changed: I can't read the rooms any more.");
+            // Kept on the screen when it is wider than the room it was put in.
+            const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), screen = ImGui::GetIO().DisplaySize;
+            const ImVec2 inside((std::max)(0.f, (std::min)(pos.x, screen.x - size.x)), (std::max)(0.f, (std::min)(pos.y, screen.y - size.y)));
+            if (!m_templeTitle.Held && !ImGui::IsMouseDown(0) && (inside.x != pos.x || inside.y != pos.y)) ImGui::SetWindowPos(inside);
+        }
+        ImGui::End();
+    }
+
     // Azmeri wisps move, so the entity types that hold them are read about 15 times a second. The
     // host files them under Unidentified today; other types are probed in turn, one every quarter
     // second, and join the fast scan only while they hold a wisp. Runs with the large map closed
@@ -1652,6 +1718,14 @@ private:
                 << " count=" << r.count << " " << r.text << "\n";
         }
         out << "=== END OF SLEEPING ENTITIES ===\n";
+    }
+
+    // The game's visible interface, for reading the temple console. In its own file: it is long.
+    void DumpInterface() {
+        std::ofstream out(DirectoryPath() / "config" / "temple_dump.txt");
+        if (!out.is_open()) return;
+        m_temple.Write(out);
+        TempleDump::Writer(*ctx(), out).Run();
     }
 
     void DumpCurrentZone() {
@@ -3232,6 +3306,18 @@ private:
         ImGui::PopStyleColor();
     }
 
+    // "Runic Henges: 3 placed, 5 ahead = 8 of 8", green once all eight count.
+    void DrawHengeLine() const {
+        const auto& h = m_expHenges;
+        const int total = h.Placed + h.Planned;
+        const bool all = total >= kHengesOnMoor && h.Remnant;
+        ImGui::TextColored(all ? ImVec4(0.40f, 0.92f, 0.45f, 1.f) : ImVec4(1.00f, 0.62f, 0.25f, 1.f),
+                           "Runic Henges: %d placed, %d ahead = %d of %d", h.Placed, h.Planned, total, kHengesOnMoor);
+        if (h.Known < kHengesOnMoor) ImGui::TextDisabled("%d henges seen so far, walk around to find the rest", h.Known);
+        else if (!all && !m_expSolver.Running() && !m_expBombs.empty()) ImGui::TextDisabled("not all can be reached with the explosives left");
+        if (h.Known && !h.Remnant && !m_expSolver.Running() && !m_expBombs.empty()) ImGui::TextDisabled("the Remnant is not on the route");
+    }
+
     void DrawRouteLines() const {
         int remnants = 0, targets = 0;
         for (size_t i = m_expDone; i < m_expBombs.size(); ++i) {
@@ -3240,6 +3326,7 @@ private:
                 else ++targets;
             }
         }
+        if (OnMoorOfFallenSkies()) DrawHengeLine();
         if (!m_expBombs.empty()) ImGui::Text("Ahead on the route: %d Remnants, %d other targets", remnants, targets);
         if (const auto [own, carried] = PlannedRuneWeight(); m_s.RuneListTotal && own + carried > 0.f) {
             ImGui::TextColored(ImVec4(0.40f, 0.92f, 0.45f, 1.f), "Planned rune weight: %.0f", own + carried);
@@ -3558,6 +3645,7 @@ private:
         m_hoveredRuneshape = 0;
         m_runeTitle.Held = false;
         m_strongboxTitle.Held = false;
+        m_templeTitle.Held = false;
         CheckVendorWindowAndApplyRegex();
         RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
         if (m_isTownOrHideout || ZonePath::WildcardMatch(m_areaId, "*ChayulaLeague*") ||
@@ -3844,6 +3932,9 @@ private:
 
     void ClearExpedition() {
         m_expMarks.clear();
+        m_expEncounters.clear();
+        m_expHenges = {};
+        m_expHengeSite.clear();
         m_expPlaced.clear();
         m_expPlacedKnown.clear();
         m_expPlacedSeen.clear();
@@ -3879,6 +3970,7 @@ private:
     // model counts as a monster flag, by far the commonest.
     static ExpPlan::Kind ExpKindOfModel(const std::string& model) {
         auto has = [&](const char* word) { return model.find(word) != std::string::npos; };
+        if (has("heathhenge")) return ExpPlan::Kind::Henge;
         if (has("strongbox")) return ExpPlan::Kind::Strongbox;
         if (has("logbook")) return ExpPlan::Kind::Logbook;
         if (has("currency")) return has("rare") ? ExpPlan::Kind::ChestRare : ExpPlan::Kind::ChestCurrency;
@@ -3887,6 +3979,11 @@ private:
         if (has("boss") || has("cave") || has("entrance")) return ExpPlan::Kind::Other;
         return ExpPlan::Kind::Monster;
     }
+
+    // Moor of Fallen Skies: its Remnant starts without rune slots and gets one for each Runic Henge
+    // blown up, of which there are eight.
+    static constexpr int kHengesOnMoor = 8;
+    bool OnMoorOfFallenSkies() const { return m_areaId.find("LogBook_Heath") != std::string::npos; }
 
     // Reads markers, detonators and placed explosives twice a second. Places are remembered, as the
     // game drops far objects; one that is gone while the player stands near it is forgotten.
@@ -3906,7 +4003,7 @@ private:
         bool goneNear = false;   // an explosive near the player is not there any more
         for (const auto type : types) {
             // The last three hold thousands of objects: only where there is an Expedition.
-            if (type == PluginSDK::EntityType::OtherImportant && m_expMarks.empty() && m_runeshapes.empty()) return;
+            if (type == PluginSDK::EntityType::OtherImportant && m_expMarks.empty() && m_runeshapes.empty() && !OnMoorOfFallenSkies()) return;
             const PluginSDK::Snapshot s = ctx()->Game.GetSnapshot(type);
             if (s.Player.IsValid) player = s.Player;
             for (const auto& e : s.Entities) {
@@ -3931,13 +4028,29 @@ private:
                     }
                     continue;
                 }
-                if (has("expedition2encounter") || has("indicator")) continue;   // Remnants come from the rune list
+                if (has("expedition2encounter")) {
+                    // Remnants come from the rune list, but one without any slot may be missing there.
+                    if (OnMoorOfFallenSkies()) m_expEncounters[e.Id] = { e.Id, e.GridPositionX, e.GridPositionY, e.TerrainHeight, e.WorldX, e.WorldY };
+                    continue;
+                }
+                if (has("indicator")) continue;
 
                 ExpPlan::Kind kind = ExpPlan::Kind::Monster;
                 std::string model;
                 std::vector<std::string> mods;
                 const auto known = m_expMarks.find(e.Id);
-                if (e.EntityType == PluginSDK::EntityType::ExpeditionRemnant || has("expeditionrelic")) {
+                const auto readModel = [&] {
+                    if (!e.Components.HasAnimated() || modelReads <= 0) return;
+                    --modelReads;
+                    const auto animated = ctx()->Components.ReadAnimated(e.Components.Animated);
+                    if (animated.Valid) model = AsciiLower(animated.Path);
+                };
+                if (known != m_expMarks.end() && known->second.Kind == ExpPlan::Kind::Henge) {
+                    kind = ExpPlan::Kind::Henge;
+                    model = known->second.Model;
+                } else if (has("heathhenge")) {
+                    kind = ExpPlan::Kind::Henge;
+                } else if (e.EntityType == PluginSDK::EntityType::ExpeditionRemnant || has("expeditionrelic")) {
                     kind = ExpPlan::Kind::Relic;
                     if (known != m_expMarks.end()) mods = known->second.Mods;
                     if (mods.empty() && e.Components.OMP) {
@@ -3946,16 +4059,22 @@ private:
                             m_s.ExpRelicMods.try_emplace(mod.Id, 0.f);   // gives it a slider
                         }
                     }
+                    if (OnMoorOfFallenSkies()) {
+                        if (known != m_expMarks.end()) model = known->second.Model;
+                        if (model.empty()) readModel();
+                        const bool named = std::any_of(mods.begin(), mods.end(), [](const std::string& mod) {
+                            return AsciiLower(mod).find("runichenge") != std::string::npos;
+                        });
+                        if (named || ExpKindOfModel(model) == ExpPlan::Kind::Henge) kind = ExpPlan::Kind::Henge;
+                    }
                 } else if (has("subareaentrance")) {
                     kind = ExpPlan::Kind::Other;
                 } else if (marker) {
                     if (known != m_expMarks.end() && !known->second.Model.empty()) {
                         kind = known->second.Kind;
                         model = known->second.Model;
-                    } else if (e.Components.HasAnimated() && modelReads > 0) {
-                        --modelReads;
-                        const auto animated = ctx()->Components.ReadAnimated(e.Components.Animated);
-                        if (animated.Valid) model = AsciiLower(animated.Path);
+                    } else {
+                        readModel();
                         kind = ExpKindOfModel(model);
                     }
                 } else if (type == PluginSDK::EntityType::Chest && !has("shatterable")) {
@@ -4397,6 +4516,7 @@ private:
             LoadRecipesOnce();
             PrepareExpeditionPlan();
             AdviseExpedition();
+            CountHenges();
         }
         if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(1500))) {
             const bool keep = m_expOnlyIfBetter && ExpPlan::KeepRoute(m_expBombs, m_expNodes, m_expScore, m_expSolver);
@@ -4410,6 +4530,7 @@ private:
             m_expPlacedAtPlan = m_expSolver.In().Placed.size();
             m_expStatus = m_expBombs.empty() ? "nothing in reach" : "";
             AdviseExpedition();
+            CountHenges();
             LogRewards();
         }
     }
@@ -4471,6 +4592,33 @@ private:
         if (m_expReplans.size() > 30) m_expReplans.erase(m_expReplans.begin());
     }
 
+    // The Remnant that the Runic Henges give slots to: the only one there, or the one with the fewest
+    // of its own. -1 without henges.
+    static int HengeRemnant(const std::vector<ExpPlan::Node>& nodes) {
+        int found = -1;
+        bool henges = false;
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            henges = henges || nodes[i].Type == ExpPlan::Kind::Henge;
+            if (nodes[i].Type != ExpPlan::Kind::Remnant) continue;
+            if (found < 0 || nodes[i].Size < nodes[found].Size) found = static_cast<int>(i);
+        }
+        return henges ? found : -1;
+    }
+
+    // Counts the Runic Henges on the ground and on the route, for the window and the log.
+    void CountHenges() {
+        std::vector<std::pair<float, float>> placed, ahead;
+        for (const auto& p : m_expPlaced) placed.push_back({ p.X, p.Y });
+        for (size_t i = m_expDone; i < m_expBombs.size(); ++i) ahead.push_back({ m_expBombs[i].X, m_expBombs[i].Y });
+        const auto count = ExpPlan::CountHenges(m_expHengeSite, HengeRemnant(m_expHengeSite), placed, ahead, m_expEffBlastRadius);
+        if (count.Known && (count.Known != m_expHenges.Known || count.Placed != m_expHenges.Placed ||
+                            count.Planned != m_expHenges.Planned || count.Remnant != m_expHenges.Remnant)) {
+            LogExpedition("henges: seen=" + std::to_string(count.Known) + " placed=" + std::to_string(count.Placed) + " ahead=" +
+                          std::to_string(count.Planned) + " remnant=" + (count.Remnant ? "yes" : "no"));
+        }
+        m_expHenges = count;
+    }
+
     void PrepareExpeditionPlan() {
         // The nearest detonator that has not gone off.
         const uint32_t before = m_expStart.Id;
@@ -4528,6 +4676,27 @@ private:
         for (const auto& [id, n] : m_expRemnants) {
             if (inRange(n.X, n.Y)) in.Nodes.push_back(n);
         }
+        if (OnMoorOfFallenSkies()) {
+            for (const auto& [id, e] : m_expEncounters) {
+                const bool listed = std::any_of(in.Nodes.begin(), in.Nodes.end(), [&](const ExpPlan::Node& n) {
+                    return std::hypot(n.X - e.X, n.Y - e.Y) < 5.f;
+                });
+                const bool done = std::any_of(m_runeshapes.begin(), m_runeshapes.end(), [&](const RuneshapeEntry& rs) {
+                    const auto pos = m_runeshapePos.find(rs.Device.entityId);
+                    return rs.Device.completed && pos != m_runeshapePos.end() && std::hypot(pos->second.GridX - e.X, pos->second.GridY - e.Y) < 5.f;
+                });
+                if (listed || done) continue;
+                ExpPlan::Node n;
+                n.Type = ExpPlan::Kind::Remnant;
+                n.EntityId = id;
+                n.X = e.X;
+                n.Y = e.Y;
+                n.Z = e.Z;
+                n.Value = ExpTargetValue(m_s.ExpWeightRemnant);
+                n.Receives = 1.f;
+                in.Nodes.push_back(std::move(n));
+            }
+        }
         for (const auto& [id, mark] : m_expMarks) {
             if (!inRange(mark.X, mark.Y)) continue;
             ExpPlan::Node n;
@@ -4553,6 +4722,7 @@ private:
                     if (m_s.ExpWeightRelic <= -100.f) n.Never = true;
                     break;
                 }
+                case ExpPlan::Kind::Henge:     n.Value = 100.f; break;   // the planner puts them first by itself
                 case ExpPlan::Kind::Other:     n.Value = ExpTargetValue(m_s.ExpWeightOther); break;
                 case ExpPlan::Kind::Elite:     n.Value = ExpTargetValue(m_s.ExpWeightElite); n.Receives = 0.2f; break;
                 default:                       n.Value = ExpTargetValue(m_s.ExpWeightMonster); n.Receives = 0.1f; break;
@@ -4563,11 +4733,19 @@ private:
                 return std::fabs(o.X - n.X) < 1.f && std::fabs(o.Y - n.Y) < 1.f;
             });
             if (twin == in.Nodes.end()) in.Nodes.push_back(std::move(n));
-            else if (twin->Type != ExpPlan::Kind::Remnant && !twin->Never && (n.Never || n.Value > twin->Value)) *twin = std::move(n);
+            else if (n.Type == ExpPlan::Kind::Henge) *twin = std::move(n);
+            else if (twin->Type != ExpPlan::Kind::Remnant && twin->Type != ExpPlan::Kind::Henge && !twin->Never &&
+                     (n.Never || n.Value > twin->Value)) *twin = std::move(n);
         }
         std::sort(in.Nodes.begin(), in.Nodes.end(), [](const ExpPlan::Node& a, const ExpPlan::Node& b) {
             return a.X != b.X ? a.X < b.X : a.Y < b.Y;
         });
+        in.HengeRemnant = HengeRemnant(in.Nodes);
+        const auto hengesIn = [](const std::vector<ExpPlan::Node>& nodes) {
+            return std::count_if(nodes.begin(), nodes.end(), [](const ExpPlan::Node& n) { return n.Type == ExpPlan::Kind::Henge; });
+        };
+        const auto henges = hengesIn(in.Nodes);
+        m_expHengeSite = henges ? in.Nodes : std::vector<ExpPlan::Node>{};
 
         // An explosive on the marked point moves the route on instead of starting it over.
         ExpPlan::Change change;
@@ -4616,6 +4794,7 @@ private:
                 mix(targets, o.Own);
             }
             mix(targets, n.Never);
+            mix(targets, n.Type == ExpPlan::Kind::Henge);
         }
         for (const float w : in.Transfer) mix(settings, number(w));
         for (const float w : m_s.ExpRuneWeights) mix(settings, number(w));
@@ -4649,7 +4828,8 @@ private:
         change.HasRoute = !m_expBombs.empty();
         change.Searching = m_expSolver.Running();
         change.Rerolled = m_expRerolled;
-        change.Settled  = m_expSettled;
+        // Another henge is worth a new route even at the site.
+        change.Settled  = m_expSettled && henges <= hengesIn(m_expNodes);
         change.SinceLast = std::chrono::duration<float>(now - m_lastExpSolve).count();
         const ExpPlan::Replan decision = m_expReplanNow ? ExpPlan::Replan::Yes : ExpPlan::Decide(change);
         m_expNewTargets = change.HasRoute && change.Targets && decision == ExpPlan::Replan::No;
@@ -4674,7 +4854,7 @@ private:
             m_expSettingSig = settings;
             return;
         }
-        if (m_s.ExpBiggestLast) in.Last = ExpPlan::BiggestPack(in);
+        if (m_s.ExpBiggestLast && !henges) in.Last = ExpPlan::BiggestPack(in);
         if (m_walkable.Valid()) {
             in.CanPlace = [this](float x, float y) {
                 return ZonePath::IsCellWalkable(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(),
@@ -4694,6 +4874,7 @@ private:
     int ExpBombNumber(size_t i) const { return static_cast<int>(m_expPlacedAtPlan + i) + 1; }
 
     static ImU32 ExpBombColor(const ExpPlan::Bomb& b) {
+        if (b.HitsHenge) return IM_COL32(90, 235, 120, 240);
         if (b.NewRunes) return IM_COL32(255, 210, 60, 240);        // a golden rune starts here
         if (b.HitsRemnant) return IM_COL32(200, 130, 255, 235);
         return IM_COL32(55, 220, 255, 215);
@@ -5309,6 +5490,36 @@ private:
         Ui::Switch(label, shown);
     }
 
+    void DrawTempleTab() {
+        Ui::Section(I18n::Tr("sec_temple"));
+        Ui::Switch(I18n::TrId("settings_show_temple"), &m_s.ShowTemplePlanner);
+        Ui::Hint(I18n::Tr("hint_show_temple"));
+        ImGui::BeginDisabled(!m_s.ShowTemplePlanner);
+        const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full"), I18n::Tr("temple_goal_link") };
+        Ui::Row(I18n::Tr("settings_temple_goal"));
+        ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 3);
+        if (m_s.TempleGoal == static_cast<int>(Temple::Goal::Own)) {
+            char link[512];
+            snprintf(link, sizeof(link), "%s", m_s.TempleLink.c_str());
+            Ui::Row(I18n::Tr("settings_temple_link"));
+            if (ImGui::InputText("##temple_link", link, sizeof(link))) m_s.TempleLink = link;
+            if (ImGui::Button(I18n::TrId("btn_temple_paste"))) {
+                if (const char* copied = ImGui::GetClipboardText()) m_s.TempleLink = std::string(copied).substr(0, sizeof(link) - 1);
+            }
+            Temple::Board own;
+            Ui::Hint(Temple::ReadLink(m_s.TempleLink, own) ? I18n::Tr("hint_temple_link_ok") : I18n::Tr("hint_temple_link_none"));
+        }
+        Ui::Switch(I18n::TrId("settings_temple_medallions"), &m_s.TempleUseMedallions);
+        Ui::Switch(I18n::TrId("settings_temple_loose"), &m_s.ShowTempleLoose);
+        Ui::Hint(I18n::Tr("hint_temple_loose"));
+        Ui::Switch(I18n::TrId("settings_temple_steps"), &m_s.ShowTempleSteps);
+        ImGui::BeginDisabled(!m_s.ShowTempleSteps);
+        Ui::Switch(I18n::TrId("settings_temple_board"), &m_s.ShowTempleMap);
+        Ui::Slider(I18n::TrId("settings_temple_scale"), &m_s.TempleHudScale, 0.6f, 2.0f, "%.2f");
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+    }
+
     void DrawEndgameTab() {
         Ui::Section(I18n::Tr("sec_endgame"));
         Ui::Switch(I18n::TrId("settings_autohide_campaign_endgame"), &m_s.AutoHideCampaignInEndgame);
@@ -5652,6 +5863,7 @@ private:
         if (ImGui::Button(I18n::TrId("btn_dump_zone"))) {
             DumpCurrentZone();
             RequestSleepingDump();
+            DumpInterface();
         }
         const std::string summary = I18n::TrF("status_summary", {
             { "area",    m_areaId.empty() ? "-" : m_areaId },
@@ -5688,6 +5900,9 @@ private:
         Ui::Section(I18n::Tr("sec_exp_ring_colors"));
         ExpPlan::Bomb sample;
         legend(ExpBombColor(sample), I18n::Tr("legend_exp_other"));
+        sample.HitsHenge = true;
+        legend(ExpBombColor(sample), I18n::Tr("legend_exp_henge"));
+        sample.HitsHenge = false;
         sample.HitsRemnant = true;
         legend(ExpBombColor(sample), I18n::Tr("legend_exp_remnant"));
         sample.NewRunes = 1;
@@ -5831,6 +6046,12 @@ private:
         for (int k = 0; k < 8 && control; ++k, control = ctx()->Ui.Read(control).ParentAddress) out << "<" << ctx()->Ui.GetControlName(control);
         out << "\n";
         for (const auto& line : m_expReplans) out << "computed " << line << "\n";
+        for (const auto& [id, mark] : m_expMarks) {
+            if (!OnMoorOfFallenSkies()) break;
+            out << "mark id=" << id << " kind=" << static_cast<int>(mark.Kind) << " grid=(" << mark.X << "," << mark.Y << ") model=" << mark.Model;
+            for (const auto& mod : mark.Mods) out << " " << mod;
+            out << "\n";
+        }
         for (const uint32_t id : m_expUndone) out << "taken back id=" << id << "\n";
         for (const auto& p : m_expPlaced) out << "placed id=" << p.Id << " grid=(" << p.X << "," << p.Y << ")\n";
         for (size_t i = 0; i < m_expBombs.size(); ++i) {
@@ -5857,7 +6078,8 @@ private:
             for (const auto& e : ctx()->Game.GetSnapshot(type).Entities) {
                 const std::string path = AsciiLower(e.Path);
                 if (path.find("expeditiondetonator") == std::string::npos && path.find("expeditionexplosive") == std::string::npos &&
-                    path.find("expeditionplacement") == std::string::npos && path.find("expeditionrelic") == std::string::npos) continue;
+                    path.find("expeditionplacement") == std::string::npos && path.find("expeditionrelic") == std::string::npos &&
+                    path.find("henge") == std::string::npos && path.find("expedition2encounter") == std::string::npos) continue;
                 out << "object " << path << " id=" << e.Id << " grid=(" << e.GridPositionX << "," << e.GridPositionY << ") states:";
                 for (const auto& [name, value] : ReadNamedStates(e)) out << " " << name << "=" << value;
                 if (e.Components.HasStats()) {
@@ -5959,6 +6181,18 @@ private:
     std::chrono::steady_clock::time_point m_keyCaptureDrawn{};
     HudTitle                              m_runeTitle;
     HudTitle                              m_strongboxTitle;
+    HudTitle                              m_templeTitle;
+    TempleReader::Reader                  m_temple;
+    TempleView::Pictures                  m_templePictures;
+    bool                                  m_templePicturesTried = false;
+    std::optional<Temple::Planner>        m_templePlanner;
+    Temple::Plan                          m_templePlan;
+    std::vector<int>                      m_templeFocus;     // the tiles of the step the mouse is on
+    Temple::Board                         m_templeBoard{};   // what the plan was made for
+    std::vector<Temple::Card>             m_templeCards;
+    Temple::Medallions                    m_templeHeld;
+    int                                   m_templeGoal = -1;
+    std::string                           m_templeLink;
     ImVec2                                m_hoveredRowMin{ 0.f, 0.f };
     ImVec2                                m_hoveredRowMax{ 0.f, 0.f };
     std::unordered_set<uint64_t>          m_toggledRuneshapes;
@@ -6009,6 +6243,9 @@ private:
     bool                                  m_expImportFailed = false;
     bool                                  m_expReplanNow = false;      // asked for in the settings
     std::string                           m_expStatus;
+    std::unordered_map<uint32_t, ExpPoint> m_expEncounters;   // Remnants by their object, on the Moor
+    std::vector<ExpPlan::Node>            m_expHengeSite;     // all targets where there are henges
+    ExpPlan::HengeCount                   m_expHenges;
     uintptr_t                             m_expFrameRow = 0;
     std::chrono::steady_clock::time_point m_lastExpFrameRead{};
     int                                   m_expEffCharges     = 5;
@@ -6053,6 +6290,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.4.0",
+    "1.5.0",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
