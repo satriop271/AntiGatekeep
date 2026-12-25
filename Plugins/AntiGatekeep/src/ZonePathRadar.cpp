@@ -5378,6 +5378,10 @@ private:
 
     void DrawExpeditionTab() {
         if (!ImGui::BeginTabBar("##expedition_tabs")) return;
+        if (ImGui::BeginTabItem(I18n::TrId("sec_exp_show"))) {
+            DrawExpeditionDisplay();
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem(I18n::TrId("sec_exp_planner"))) {
             DrawExpeditionPlanner();
             ImGui::EndTabItem();
@@ -5394,10 +5398,6 @@ private:
             DrawExpeditionRelicWeights();
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem(I18n::TrId("sec_runeshape"))) {
-            DrawRuneListSettings();
-            ImGui::EndTabItem();
-        }
         ImGui::EndTabBar();
     }
 
@@ -5408,30 +5408,52 @@ private:
         ImGui::Combo("##currency", &m_s.RuneshapeCurrency, currItems, 4);
     }
 
-    void DrawRuneListSettings() {
-        Ui::Section(I18n::Tr("sec_rune_window"));
-        Ui::Switch(I18n::TrId("settings_show_runeshape_hud"), &m_s.ShowRuneshapeHud);
-        ImGui::BeginDisabled(!m_s.ShowRuneshapeHud && !m_s.ShowExpRuneWindow);
-        Ui::Switch(I18n::TrId("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized);
-        if (Ui::Switch(I18n::TrId("settings_runeshape_folded"), &m_s.RuneshapeListsFolded)) m_toggledRuneshapes.clear();
-        Ui::Switch(I18n::TrId("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted);
+    // Everything the Expedition features draw, by the place where it shows.
+    void DrawExpeditionDisplay() {
+        struct Item { const char* Label; bool* Value; bool Usable; };
+        const auto group = [](const char* title, std::initializer_list<Item> items) {
+            Ui::Section(I18n::Tr(title));
+            if (!Ui::BeginGrid(title)) return;
+            for (const Item& item : items) {
+                ImGui::TableNextColumn();
+                ImGui::BeginDisabled(!item.Usable);
+                Ui::Switch(I18n::TrId(item.Label), item.Value);
+                ImGui::EndDisabled();
+            }
+            ImGui::EndTable();
+        };
+        const bool planner = m_s.ShowExpeditionPlanner, lists = m_s.ShowRuneshapeHud;
+        group(I18n::Key("sec_exp_large_map"), {
+            { I18n::Key("settings_exp_map_route"), &m_s.ShowExpRouteOnMap, planner },
+            { I18n::Key("settings_exp_map_circles"), &m_s.ShowExpMapCircles, planner && m_s.ShowExpRouteOnMap },
+            { I18n::Key("settings_show_runeshape_map"), &m_s.ShowRuneshapeMapTags, true } });
+        group(I18n::Key("sec_exp_minimap"), {
+            { I18n::Key("settings_exp_minimap_next"), &m_s.ShowExpMinimapNext, planner },
+            { I18n::Key("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap, true } });
+        group(I18n::Key("sec_exp_ingame"), {
+            { I18n::Key("settings_exp_world_ring"), &m_s.ShowExpWorldRing, planner },
+            { I18n::Key("settings_exp_gold_frame"), &m_s.ShowExpGoldFrame, planner } });
+
+        const bool folded = m_s.RuneshapeListsFolded, window = lists || (planner && m_s.ShowExpRuneWindow);
+        group(I18n::Key("sec_rune_window"), {
+            { I18n::Key("settings_exp_rune_window"), &m_s.ShowExpRuneWindow, planner },
+            { I18n::Key("settings_show_runeshape_hud"), &m_s.ShowRuneshapeHud, true },
+            { I18n::Key("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized, window },
+            { I18n::Key("settings_runeshape_folded"), &m_s.RuneshapeListsFolded, lists },
+            { I18n::Key("settings_runeshape_hide_done"), &m_s.RuneshapeHideCompleted, lists } });
+        if (folded != m_s.RuneshapeListsFolded) m_toggledRuneshapes.clear();
+        ImGui::BeginDisabled(!window);
         DrawKeySetting(I18n::Tr("settings_runeshape_minimize_key"), &m_s.RuneshapeMinimizeKey, false);
         Ui::Slider(I18n::TrId("settings_runeshape_scale"), &m_s.RuneshapeHudScale, 0.6f, 2.0f, "%.2f");
         Ui::Slider(I18n::TrId("settings_runeshape_alpha"), &m_s.RuneshapeHudAlpha, 0.10f, 1.0f, "%.2f");
         ImGui::EndDisabled();
 
-        Ui::Section(I18n::Tr("sec_rune_list_shows"));
-        ImGui::BeginDisabled(!m_s.ShowRuneshapeHud);
-        Ui::Switch(I18n::TrId("settings_rune_list_name"), &m_s.RuneListRewardName);
-        Ui::Switch(I18n::TrId("settings_rune_list_price"), &m_s.RuneListPrice);
-        Ui::Switch(I18n::TrId("settings_rune_list_total"), &m_s.RuneListTotal);
-        Ui::Switch(I18n::TrId("settings_rune_list_runes"), &m_s.RuneListAllRunes);
-        Ui::Switch(I18n::TrId("settings_rune_list_rune_names"), &m_s.RuneListRuneNames);
-        ImGui::EndDisabled();
-
-        Ui::Section(I18n::Tr("sec_rune_marks"));
-        Ui::Switch(I18n::TrId("settings_show_runeshape_map"),     &m_s.ShowRuneshapeMapTags);
-        Ui::Switch(I18n::TrId("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap);
+        group(I18n::Key("sec_rune_list_shows"), {
+            { I18n::Key("settings_rune_list_price"), &m_s.RuneListPrice, lists },
+            { I18n::Key("settings_rune_list_total"), &m_s.RuneListTotal, lists },
+            { I18n::Key("settings_rune_list_runes"), &m_s.RuneListAllRunes, lists },
+            { I18n::Key("settings_rune_list_rune_names"), &m_s.RuneListRuneNames, lists },
+            { I18n::Key("settings_rune_list_name"), &m_s.RuneListRewardName, lists } });
 
         Ui::Section(I18n::Tr("sec_prices"));
         DrawPriceCurrency();
@@ -5442,6 +5464,8 @@ private:
             static_cast<int>(m_runeshapes.size()),
             ps.loaded ? "loaded" : "loading",
             ps.totalItems, ps.divineInChaos, divEx);
+
+        DrawRingLegend();
     }
 
     void DrawCampaignTab() {
@@ -5637,19 +5661,7 @@ private:
         ImGui::PopStyleColor();
     }
 
-    void DrawExpeditionPlanner() {
-        Ui::Section(I18n::Tr("sec_exp_show"));
-        Ui::Switch(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
-        ImGui::BeginDisabled(!m_s.ShowExpeditionPlanner);
-        Ui::Switch(I18n::TrId("settings_exp_world_ring"),  &m_s.ShowExpWorldRing);
-        Ui::Switch(I18n::TrId("settings_exp_minimap_next"), &m_s.ShowExpMinimapNext);
-        Ui::Switch(I18n::TrId("settings_exp_map_route"),   &m_s.ShowExpRouteOnMap);
-        ImGui::BeginDisabled(!m_s.ShowExpRouteOnMap);
-        Ui::Switch(I18n::TrId("settings_exp_map_circles"), &m_s.ShowExpMapCircles);
-        ImGui::EndDisabled();
-        Ui::Switch(I18n::TrId("settings_exp_rune_window"), &m_s.ShowExpRuneWindow);
-        Ui::Switch(I18n::TrId("settings_exp_gold_frame"),  &m_s.ShowExpGoldFrame);
-
+    void DrawRingLegend() const {
         const auto legend = [](ImU32 color, const char* text) {
             const float h = ImGui::GetFrameHeight();
             const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -5667,7 +5679,12 @@ private:
         legend(ExpBombColor(sample), I18n::Tr("legend_exp_remnant"));
         sample.NewRunes = 1;
         legend(ExpBombColor(sample), I18n::Tr("legend_exp_golden"));
+    }
 
+    void DrawExpeditionPlanner() {
+        ImGui::Spacing();
+        Ui::Switch(I18n::TrId("settings_exp_planner_enable"), &m_s.ShowExpeditionPlanner);
+        ImGui::BeginDisabled(!m_s.ShowExpeditionPlanner);
         Ui::Section(I18n::Tr("sec_exp_priorities"));
         Ui::Switch(I18n::TrId("settings_exp_biggest_last"), &m_s.ExpBiggestLast);
         Ui::Hint(I18n::Tr("hint_exp_biggest_last"));
@@ -5679,7 +5696,6 @@ private:
             ImGui::TextDisabled("= %.0f Exalted = %.0f Chaos", chaos / rates.exaltedInChaos, chaos);
         }
         ImGui::EndDisabled();
-        DrawPriceCurrency();
         if (ImGui::Button(I18n::TrId("btn_exp_replan"))) m_expReplanNow = true;
         Ui::Hint(I18n::Tr("hint_exp_replan"));
         ImGui::SameLine();
