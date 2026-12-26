@@ -85,6 +85,7 @@ struct Node {
     Kind        Type = Kind::Other;
     float       Value = 0.f;       // for unearthing it at all; below 0 it is avoided
     bool        Never = false;     // no planned blast may touch it
+    bool        Must = false;      // picked by the player: goes before all others
     float       Receives = 0.f;    // share of the carried runes' transfer weights it adds
     float       Size = 0.f;        // rune slots of a Remnant
     uint64_t    Own = 0;           // runes it has itself: carried to it, they add nothing
@@ -274,10 +275,11 @@ private:
     // best on every map.
     static constexpr float  kPulls[] = { 0.3f, 0.12f, 0.05f };
     // Runic Henges go before everything else: a slot for each caught before their Remnant, which is
-    // worth nothing without them, nor they without it.
+    // worth nothing without them, nor they without it. Targets the player has picked are searched for
+    // in the same way, as henges without a Remnant to end at.
     static constexpr size_t kMaxHenges = 10;
-    static constexpr float  kHengeSlot = 3000.f;
-    static constexpr float  kHengeRemnant = 1500.f;   // for the Remnant, per Henge caught before it
+    static constexpr float  kHengeSlot = 6000.f;
+    static constexpr float  kHengeRemnant = 3000.f;   // for the Remnant, per Henge caught before it
     static constexpr uint8_t kTooFar = 255;
 
     struct Point {
@@ -343,7 +345,7 @@ private:
             const Node& n = m_in.Nodes[i];
             if (covers[i]) { p.Hits.push_back(static_cast<uint16_t>(i)); continue; }
             const float d = std::hypot(n.X - x, n.Y - y);
-            if (n.Value > 0.f && d < around && n.Type != Kind::Henge) p.Around += n.Value * (1.f - d / around);
+            if (n.Value > 0.f && d < around && !m_goals[i]) p.Around += n.Value * (1.f - d / around);
         }
         m_points.push_back(std::move(p));
     }
@@ -364,7 +366,7 @@ private:
             minX = (std::min)(minX, a.X); maxX = (std::max)(maxX, a.X);
             minY = (std::min)(minY, a.Y); maxY = (std::max)(maxY, a.Y);
             AddPoint(a.X, a.Y, cells);
-            if (!m_henges.empty() && (a.Type == Kind::Henge || static_cast<int>(i) == m_in.HengeRemnant)) {
+            if (!m_henges.empty() && (m_goals[i] || static_cast<int>(i) == m_in.HengeRemnant)) {
                 // Caught at the edge of the blast they cost the least way.
                 for (int k = 0; k < 12; ++k) {
                     const float angle = static_cast<float>(k) * 0.5235988f;
@@ -428,13 +430,18 @@ private:
     // The Henges still to catch.
     void FindHenges(const State& start) {
         m_henges.clear();
+        m_goals.reset();
         m_hengeSets.clear();
         m_hengeNext = 0;
         const int rows = static_cast<int>(m_in.Nodes.size());
         if (m_in.HengeRemnant < 0 || m_in.HengeRemnant >= rows) m_in.HengeRemnant = -1;
         if (m_in.HengeRemnant >= 0 && start.Hit[m_in.HengeRemnant]) return;
         for (int i = 0; i < rows && m_henges.size() < kMaxHenges; ++i) {
-            if (m_in.Nodes[i].Type == Kind::Henge && !m_in.Nodes[i].Never) m_henges.push_back(i);
+            const Node& n = m_in.Nodes[i];
+            const bool goal = m_in.HengeRemnant >= 0 ? n.Type == Kind::Henge : n.Type == Kind::Henge || (n.Must && !start.Hit[i]);
+            if (!goal || n.Never) continue;
+            m_henges.push_back(i);
+            m_goals.set(i);
         }
         if (m_henges.empty()) return;
         for (uint32_t set = 0; set < (1u << m_henges.size()); ++set) m_hengeSets.push_back(set);
@@ -515,16 +522,23 @@ private:
 
     // What the Henges and their Remnant can still bring after an explosive at a point.
     float HengesAhead(int point, uint32_t open, int stepsLeft) const {
-        const float slot = kHengeSlot + m_in.Nodes[m_henges.front()].Value;
         const float remnant = m_in.HengeRemnant < 0 ? 0.f : m_in.Nodes[m_in.HengeRemnant].Value;
         const float each = m_in.HengeRemnant < 0 ? 0.f : kHengeRemnant;
         const int had = static_cast<int>(m_henges.size()) - std::popcount(open);
+        float best = 0.f;
+        int size = -1;
         for (const uint32_t set : m_hengeSets) {   // largest first
+            const int more = std::popcount(set);
+            if (more < size) break;
             if ((set & ~open) || m_hengeSteps[set * m_points.size() + point] > stepsLeft) continue;
-            const float more = static_cast<float>(std::popcount(set));
-            return slot * more + remnant + each * (static_cast<float>(had) + more);
+            size = more;
+            float sum = remnant + each * static_cast<float>(had + more);
+            for (size_t k = 0; k < m_henges.size(); ++k) {
+                if (set >> k & 1) sum += kHengeSlot + m_in.Nodes[m_henges[k]].Value;
+            }
+            best = (std::max)(best, sum);
         }
-        return 0.f;
+        return best;
     }
 
     // The same, kept while the search is at one depth: many routes stand at the same points.
@@ -543,7 +557,7 @@ private:
             if (s.Hit[i]) continue;
             gain += m_worth[choice][i].Gain;
             if (static_cast<int>(i) == m_in.Last) gain += kLastBonus;
-            if (m_in.Nodes[i].Type == Kind::Henge && HengesOpen(s)) gain += kHengeSlot;
+            if (m_goals[i] && HengesOpen(s)) gain += kHengeSlot;
             if (static_cast<int>(i) == m_in.HengeRemnant) gain += kHengeRemnant * static_cast<float>(HengesHit(s));
             if (runes) *runes |= m_worth[choice][i].Carries;
         }
@@ -560,7 +574,7 @@ private:
         for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
             const Node& n = m_in.Nodes[i];
             if (s.Hit[i] || n.Value <= 0.f) continue;
-            if (henges && (n.Type == Kind::Henge || static_cast<int>(i) == m_in.HengeRemnant)) continue;
+            if (henges && (m_goals[i] || static_cast<int>(i) == m_in.HengeRemnant)) continue;
             const float d = std::hypot(n.X - s.X, n.Y - s.Y);
             if (d >= reach) continue;
             const float last = static_cast<int>(i) == m_in.Last ? kLastBonus : 0.f;
@@ -727,6 +741,7 @@ private:
     std::vector<std::pair<float, int>> m_moves;
     std::vector<Worth> m_worth[kChoices];
     std::vector<int>      m_henges;       // their rows
+    Cover                 m_goals;        // the same as a set
     std::vector<uint32_t> m_hengeSets;    // every set of them, largest first
     size_t                m_hengeNext = 0;   // the set to work out next
     std::vector<uint8_t>  m_hengeSteps;

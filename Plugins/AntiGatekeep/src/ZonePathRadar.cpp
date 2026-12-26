@@ -3212,6 +3212,13 @@ private:
         return !stop.Number ? RowKind::Off : stop.Placed ? RowKind::Armed : RowKind::Ahead;
     }
 
+    // With picks the list is sorted by them, whether the route reaches them or not.
+    RowKind RowKindOf(const RuneshapeEntry& rs, const RouteStop& stop) const {
+        const RowKind kind = KindOf(rs, stop);
+        if (!m_expPicksOnly || kind == RowKind::Finished || kind == RowKind::Armed) return kind;
+        return Picked(rs.Device.entityId) ? RowKind::Ahead : RowKind::Off;
+    }
+
     std::unordered_map<uint64_t, RouteStop> RouteStops() const {
         std::unordered_map<uint64_t, RouteStop> stops;
         if (!m_s.ShowExpeditionPlanner || m_expStart.Id == 0) return stops;
@@ -3259,13 +3266,14 @@ private:
             const auto stop = stops.find(rs.Device.entityId);
             const bool planned = stop != stops.end();
             if (!lists || (m_s.RuneshapeHideCompleted && rs.Device.completed)) continue;
-            if (rs.BestChaos < minChaos && !rs.Device.isUnique && !planned) continue;
+            if (rs.BestChaos < minChaos && !rs.Device.isUnique && !planned && !Picked(rs.Device.entityId)) continue;
             rows.push_back({ &rs, planned ? stop->second : RouteStop{} });
         }
         // In the order of the explosives, placed ones first, then the rest by price.
-        std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
-            const RowKind ka = KindOf(*a.Rs, a.Stop), kb = KindOf(*b.Rs, b.Stop);
-            return ka != kb ? ka < kb : ka < RowKind::Off && a.Stop.Number < b.Stop.Number;
+        std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
+            const RowKind ka = RowKindOf(*a.Rs, a.Stop), kb = RowKindOf(*b.Rs, b.Stop);
+            const auto order = [](const Row& row) { return row.Stop.Number ? row.Stop.Number : 1000; };   // not reached: last
+            return ka != kb ? ka < kb : ka < RowKind::Off && order(a) < order(b);
         });
 
         ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
@@ -3315,18 +3323,52 @@ private:
                 ToggleRuneshapesMinimized();
             }
             if (!m_s.RuneshapeHudMinimized) {
+                if (route && m_expPicksOnly) DrawPicksLine(stops, clicked);
                 if (route) DrawRouteLines();
                 if (!rows.empty()) {
                     ImGui::Separator();
                     std::vector<RewardGroup> groups;
-                    for (const Row& row : rows) groups.push_back({ row.Rs, row.Stop.Number, KindOf(*row.Rs, row.Stop), false });
-                    DrawRewardGroups(groups, rates, input, clicked);
+                    for (const Row& row : rows) groups.push_back({ row.Rs, row.Stop.Number, RowKindOf(*row.Rs, row.Stop), false });
+                    DrawRewardGroups(groups, rates, input, clicked, route);
                 }
             }
         }
         ImGui::End();
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
+    }
+
+    // "Only my picks: 1, 2, 3   all on the route   clear".
+    void DrawPicksLine(const std::unordered_map<uint64_t, RouteStop>& stops, bool clicked) {
+        std::vector<int> picks, missing;
+        for (const auto& rs : m_runeshapes) {
+            if (!Picked(rs.Device.entityId) || rs.Device.completed) continue;
+            picks.push_back(rs.Number);
+            if (!stops.count(rs.Device.entityId)) missing.push_back(rs.Number);
+        }
+        const auto list = [](std::vector<int>& numbers) {
+            std::sort(numbers.begin(), numbers.end());
+            std::string text;
+            for (const int n : numbers) text += (text.empty() ? "" : ", ") + std::to_string(n);
+            return text;
+        };
+        const float gap = ImGui::GetFontSize();
+        ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.30f, 1.f), "Only my picks: %s", list(picks).c_str());
+        ImGui::SameLine(0.f, gap);
+        if (m_expReplanNow || m_expSolver.Running()) ImGui::TextDisabled("computing");
+        else if (missing.empty()) ImGui::TextColored(ImVec4(0.40f, 0.92f, 0.45f, 1.f), "all on the route");
+        else ImGui::TextColored(ImVec4(1.00f, 0.55f, 0.25f, 1.f), "out of reach: %s", list(missing).c_str());
+        ImGui::SameLine(0.f, gap);
+        const ImVec2 at = ImGui::GetCursorScreenPos(), size = ImGui::CalcTextSize("clear");
+        const ImVec2 from(at.x - 5.f, at.y - 1.f), to(at.x + size.x + 5.f, at.y + size.y + 1.f);
+        const bool lit = MouseIn(from, to);
+        ImGui::GetWindowDrawList()->AddRectFilled(from, to, lit ? IM_COL32(95, 108, 130, 255) : IM_COL32(60, 68, 82, 255), 3.f);
+        ImGui::TextUnformatted("clear");
+        m_runeTitle.Parts.push_back({ from, to });
+        if (clicked && lit) {
+            m_expPicks.clear();
+            PicksChanged();
+        }
     }
 
     // "Runic Henges: 3 placed, 5 ahead = 8 of 8", green once all eight count.
@@ -3409,11 +3451,11 @@ private:
         return total ? "+" + std::to_string(total) : std::string();
     }
 
-    static const char* CaptionOf(RowKind kind) {
+    static const char* CaptionOf(RowKind kind, bool picks) {
         switch (kind) {
             case RowKind::Armed: return "Will detonate";
-            case RowKind::Ahead: return "Next on the route";
-            case RowKind::Off:   return "Not on the route";
+            case RowKind::Ahead: return picks ? "My picks" : "Next on the route";
+            case RowKind::Off:   return picks ? "Skipped" : "Not on the route";
             default:             return "Finished";
         }
     }
@@ -3437,8 +3479,20 @@ private:
         dl->AddCircleFilled(tip, h * (0.09f + 0.05f * glow), IM_COL32(255, 200, 70, static_cast<int>(150.f + 105.f * glow)));
     }
 
+    static void DrawTick(ImDrawList* dl, const ImVec2& c, float a, bool on, bool lit) {
+        const ImVec2 from(c.x - a, c.y - a), to(c.x + a, c.y + a);
+        if (on) {
+            dl->AddRectFilled(from, to, lit ? IM_COL32(255, 226, 130, 255) : IM_COL32(255, 205, 60, 255), 2.f);
+            const ImVec2 mark[] = { ImVec2(c.x - a * 0.58f, c.y + a * 0.02f), ImVec2(c.x - a * 0.12f, c.y + a * 0.48f), ImVec2(c.x + a * 0.62f, c.y - a * 0.46f) };
+            dl->AddPolyline(mark, 3, IM_COL32(30, 24, 6, 255), 0, a * 0.32f);
+        } else {
+            dl->AddRectFilled(from, to, IM_COL32(12, 15, 22, 190), 2.f);
+            dl->AddRect(from, to, lit ? IM_COL32(255, 255, 255, 255) : IM_COL32(150, 158, 172, 255), 2.f, 0, 1.4f);
+        }
+    }
+
     // All Remnants below each other in a part that scrolls once it is taller than the screen allows.
-    void DrawRewardGroups(std::vector<RewardGroup>& groups, const PluginSDK::PriceRates& rates, ImGuiWindowFlags input, bool clicked) {
+    void DrawRewardGroups(std::vector<RewardGroup>& groups, const PluginSDK::PriceRates& rates, ImGuiWindowFlags input, bool clicked, bool boxes) {
         const auto width = [](const std::string& text) { return text.empty() ? 0.f : ImGui::CalcTextSize(text.c_str()).x; };
         const float font = ImGui::GetFontSize();
         const float line = std::floor(font * 1.35f), step = line + 2.f, gap = font * 0.6f;
@@ -3448,6 +3502,7 @@ private:
         const RowKind none = static_cast<RowKind>(-1);
         RowKind before = none;
         const float numbers = width("#00");
+        const float tick = boxes ? line * 1.05f : 0.f;   // the box to pick a Remnant with
         for (RewardGroup& g : groups) {
             const RuneshapeEntry& rs = *g.Rs;
             g.Folded = ListFolded(rs);
@@ -3477,7 +3532,7 @@ private:
                                           (std::max)(width("  you picked this"), advice && advice->Reward == static_cast<int>(i) ? width(ReachText(*advice)) : 0.f));
             }
         }
-        const float heading = line * 4.9f + numbers + (std::max)(headNone, headName + headPrice + headTotal + headRunes + headGolden + width("suggested") + gap * 5.f) + gap;
+        const float heading = tick + line * 4.9f + numbers + (std::max)(headNone, headName + headPrice + headTotal + headRunes + headGolden + width(m_expPicksOnly ? "out of reach" : "suggested") + gap * 5.f) + gap;
         const float content = (std::max)(heading, line * 1.4f + names + prices + totals + runes + gap * 4.f);
         const float room = (std::max)(step * 6.f, ImGui::GetIO().DisplaySize.y - ImGui::GetCursorScreenPos().y - 24.f);
         const bool scrolls = height > room;
@@ -3505,7 +3560,7 @@ private:
                 const ImVec2 at = ImGui::GetCursorScreenPos();
                 ImGui::Dummy(ImVec2(content, caption));
                 const auto count = std::count_if(groups.begin(), groups.end(), [&](const RewardGroup& o) { return o.Kind == g.Kind; });
-                const std::string label = std::string(CaptionOf(g.Kind)) + "  " + std::to_string(count);
+                const std::string label = std::string(CaptionOf(g.Kind, m_expPicksOnly)) + "  " + std::to_string(count);
                 const ImU32 color = ImGui::ColorConvertFloat4ToU32(KindColor(g.Kind));
                 dl->AddText(ImVec2(at.x, at.y + (caption - font) * 0.5f), color, label.c_str());
                 const float mid = at.y + caption * 0.5f;
@@ -3526,11 +3581,14 @@ private:
                 m_hoveredRowMin = ImVec2(ImGui::GetWindowPos().x, at.y);
                 m_hoveredRowMax = ImVec2(at.x + content, at.y + line);
             }
-            if (clicked && onHeading && !m_toggledRuneshapes.erase(id)) m_toggledRuneshapes.insert(id);
+            const bool canPick = boxes && g.Kind != RowKind::Finished && m_expRemnants.count(id) > 0;
+            const bool onBox = canPick && onHeading && ImGui::GetIO().MousePos.x < at.x + tick + line * 0.15f;
+            if (clicked && onBox) TogglePick(id);
+            else if (clicked && onHeading && !m_toggledRuneshapes.erase(id)) m_toggledRuneshapes.insert(id);
 
             // The heading: number on the map, explosive that catches it, and the reward it stands for.
             const bool armed = g.Kind == RowKind::Armed;
-            const float fade = g.Kind == RowKind::Finished ? 0.45f : 1.f;
+            const float fade = g.Kind == RowKind::Finished ? 0.45f : m_expPicksOnly && g.Kind == RowKind::Off ? 0.55f : 1.f;
             const auto tint = [&](ImVec4 c) { c.w *= fade; return ImGui::ColorConvertFloat4ToU32(c); };
             const ImVec2 to(at.x + content, at.y + line);
             const ImVec4 back = armed ? ImVec4(0.42f, 0.21f, 0.07f, 0.92f)
@@ -3538,11 +3596,12 @@ private:
             dl->AddRectFilled(at, to, tint(back), 3.f);
             if (g.Kind < RowKind::Off) dl->AddRectFilled(at, ImVec2(at.x + 3.f, to.y), tint(KindColor(g.Kind)), 1.f);
             if (onHeading) dl->AddRectFilled(at, to, IM_COL32(255, 255, 255, 32), 3.f);
-            const ImVec2 mid(at.x + line * 0.6f, at.y + line * 0.5f);
+            if (canPick) DrawTick(dl, ImVec2(at.x + line * 0.72f, at.y + line * 0.5f), line * 0.31f, Picked(id), onBox);
+            const ImVec2 mid(at.x + tick + line * 0.6f, at.y + line * 0.5f);
             const float a = line * 0.2f;
             if (g.Folded) dl->AddTriangleFilled(ImVec2(mid.x - a, mid.y - a * 1.2f), ImVec2(mid.x + a, mid.y), ImVec2(mid.x - a, mid.y + a * 1.2f), tint(ImVec4(1, 1, 1, 0.9f)));
             else dl->AddTriangleFilled(ImVec2(mid.x - a * 1.2f, mid.y - a), ImVec2(mid.x + a * 1.2f, mid.y - a), ImVec2(mid.x, mid.y + a), tint(ImVec4(1, 1, 1, 0.9f)));
-            float x = at.x + line * 1.1f;
+            float x = at.x + tick + line * 1.1f;
             ImVec4 color = RuneshapeColor(rs, rates);
             color.w = fade;
             DrawRuneshapeBadge(dl, ImVec2(x + line * 0.5f, mid.y), line * 0.40f, rs.Number, color);
@@ -3571,6 +3630,7 @@ private:
                 if (g.Folded) text(x, at.y, tint(GoldenColor(reward)), RunesText(reward));
                 x += headGolden + (headGolden > 0.f ? gap : 0.f);
                 if (picked >= 0) text(x, at.y, tint(gold), "picked");
+                else if (m_expPicksOnly && Picked(id) && !g.Stop && !m_expReplanNow && !m_expSolver.Running()) text(x, at.y, tint(ImVec4(1.00f, 0.55f, 0.25f, 1.f)), "out of reach");
                 else if (advice && g.Kind != RowKind::Finished) text(x, at.y, tint(green), "suggested");
             }
             if (g.Folded) continue;
@@ -3964,6 +4024,8 @@ private:
 
     void ClearExpedition() {
         m_expMarks.clear();
+        m_expPicks.clear();
+        m_expPicksOnly = false;
         m_expEncounters.clear();
         m_expHenges = {};
         m_expHengeSite.clear();
@@ -4637,6 +4699,22 @@ private:
         return henges ? found : -1;
     }
 
+    // Only what the player has ticked in the list, if anything still to go to is: the other Remnants
+    // are no targets then.
+    bool Picked(uint64_t remnant) const { return m_expPicks.count(remnant) > 0; }
+
+    void TogglePick(uint64_t remnant) {
+        if (!m_expPicks.erase(remnant)) m_expPicks.insert(remnant);
+        PicksChanged();
+    }
+
+    void PicksChanged() {
+        m_expPicksOnly = std::any_of(m_expPicks.begin(), m_expPicks.end(), [&](uint64_t id) { return m_expRemnants.count(id) > 0; });
+        m_expReplanNow = true;
+        m_expReplanWhy = m_expPicksOnly ? "your picks" : "no picks";
+        m_lastExpPlanTime = {};
+    }
+
     // Counts the Runic Henges on the ground and on the route, for the window and the log.
     void CountHenges() {
         std::vector<std::pair<float, float>> placed, ahead;
@@ -4705,8 +4783,25 @@ private:
             n.Z = pos->second.TerrainZ;
             m_expRemnants[rs.Device.entityId] = std::move(n);
         }
+        const bool picksOnly = std::any_of(m_expRemnants.begin(), m_expRemnants.end(), [&](const auto& entry) {
+            return Picked(entry.first) && inRange(entry.second.X, entry.second.Y);
+        });
+        if (picksOnly != m_expPicksOnly) {   // the last pick is finished, or belongs to another detonator
+            m_expPicksOnly = picksOnly;
+            m_expReplanNow = true;
+            m_expReplanWhy = picksOnly ? "your picks" : "no picks left";
+        }
         for (const auto& [id, n] : m_expRemnants) {
-            if (inRange(n.X, n.Y)) in.Nodes.push_back(n);
+            if (!inRange(n.X, n.Y)) continue;
+            in.Nodes.push_back(n);
+            if (!m_expPicksOnly) continue;
+            ExpPlan::Node& target = in.Nodes.back();
+            target.Must = Picked(id);
+            if (target.Must) continue;
+            // Caught by the way it still passes its runes on, but nothing is done for it.
+            target.Value = 0.f;
+            target.Receives = 0.f;
+            target.Options.clear();
         }
         if (OnMoorOfFallenSkies()) {
             for (const auto& [id, e] : m_expEncounters) {
@@ -4826,6 +4921,7 @@ private:
                 mix(targets, o.Own);
             }
             mix(targets, n.Never);
+            mix(targets, n.Must);
             mix(targets, n.Type == ExpPlan::Kind::Henge);
         }
         for (const float w : in.Transfer) mix(settings, number(w));
@@ -4870,10 +4966,11 @@ private:
         const auto count = [&](const char* what) {
             return std::string(what) + " (" + std::to_string(expected) + " to " + std::to_string(placed) + " explosives)";
         };
-        NoteReplan(m_expReplanNow ? "asked for" : elsewhere ? "another detonator" : change.OffRoute && placed < expected ? count("taken back")
+        NoteReplan(m_expReplanNow ? m_expReplanWhy : elsewhere ? "another detonator" : change.OffRoute && placed < expected ? count("taken back")
                    : change.OffRoute ? count("placed off the route") : change.Settings ? "settings" : change.Rerolled ? "reroll, only if better"
                    : change.JustPlaced ? "new targets, after an explosive" : change.HasRoute ? "new targets, only if better" : "no route yet");
         m_expReplanNow = false;
+        m_expReplanWhy = "asked for";
         m_expRerolled = false;
         m_lastExpSolve = now;
         m_expTargetSig = targets;
@@ -6273,7 +6370,10 @@ private:
     bool                                  m_expKept = false;           // the route shown is older than the last search
     float                                 m_expScore = 0.f;
     bool                                  m_expImportFailed = false;
-    bool                                  m_expReplanNow = false;      // asked for in the settings
+    bool                                  m_expReplanNow = false;      // asked for in the settings, or by a pick
+    std::string                           m_expReplanWhy = "asked for";
+    std::unordered_set<uint64_t>          m_expPicks;                  // Remnants ticked in the list
+    bool                                  m_expPicksOnly = false;      // the route goes to these alone
     std::string                           m_expStatus;
     std::unordered_map<uint32_t, ExpPoint> m_expEncounters;   // Remnants by their object, on the Moor
     std::vector<ExpPlan::Node>            m_expHengeSite;     // all targets where there are henges
