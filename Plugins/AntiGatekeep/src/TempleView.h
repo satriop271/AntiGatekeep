@@ -85,6 +85,9 @@ inline ImVec4 WhyColor(Why why) {
         case Why::Road:     return ImVec4(1.00f, 0.84f, 0.35f, 1.f);
         case Why::Reach:
         case Why::Around:
+        case Why::Door:
+        case Why::RoyalSpot:
+        case Why::Royal:
         case Why::Block:    return ImVec4(1.00f, 0.55f, 0.25f, 1.f);
         case Why::Bait:
         case Why::SpyFight: return ImVec4(0.45f, 0.75f, 1.00f, 1.f);
@@ -103,8 +106,12 @@ inline const char* WhyText(Why why) {
         case Why::Chain:    return "snake";
         case Why::Road:     return "road";
         case Why::Reach:    return "way to the Architect";
+        case Why::Door:     return "way to Atziri";
+        case Why::Royal:    return "way to the Royal Access Chamber";
+        case Why::RoyalSpot: return "closest free tile to Atziri";
+        case Why::Enough:   return "leave: one more room to clear";
         case Why::Around:   return "way around the red tile";
-        case Why::Block:    return "blocks the Architect";
+        case Why::Block:    return "fills a tile he could move to";
         case Why::Bait:     return "bait";
         case Why::SpyFight: return "levels up your Spymaster";
         case Why::KeepSpy:  return "leave: would fight your tier 1 Spymaster";
@@ -154,11 +161,19 @@ inline std::string PhaseText(const Plan& plan) {
         case Phase::KillArchitect: return "Step 1: the purple tile is his only free spot";
         case Phase::BuildSnake:    return plan.Guide ? "Step 2: build the snake to the Architect" : "Build your layout";
         case Phase::SnakeDone:     return plan.Guide ? "Snake finished: don't kill the Architect" : "Your layout is finished";
+        case Phase::ReachArchitect: return "Temple 1: build the way to the Architect";
+        case Phase::TakeRoyal:     return "Temple 1: kill the Architect";
+        case Phase::ReachDoor:     return "Temple 2: build the way to Atziri";
+        case Phase::ReachRoyal:    return "Temple 2: join the Royal Access Chamber";
+        case Phase::KillAtziri:    return "Temple 2: kill Atziri now";
     }
     return "";
 }
 
 // One line of advice below the heading.
+// Waiting for a better chance took longer than this in simulated temples.
+inline constexpr int kWorthATry = 8;
+
 inline std::string AdviceText(const Plan& plan) {
     switch (plan.Now) {
         case Phase::KillArchitect:
@@ -174,12 +189,22 @@ inline std::string AdviceText(const Plan& plan) {
                                            : "The red tile can't fall: the way to the Architect goes over it. Put paths on the dashed orange tiles, then it can.";
             }
             if (!plan.MustFall.empty()) return "Don't kill him yet. The red crossed tiles have to fall first.";
-            return "Don't kill him yet. He could still move to the small orange tiles.";
+            return plan.Chance >= kWorthATry
+                ? "Killing him is worth a try now. Filling more of the small orange tiles first makes it likelier."
+                : "Don't kill him yet. Fill the small orange tiles first, with rooms or paths: he could still move there.";
         case Phase::BuildSnake:
             if (!plan.MustFall.empty()) return "The red crossed tiles are in the way. Wait until they fall.";
             return plan.Goal < 0 ? "Your layout has no Architect, so he can stay where he is." : "Don't kill the Architect any more.";
         case Phase::SnakeDone:
             return plan.BaitCount < 9 ? "Add bait: keep at least 9 spare rooms." : "Keep the bait topped up.";
+        case Phase::ReachArchitect: return "Put paths on the dashed orange tiles. He gives you the Royal Access Chamber.";
+        case Phase::TakeRoyal:
+            return "Take the Royal Access Chamber from his console, on a tile close to Atziri. It needs a temple of level 75 or higher.";
+        case Phase::ReachDoor:
+            return plan.Exposed ? "Don't run the temple yet: the Royal Access Chamber is joined and Atziri isn't, so it would be lost for nothing."
+                                : "Don't join the Royal Access Chamber yet. It is lost when you leave, so her door comes first.";
+        case Phase::ReachRoyal:    return "The way to Atziri stands. Now join the chamber, which opens her door.";
+        case Phase::KillAtziri:    return "Clear the Royal Access Chamber first. Skip the Architect in this run: killing both costs most of the temple.";
         default: return "";
     }
 }
@@ -226,6 +251,10 @@ inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, co
     if (markLoose) {
         for (const int c : plan.AtRisk) Dashed(dl, grid.Corners(c, 0.92f), kRisk, strength(c), 3.f);
         for (const int c : plan.Spare) Dashed(dl, grid.Corners(c, 0.92f), kSpare, strength(c), 2.f);
+    }
+    if (plan.Rush) {
+        const ImVec2 door = grid.Center(Temple::kDoor);
+        TextAt(dl, ImVec2(door.x - grid.RowStep.x, door.y - grid.RowStep.y), tile * 0.30f, Tint(kRisk, 1.f), "Atziri");
     }
     int number = 0;
     for (const auto& m : plan.Moves) {
@@ -353,7 +382,7 @@ inline void DrawCards(const Board& after, const Plan& plan, const Pictures& pict
 // The contents of the plan's window. `focus`: the tiles to highlight now. Returns those the mouse asks for.
 // The small copy is on the left, the cards on the right.
 inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& planner, const Plan& plan, const Pictures& pictures,
-                                   const std::vector<int>& focus, float time, bool withBoard, bool markLoose) {
+                                   const std::vector<int>& focus, float time, bool withBoard, bool markLoose, const Temple::AtlasPoints& points) {
     std::vector<int> pointed;
     ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "%s", PhaseText(plan).c_str());
     if (PointedAt() && plan.Now < Phase::BuildSnake) pointed = { plan.Goal };
@@ -367,8 +396,15 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
         ImGui::TextColored(plan.Chance >= 50 ? WhyColor(Why::Chain) : grey, "If you kill him now: about %d%% to land on purple", plan.Chance);
         if (PointedAt()) pointed = { plan.Goal };
     }
-    ImGui::TextColored(grey, plan.Guide ? "Snake %d/%d" : "Rooms %d/%d", plan.ChainDone, plan.ChainSize);
+    if (plan.Rush) {
+        const int kills = Temple::KillsLeft(points);
+        if (kills < 0)       ImGui::TextColored(grey, "Open the temple part of your atlas tree once: I count your points there");
+        else if (kills == 0) ImGui::TextColored(WhyColor(Why::Chain), "Temple points %d/%d: full. You can go back to a snake", points.Spent, points.Total);
+        else                 ImGui::TextColored(WhyColor(Why::Chain), "Temple points %d/%d: %d more Atziri kill%s", points.Spent, points.Total, kills, kills == 1 ? "" : "s");
+    }
+    if (!plan.Rush) ImGui::TextColored(grey, plan.Guide ? "Snake %d/%d" : "Rooms %d/%d", plan.ChainDone, plan.ChainSize);
     if (markLoose) {
+        ImGui::TextColored(grey, "Falls when you close: about %d, with the Architect or Atziri killed about %d", plan.LostOnClosing, plan.LostWithBoss);
         ImGui::TextColored(grey, "Can destabilize:");
         ImGui::SameLine();
         ImGui::TextColored(plan.AtRisk.empty() ? grey : kRisk, "%d needed", static_cast<int>(plan.AtRisk.size()));

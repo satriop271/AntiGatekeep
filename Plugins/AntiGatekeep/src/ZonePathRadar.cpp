@@ -18,6 +18,7 @@
 #include "Pathfinder.h"
 #include "SettingsWidgets.h"
 #include "Strongbox.h"
+#include "TempleAtlas.h"
 #include "TempleDump.h"
 #include "TemplePlanner.h"
 #include "TempleReader.h"
@@ -1441,6 +1442,15 @@ private:
     // While the Temple Console is open: where each room card goes, on the game's grid and as a list.
     void DrawTemplePlan() {
         if (!m_s.ShowTemplePlanner) return;
+        TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
+        const TempleAtlas::Points before = points;
+        if (m_templeAtlas.Update(*ctx(), points) && points != before) {
+            m_s.TemplePoints = points.Spent;
+            m_s.TemplePointsTotal = points.Total;
+            m_s.TempleCalm = points.Calm;
+            m_s.Save(DirectoryPath());
+            m_templePlanner.reset();     // plans with what the passives take off
+        }
         const TempleReader::State& temple = m_temple.Update(*ctx());
         if (!temple.Open) return;
         const Temple::Medallions held = m_s.TempleUseMedallions ? temple.Held : Temple::Medallions{};
@@ -1454,6 +1464,7 @@ private:
             const auto goal = static_cast<Temple::Goal>(m_templeGoal);
             if (goal == Temple::Goal::Own && Temple::ReadLink(m_templeLink, own)) m_templePlanner.emplace(m_templeBoard, Temple::LayoutOf(own));
             else m_templePlanner.emplace(m_templeBoard, goal == Temple::Goal::Own ? Temple::Goal::Lock : goal);
+            m_templePlanner->SetCalm(m_s.TempleCalm);
             m_templePlan = m_templePlanner->Run(m_templeCards, m_templeHeld);
         }
         if (!m_templePictures.Image && !m_templePicturesTried) {
@@ -1487,7 +1498,7 @@ private:
             ImGui::SetWindowFontScale(m_s.TempleHudScale);
             ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Atziri's Temple");
             EndTitle(m_templeTitle, onTitle);
-            if (temple.Readable) m_templeFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleMap, m_s.ShowTempleLoose);
+            if (temple.Readable) m_templeFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleMap, m_s.ShowTempleLoose, points);
             else ImGui::TextUnformatted("The game changed: I can't read the rooms any more.");
             // Kept on the screen when it is wider than the room it was put in.
             const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), screen = ImGui::GetIO().DisplaySize;
@@ -5687,9 +5698,9 @@ private:
         Ui::Switch(I18n::TrId("settings_show_temple"), &m_s.ShowTemplePlanner);
         Ui::Hint(I18n::Tr("hint_show_temple"));
         ImGui::BeginDisabled(!m_s.ShowTemplePlanner);
-        const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full"), I18n::Tr("temple_goal_link") };
+        const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full"), I18n::Tr("temple_goal_link"), I18n::Tr("temple_goal_atziri") };
         Ui::Row(I18n::Tr("settings_temple_goal"));
-        ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 3);
+        ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 4);
         if (m_s.TempleGoal == static_cast<int>(Temple::Goal::Own)) {
             char link[512];
             snprintf(link, sizeof(link), "%s", m_s.TempleLink.c_str());
@@ -6375,6 +6386,7 @@ private:
     HudTitle                              m_strongboxTitle;
     HudTitle                              m_templeTitle;
     TempleReader::Reader                  m_temple;
+    TempleAtlas::Reader m_templeAtlas;
     TempleView::Pictures                  m_templePictures;
     bool                                  m_templePicturesTried = false;
     std::optional<Temple::Planner>        m_templePlanner;
@@ -6485,6 +6497,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.6.2",
+    "1.7.0",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")

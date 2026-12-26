@@ -33,7 +33,7 @@ inline Room RoomOfIcon(const std::string& picture) {
         { "Spymaster", Room::Spymaster },     { "Legion", Room::Legion },         { "Synthflesh", Room::Synthflesh },
         { "FleshSurgeon", Room::Surgeon },    { "Transcendent", Room::Transcendent }, { "Alchemy", Room::Alchemy },
         { "Thaumaturge", Room::Thaumaturge }, { "Golem", Room::Golem },           { "Corruption", Room::Corruption },
-        { "SacrificeRoom", Room::Sacrifice }, { "Sacrific", Room::Sacrificial },    { "Vault", Room::Vault },           { "Architect", Room::Architect },
+        { "AccessChamber", Room::Royal }, { "SacrificeRoom", Room::Sacrifice }, { "Sacrific", Room::Sacrificial },    { "Vault", Room::Vault },           { "Architect", Room::Architect },
     };
     for (const auto& [name, room] : kIcons) if (picture.find(name, at) != std::string::npos) return room;
     return Room::Unknown;
@@ -56,6 +56,7 @@ inline Room RoomOfNumber(int number) {
         Room::Golem, Room::Corruption, Room::Vault, Room::Sacrificial, Room::Restricted, Room::Architect, Room::Path,
     };
     if (number < 0 || number > 36) return Room::Unknown;
+    if (number == 27) return Room::Royal;
     return number < static_cast<int>(std::size(kRooms)) ? kRooms[number] : Room::Restricted;
 }
 
