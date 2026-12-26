@@ -111,7 +111,7 @@ inline const char* WhyText(Why why) {
         case Why::RoyalSpot: return "closest free tile to Atziri";
         case Why::Enough:   return "leave: one more room to clear";
         case Why::Around:   return "way around the red tile";
-        case Why::Block:    return "blocks the Architect";
+        case Why::Block:    return "fills a tile he could move to";
         case Why::Bait:     return "bait";
         case Why::SpyFight: return "levels up your Spymaster";
         case Why::KeepSpy:  return "leave: would fight your tier 1 Spymaster";
@@ -171,6 +171,9 @@ inline std::string PhaseText(const Plan& plan) {
 }
 
 // One line of advice below the heading.
+// Waiting for a better chance took longer than this in simulated temples.
+inline constexpr int kWorthATry = 8;
+
 inline std::string AdviceText(const Plan& plan) {
     switch (plan.Now) {
         case Phase::KillArchitect:
@@ -186,7 +189,9 @@ inline std::string AdviceText(const Plan& plan) {
                                            : "The red tile can't fall: the way to the Architect goes over it. Put paths on the dashed orange tiles, then it can.";
             }
             if (!plan.MustFall.empty()) return "Don't kill him yet. The red crossed tiles have to fall first.";
-            return "Don't kill him yet. He could still move to the small orange tiles.";
+            return plan.Chance >= kWorthATry
+                ? "Killing him is worth a try now. Filling more of the small orange tiles first makes it likelier."
+                : "Don't kill him yet. Fill the small orange tiles first, with rooms or paths: he could still move there.";
         case Phase::BuildSnake:
             if (!plan.MustFall.empty()) return "The red crossed tiles are in the way. Wait until they fall.";
             return plan.Goal < 0 ? "Your layout has no Architect, so he can stay where he is." : "Don't kill the Architect any more.";
