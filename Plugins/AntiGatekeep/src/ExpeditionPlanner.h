@@ -109,6 +109,8 @@ struct Input {
     std::vector<std::pair<float, float>> Placed;   // in order; the first is the first explosive
     float             Transfer[64] = {};           // weight of each rune on what comes after it
     std::function<bool(float, float)> CanPlace;    // empty = anywhere
+    // Whether the cable from one explosive (x, y) to the next has a clear way; empty = always.
+    std::function<bool(float, float, float, float)> CanLink;
 };
 
 struct Bomb {
@@ -264,7 +266,9 @@ public:
     bool Step(std::chrono::microseconds budget) {
         const auto end = std::chrono::steady_clock::now() + budget;
         while (m_running) {
-            if (m_hengeNext < m_hengeSets.size()) {
+            if (m_linkNext < m_byX.size() * 2) {
+                LinkPoint(m_linkNext++);
+            } else if (m_hengeNext < m_hengeSets.size()) {
                 CountSteps(static_cast<uint32_t>(m_hengeNext++));
             } else if (m_at < m_beam.size()) {
                 Expand(m_beam[m_at++]);
@@ -486,23 +490,33 @@ private:
     void LinkPoints() {
         m_links.clear();
         m_hengeSteps.clear();
-        if (m_henges.empty()) return;
-        const float place = m_in.PlaceDist * 0.98f;
-        std::vector<int> byX(m_points.size());
-        for (size_t i = 0; i < byX.size(); ++i) byX[i] = static_cast<int>(i);
-        std::sort(byX.begin(), byX.end(), [&](int a, int b) { return m_points[a].X < m_points[b].X; });
+        m_byX.clear();
+        m_linkNext = 0;
+        if (m_henges.empty() && !m_in.CanLink) return;
+        m_byX.resize(m_points.size());
+        for (size_t i = 0; i < m_byX.size(); ++i) m_byX[i] = static_cast<int>(i);
+        std::sort(m_byX.begin(), m_byX.end(), [&](int a, int b) { return m_points[a].X < m_points[b].X; });
         m_links.resize(m_points.size());
-        for (size_t i = 0; i < byX.size(); ++i) {
-            const Point& a = m_points[byX[i]];
-            for (size_t k = i + 1; k < byX.size() && m_points[byX[k]].X - a.X <= place; ++k) {
-                const Point& b = m_points[byX[k]];
-                const float dx = b.X - a.X, dy = b.Y - a.Y;
-                if (dx * dx + dy * dy > place * place) continue;
-                m_links[byX[i]].push_back(byX[k]);
-                m_links[byX[k]].push_back(byX[i]);
-            }
+        if (!m_henges.empty()) m_hengeSteps.assign((size_t{1} << m_henges.size()) * m_points.size(), kTooFar);
+    }
+
+    // One point's links to those right of it. Once all have theirs, the lists are sorted.
+    void LinkPoint(size_t i) {
+        if (i >= m_byX.size()) {
+            auto& links = m_links[i - m_byX.size()];
+            std::sort(links.begin(), links.end());
+            return;
         }
-        m_hengeSteps.assign((size_t{1} << m_henges.size()) * m_points.size(), kTooFar);
+        const float place = m_in.PlaceDist * 0.98f;
+        const Point& a = m_points[m_byX[i]];
+        for (size_t k = i + 1; k < m_byX.size() && m_points[m_byX[k]].X - a.X <= place; ++k) {
+            const Point& b = m_points[m_byX[k]];
+            const float dx = b.X - a.X, dy = b.Y - a.Y;
+            if (dx * dx + dy * dy > place * place) continue;
+            if (m_in.CanLink && !m_in.CanLink(a.X, a.Y, b.X, b.Y)) continue;
+            m_links[m_byX[i]].push_back(m_byX[k]);
+            m_links[m_byX[k]].push_back(m_byX[i]);
+        }
     }
 
     uint32_t HengesIn(const Cover& cover) const {
@@ -625,11 +639,14 @@ private:
         for (size_t choice = 0; choice < kChoices; ++choice) Weigh(s, carried, choice);
         const bool henges = HengesOpen(s);
         m_moves.clear();
-        for (size_t i = 0; i < m_points.size(); ++i) {
+        const std::vector<int>* links = s.Point >= 0 && !m_links.empty() ? &m_links[s.Point] : nullptr;
+        for (size_t k = 0; k < (links ? links->size() : m_points.size()); ++k) {
+            const size_t i = links ? static_cast<size_t>((*links)[k]) : k;
             const Point& p = m_points[i];
             const float dx = p.X - s.X, dy = p.Y - s.Y;
             const float d2 = dx * dx + dy * dy;
             if (d2 > place * place || d2 < 1.f) continue;
+            if (!links && m_in.CanLink && !m_in.CanLink(s.X, s.Y, p.X, p.Y)) continue;
             const float gain = Gain(s, p, 0, nullptr);
             // An empty step is only worth a long way.
             if (gain <= 0.f && !henges && d2 < place * place * 0.36f) continue;
@@ -795,6 +812,8 @@ private:
     size_t                m_hengeNext = 0;   // the set to work out next
     std::vector<uint8_t>  m_hengeSteps;
     std::vector<std::vector<int>> m_links;
+    std::vector<int>      m_byX;          // points from left to right
+    size_t                m_linkNext = 0; // the point to link next, then the list to sort
     std::unordered_map<uint64_t, float> m_hengesAhead;
     State              m_start;
     size_t             m_pass = 0;
