@@ -787,7 +787,7 @@ private:
             if (m_road[cell] && RoadHelps(cell)) {
                 // Both ends open to the road make it go on; a shape that turns off it only fills the tile.
                 const int along = RoadEnds(cell, card.Open);
-                if (along == 2 && !loop) { why = Why::Road; return 1500 + RoadRank(cell) + (card.Open == kAllSides ? 0 : 1); }
+                if (along == 2 && (!loop || LineWaits())) { why = Why::Road; return 1500 + RoadRank(cell) + (card.Open == kAllSides ? 0 : 1); }
             }
         }
         if (room == Room::Path && OnDetour(cell, card.Open)) {
@@ -912,10 +912,11 @@ private:
         m_route.fill(false);
         if (m_layout.Rush) { FindRush(); return; }
         if (FindWayAround()) { m_detourWhy = Why::Around; return; }
-        if (m_layout.Guide) return;                      // the guide has its road
+        if (m_layout.Guide && !(LineWaits() && RoadBlocked())) return;       // the guide has its road
         for (int i = 0; i < static_cast<int>(m_chain.size()); ++i) {
             const int to = Where(i);
             if (m_board[to].Kind != Room::Empty || (m_moving && KeepClear(to)) || !ParentStands(i)) continue;
+            if (m_layout.Guide && !OnEdge(to)) continue;
             if (CanPlace(m_board, m_reachable, { m_want[to] }, to)) continue;
             // Rather over tiles that stay empty; else over later rooms' tiles, where it has to fall again.
             if (DetourTo({ to }, false, m_reachable) || DetourTo({ to }, true, m_reachable)) return;
@@ -1085,6 +1086,22 @@ private:
             return false;
         };
         for (size_t i = from; i < road.size(); ++i) if (waits(road[i])) return true;
+        return false;
+    }
+
+    // Whether the line along the edge ends where only a path can carry it on: a Smithy that has its Golem
+    // Works takes no second one, unless that one stands beside a path as well.
+    bool LineWaits() const {
+        for (int i = 0; i < static_cast<int>(m_chain.size()); ++i) {
+            const int to = Where(i);
+            if (OnEdge(to) && m_board[to].Kind == Room::Empty && ParentStands(i) && !CanPlace(m_board, m_reachable, { m_want[to] }, to)) return true;
+        }
+        return false;
+    }
+
+    // Whether a room stands on the road before the place it still has to reach.
+    bool RoadBlocked() const {
+        for (const int c : Road()) if (m_board[c].Kind != Room::Empty && m_board[c].Kind != Room::Path && RoadHelps(c)) return true;
         return false;
     }
 
