@@ -327,6 +327,33 @@ inline void DrawTier(ImDrawList* dl, const Lattice& grid, int cell, const Temple
     TextAt(dl, ImVec2(at.x + size * 0.24f, at.y + size * 0.20f), size * 0.52f, TierColor(tile.Tier), TierText(tile.Tier));
 }
 
+// The passage between two joined tiles, across the gap between them.
+inline void DrawLink(ImDrawList* dl, const Lattice& grid, int a, int b, float alpha) {
+    const ImVec2 from = grid.Center(a), to = grid.Center(b), way(to.x - from.x, to.y - from.y);
+    const bool column = Temple::Row(a) == Temple::Row(b);             // the edge the passage goes through
+    const ImVec2 along = column ? grid.RowStep : grid.ColStep;
+    const auto at = [&](float t, float side) { return ImVec2(from.x + way.x * t + along.x * side, from.y + way.y * t + along.y * side); };
+    constexpr float w = 0.15f, start = 0.34f, end = 0.66f;
+    const ImU32 ground = ImGui::ColorConvertFloat4ToU32(ImVec4(0.27f, 0.21f, 0.12f, alpha));
+    const ImU32 edge = ImGui::ColorConvertFloat4ToU32(ImVec4(0.93f, 0.78f, 0.42f, alpha));
+    const float thick = (std::max)(1.2f, std::hypot(grid.ColStep.x, grid.ColStep.y) * 0.045f);
+    dl->AddQuadFilled(at(start, -w), at(end, -w), at(end, w), at(start, w), ground);
+    dl->AddLine(at(start, -w), at(end, -w), edge, thick);
+    dl->AddLine(at(start, w), at(end, w), edge, thick);
+}
+
+// All passages of a board. With a layout to reach, also its passages to come, dim.
+inline void DrawLinks(ImDrawList* dl, const Lattice& grid, const Board& board, const Board* target) {
+    const auto fits = [&](int c) { return board[c].Kind == Room::Empty || Temple::SameRoom(board[c].Kind, (*target)[c].Kind); };
+    for (int a = 0; a < Temple::kCells; ++a) {
+        for (const int b : Temple::Neighbours(a)) {
+            if (b < a) continue;
+            if (Temple::Joined(board, a, b)) DrawLink(dl, grid, a, b, 1.f);
+            else if (target && (board[a].Kind == Room::Empty || board[b].Kind == Room::Empty) && fits(a) && fits(b) && Temple::Joined(*target, a, b)) DrawLink(dl, grid, a, b, 0.40f);
+        }
+    }
+}
+
 // Quipolatl's Medallion: a golden diamond with an arrow up, at the top left of the tile.
 inline void DrawMedal(ImDrawList* dl, const Lattice& grid, int cell, float strength) {
     const float tile = std::hypot(grid.ColStep.x, grid.ColStep.y), r = tile * 0.19f;
@@ -350,6 +377,7 @@ inline std::vector<int> MedalsNow(const Board& board, const Board& target) {
 inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& board, const Temple::Planner& planner, const Plan& plan,
                            const Pictures& pictures, bool markLoose) {
     const float tile = std::hypot(grid.ColStep.x, grid.ColStep.y);
+    std::array<std::pair<ImU32, const char*>, Temple::kCells> labels;
     for (int c = 0; c < Temple::kCells; ++c) {
         const Room have = board[c].Kind, want = planner.Wanted(c);
         const auto p = grid.Corners(c, 0.92f);
@@ -366,7 +394,12 @@ inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& boa
             else                          fill = IM_COL32(52, 62, 88, 235);
         }
         Quad(dl, p, fill, IM_COL32(70, 72, 82, 160), 1.f);
-        const Room shown = have == Room::Empty ? want : have;
+        labels[c] = { text, label };
+    }
+    DrawLinks(dl, grid, board, &planner.Target());
+    for (int c = 0; c < Temple::kCells; ++c) {
+        const Room have = board[c].Kind, shown = have == Room::Empty ? planner.Wanted(c) : have;
+        const auto& [text, label] = labels[c];
         if (have == Room::Path) DrawPath(dl, grid, grid.Center(c), 0.92f, board[c].Open, 0.8f);
         else if (pictures.Has(shown)) pictures.Draw(dl, shown, grid.Center(c), tile * 0.85f, have == Room::Empty ? 0.42f : 1.f);
         else if (*label) TextAt(dl, grid.Center(c), tile * 0.27f, text, label);
@@ -415,7 +448,7 @@ inline void DrawCards(const Board& after, const Board& target, const Plan& plan,
         std::string goal;
         if (m.Reason == Why::Chain && target[m.Where].Tier > 1) goal = std::string(", to reach tier ") + TierText(target[m.Where].Tier) + (target[m.Where].Medal ? " with a medallion" : "");
         lines.push_back({ m.Where < 0 ? "-" : std::to_string(++number), m.Kind, NameWithTier(m.Kind, 1),
-                          std::string(m.Kind == Room::Sacrifice && m.Where < 0 ? "leave: no spare room to give up" : WhyText(m.Reason)) + goal + (m.Medallion ? ", from your medallion" : ""), WhyColor(m.Reason), m.Where, m.Open });
+                          std::string(m.Kind == Room::Sacrifice && m.Where < 0 ? "leave: no spare room to give up" : WhyText(m.Reason)) + goal + (m.Medallion ? ", from your medallion" : "") + (m.Loop ? ", a loop for now" : ""), WhyColor(m.Reason), m.Where, m.Open });
     }
     if (lines.empty()) ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "No room cards to place");
     for (const int c : plan.Protect) lines.push_back({ "+", after[c].Kind, NameWithTier(after[c].Kind, after[c].Tier), "protect it with Juatalotli's Medallion", kShield, c });
@@ -469,6 +502,10 @@ inline int DrawFinished(const Board& target, const Pictures& pictures, float acr
         const ImU32 fill = room == Room::Empty ? IM_COL32(24, 25, 30, 200) : room == Room::Architect ? IM_COL32(120, 55, 150, 235)
                          : room == Room::Path ? IM_COL32(88, 78, 48, 235) : IM_COL32(35, 110, 60, 235);
         Quad(dl, grid.Corners(c, 0.92f), fill, IM_COL32(70, 72, 82, 160), 1.f);
+    }
+    DrawLinks(dl, grid, target, nullptr);
+    for (int c = 0; c < Temple::kCells; ++c) {
+        const Room room = target[c].Kind;
         if (room == Room::Path) DrawPath(dl, grid, grid.Center(c), 0.92f, target[c].Open, 0.8f);
         else if (pictures.Has(room)) pictures.Draw(dl, room, grid.Center(c), tile * 0.85f, 1.f);
         else if (room != Room::Empty) TextAt(dl, grid.Center(c), tile * 0.27f, IM_COL32(220, 220, 220, 255), Temple::Info(room).Short);

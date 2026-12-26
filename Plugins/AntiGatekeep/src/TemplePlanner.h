@@ -576,6 +576,7 @@ struct Move {
     Why  Reason = Why::NoPlace;
     Sides Open = kAllSides;         // the path's shape
     bool Medallion = false;         // the room comes from a medallion, not from a card
+    bool Loop = false;              // it closes a loop, until one of the tiles around falls
 };
 
 // The medallions held that the plan can use.
@@ -702,6 +703,7 @@ public:
         std::vector<bool> used(cards.size(), false);
         for (size_t round = 0; round < cards.size(); ++round) {
             m_reachable = Reachable(m_board);
+            FindGroups();
             m_toArchitect = m_architect < 0 ? 0 : Nearest(m_architect);
             FindDetour();
             Move best;
@@ -717,7 +719,7 @@ public:
                     if (i >= dealt && (why != Why::Chain || score < kGrows)) continue;
                     if (score > bestScore) {
                         bestScore = score;
-                        best = { static_cast<int>(i), cards[i].Kind, c, why, cards[i].Open, i >= dealt };
+                        best = { static_cast<int>(i), cards[i].Kind, c, why, cards[i].Open, i >= dealt, MakesLoop(cards[i], c) };
                     }
                 }
             }
@@ -763,12 +765,14 @@ private:
         if (room == Room::Royal && m_layout.Rush && cell == RoyalSpot()) { why = Why::RoyalSpot; return 5000; }
         if (room == Room::Empty || room == Room::Unknown || room == Room::Architect || room == Room::Restricted || room == Room::Sacrifice || room == Room::Royal) return 0;
         if (!CanPlace(m_board, m_reachable, card, cell)) return 0;
+        const bool loop = MakesLoop(card, cell);
 
         if (m_want[cell] != Room::Empty && SameRoom(room, m_want[cell]) && Leads(room, card.Open, m_order[cell]) && !(m_moving && KeepClear(cell))) {
             why = Why::Chain;
             const int at = m_order[cell];
             // Next to a piece of the chain that stands already, it makes that piece longer.
             const bool grows = ParentStands(at) || AnyChild(at, [&](int child) { return Stands(child); });
+            if (loop && !grows) return 0;                // the road beside the snake falls later, so that loop opens again
             return (grows ? kGrows + kCells : 2000) - at;
         }
         if (cell == kDoor && m_detourWhy == Why::Door && m_detourStart == 0 && (room != Room::Path || (card.Open & kTop))) {
@@ -783,7 +787,7 @@ private:
             if (m_road[cell] && RoadHelps(cell)) {
                 // Both ends open to the road make it go on; a shape that turns off it only fills the tile.
                 const int along = RoadEnds(cell, card.Open);
-                if (along == 2) { why = Why::Road; return 1500 + RoadRank(cell) + (card.Open == kAllSides ? 0 : 1); }
+                if (along == 2 && !loop) { why = Why::Road; return 1500 + RoadRank(cell) + (card.Open == kAllSides ? 0 : 1); }
             }
         }
         if (room == Room::Path && OnDetour(cell, card.Open)) {
@@ -795,7 +799,7 @@ private:
             why = Why::Reach;
             return 1400 + 30 - Distance(cell, m_architect);
         }
-        if (m_moving) {
+        if (m_moving && !loop) {
             const int closes = Closes(cell);
             const bool rare = room == Room::Sacrificial || (room == Room::Spymaster);
             // A path on one of the snake's tiles is a loose end, which falls again once he has moved.
@@ -817,6 +821,7 @@ private:
         if (m_want[cell] != Room::Empty) return 0;       // a tile the snake needs
         if (m_road[cell] && RoadHelps(cell)) return 0;   // a tile the road needs
         if (m_layout.Rush && (m_route[cell] || cell == kDoor || SpareRooms() >= kEnoughRooms)) return 0;
+        if (loop) return 0;
         if (!SafeBait(room, card.Open, cell)) return 0;
         why = room == Room::Spymaster ? Why::SpyFight : Why::Bait;
         // Bait belongs near the entrance on the left, away from the Architect and the snake's turns.
@@ -850,6 +855,37 @@ private:
         if (parent != Layout::kLoose && !(open & SideTo(here, parent < 0 ? kEntrance : Where(parent)))) return false;
         if (m_layout.LeadsToGoal == order && !(open & SideTo(here, m_goal))) return false;
         return !AnyChild(order, [&](int child) { return !(open & SideTo(here, Where(child))); });
+    }
+
+    // Which tiles hang together: two tiles with the same number are joined in some way.
+    void FindGroups() {
+        m_group.fill(-1);
+        for (int c = 0; c < kCells; ++c) {
+            if (m_board[c].Kind == Room::Empty || m_group[c] >= 0) continue;
+            std::vector<int> queue{ c };
+            m_group[c] = c;
+            for (size_t i = 0; i < queue.size(); ++i) {
+                const int from = queue[i];
+                for (const int n : Neighbours(from)) {
+                    if (m_group[n] >= 0 || !Joined(m_board, from, n)) continue;
+                    m_group[n] = c;
+                    queue.push_back(n);
+                }
+            }
+        }
+    }
+
+    // Whether a card would join two tiles there that hang together already. Every room of a loop can fall,
+    // since the rest stays joined the other way around, so a loop unlocks the snake.
+    bool MakesLoop(const Card& card, int cell) const {
+        std::array<int, 4> met{};
+        size_t count = 0;
+        for (const int n : Neighbours(cell)) {
+            if (!Linked(card.Kind, m_board[n].Kind) || !(card.Open & SideTo(cell, n)) || !(m_board[n].Open & SideTo(n, cell))) continue;
+            if (std::find(met.begin(), met.begin() + count, m_group[n]) != met.begin() + count) return true;
+            met[count++] = m_group[n];
+        }
+        return false;
     }
 
     // How many of the road's two directions this shape is open to on this tile.
@@ -1258,7 +1294,8 @@ private:
     const std::vector<Step>& m_chain;
     int                      m_goal = -1;
     std::array<Room, kCells> m_want{};
-    Board m_target{};
+    Board                    m_target{};
+    std::array<int, kCells>  m_group{};
     std::array<int, kCells>  m_order{};
     std::array<bool, kCells> m_road{};
     std::array<bool, kCells> m_reachable{};
