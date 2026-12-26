@@ -15,6 +15,7 @@
 #include "ExpeditionRecipes.h"
 #include "IconTexture.h"
 #include "LevelingGuide.h"
+#include "MouseCatcher.h"
 #include "Pathfinder.h"
 #include "SettingsWidgets.h"
 #include "Strongbox.h"
@@ -79,7 +80,7 @@ public:
         m_guide.SaveProgress(DirectoryPath());
         SaveTimerState();
         ctx()->Overlay.SetWantsOverlayInput(false);
-        KeepGameInFront(false);
+        m_catcher.Stop();
         m_walkable.Reset();
         m_heights.Reset();
         m_rooms = {};
@@ -148,7 +149,7 @@ public:
     }
 
     void DrawUI() override {
-        KeepGameInFront(std::exchange(m_takesMouse, false));
+        if (!std::exchange(m_takesMouse, false)) m_catcher.Hide();
         if (!HostCompatible()) {
             ctx()->Overlay.SetWantsOverlayInput(false);
             return;
@@ -162,6 +163,7 @@ public:
         if (ctx()->ImGuiContext) {
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
         }
+        m_catcher.Deliver();
 
         AppendSleepingDumpWhenReady();
 
@@ -1353,8 +1355,13 @@ private:
     // Whether the mouse is on the title or drags it; asks for the mouse if so.
     bool GrabTitle(HudTitle& title) {
         const ImGuiIO& io = ImGui::GetIO();
-        const bool inside = MouseIn(title.Min, title.Max) ||
-                            std::any_of(title.Parts.begin(), title.Parts.end(), [](const auto& p) { return MouseIn(p.first, p.second); });
+        std::pair<ImVec2, ImVec2> part{ title.Min, title.Max };
+        bool inside = MouseIn(title.Min, title.Max);
+        for (const auto& p : title.Parts) {
+            if (inside || !MouseIn(p.first, p.second)) continue;
+            inside = true;
+            part = p;
+        }
         // A button that went down in the game stays the game's, as when the player walks with it held.
         const bool pressed = ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) != 0;
         const bool over = inside && (title.Over || !pressed);
@@ -1364,43 +1371,21 @@ private:
         else if (over && ImGui::IsMouseClicked(0)) title.Held = true;   // the mouse may outrun the window
         if (dropped) m_s.Save(DirectoryPath());
         const bool grabbed = over || title.Held;
-        if (grabbed || !m_s.LockLevelingHud) ctx()->Overlay.SetWantsOverlayInput(true);
-        m_takesMouse |= grabbed;
+        const bool ours = grabbed && m_s.LockLevelingHud && !ctx()->Game.IsMenuVisible() && CatchMouse(part);
+        if ((grabbed && !ours) || !m_s.LockLevelingHud) ctx()->Overlay.SetWantsOverlayInput(true);
         return grabbed;
     }
 
-    // Windows brings a window to the front when it is clicked. For the overlay that means the game
-    // loses the keyboard, and the overlay may hide. While the mouse is on one of our windows the
-    // overlay takes the click without that. Not with PoeFixer's menu open, where one may type.
-    void KeepGameInFront(bool on) {
-        on = on && !ctx()->Game.IsMenuVisible();
-        if (!on && !m_overlayWindow) return;
-        if (on && !IsWindow(m_overlayWindow)) m_overlayWindow = OverlayWindow();
-        if (!m_overlayWindow) return;
-        // PoeFixer changes the styles of this window as well, so look each time.
-        const LONG_PTR style = GetWindowLongPtrW(m_overlayWindow, GWL_EXSTYLE);
-        const LONG_PTR wanted = on ? style | WS_EX_NOACTIVATE : style & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE);
-        if (IsWindow(m_overlayWindow) && style != wanted) SetWindowLongPtrW(m_overlayWindow, GWL_EXSTYLE, wanted);
-        if (!on) m_overlayWindow = nullptr;
-    }
-
-    // PoeFixer's overlay: the see-through window of this thread that covers the middle of the game.
-    // None if it already never comes to the front, as then there is nothing to change or put back.
-    HWND OverlayWindow() const {
-        struct Search { POINT Middle{}; HWND Found = nullptr; } search;
-        RECT game{};
-        if (!GetWindowRect(ctx()->Game.GetGameWindow(), &game)) return nullptr;
-        search.Middle = { (game.left + game.right) / 2, (game.top + game.bottom) / 2 };
-        EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM data) -> BOOL {
-            auto& found = *reinterpret_cast<Search*>(data);
-            const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
-            RECT area{};
-            if (!IsWindowVisible(window) || !(style & WS_EX_LAYERED) || !GetWindowRect(window, &area) ||
-                !PtInRect(&area, found.Middle)) return TRUE;
-            if (!(style & WS_EX_NOACTIVATE)) found.Found = window;
-            return FALSE;
-        }, reinterpret_cast<LPARAM>(&search));
-        return search.Found;
+    // Takes the mouse in a part of one of our windows, without PoeFixer's overlay (see MouseCatcher).
+    bool CatchMouse(const std::pair<ImVec2, ImVec2>& part) {
+        POINT game{};
+        if (!ctx()->Game.IsForeground() || !ClientToScreen(ctx()->Game.GetGameWindow(), &game)) return false;
+        const RECT area{ game.x + static_cast<LONG>(std::floor(part.first.x)), game.y + static_cast<LONG>(std::floor(part.first.y)),
+                         game.x + static_cast<LONG>(std::ceil(part.second.x)), game.y + static_cast<LONG>(std::ceil(part.second.y)) };
+        if (!m_catcher.Show(area)) return false;
+        ImGui::SetNextFrameWantCaptureMouse(false);   // nor should PoeFixer take it by itself
+        m_takesMouse = true;
+        return true;
     }
 
     // Called right after the last item of the title line.
@@ -3310,7 +3295,7 @@ private:
             const ImVec2 mouse = ImGui::GetIO().MousePos;
             char text[112];
             std::snprintf(text, sizeof(text), "window: pressed at %.0f,%.0f in it, %s%s", mouse.x - m_expWindowBox[0].x,
-                          mouse.y - m_expWindowBox[0].y, grabbed ? m_overlayWindow ? "taken, game stays in front" : "taken" : "left to the game",
+                          mouse.y - m_expWindowBox[0].y, grabbed ? m_takesMouse ? "taken by our window" : "taken" : "left to the game",
                           GetForegroundWindow() == ctx()->Game.GetGameWindow() ? "" : ", game not in front");
             LogExpedition(text);
         }
@@ -4304,7 +4289,7 @@ private:
         m_expPlacedBefore = placed;
         m_expMarksBefore = m_expMarks;
         m_expPlaced = std::move(placed);
-        if (more) LearnFromPlaced();
+        if (more) LogCable();
     }
 
     void ForgetExplosivesLeft() {
@@ -4766,9 +4751,8 @@ private:
         return line;
     }
 
-    // An explosive just placed shows what the game allows. Where its cable crosses ground that the
-    // route keeps clear of, the rule is too strict, and the route may use such ground from now on.
-    void LearnFromPlaced() {
+    // An explosive just placed shows what the game allows: what lies under its cable goes to the log.
+    void LogCable() {
         const size_t n = m_expPlaced.size();
         if (n == 0 || !m_walkable.Valid()) return;
         const ExpPoint& to = m_expPlaced.back();
@@ -4781,11 +4765,6 @@ private:
                       static_cast<int>(n), length, edge.Blocked, edge.First, edge.Last, wall.Blocked,
                       GroundAt(from.X, from.Y), GroundAt(to.X, to.Y));
         LogExpedition(text);
-        const int allowed = wall.Blocked >= 4 ? 0 : edge.Blocked >= 4 ? 1 : 2;   // a cell or two may be rounding
-        if (allowed >= m_expLineGround) return;
-        m_expLineGround = allowed;
-        m_expReplanNow = true;
-        m_expReplanWhy = "the game allows such a cable";
     }
 
     // Kept in the log when it changes: whether the Expedition window is there, and if not, why.
@@ -5181,12 +5160,9 @@ private:
                 return GroundAt(x, y) >= 2 && GroundAt(x - 2.f, y) >= 2 && GroundAt(x + 2.f, y) >= 2 &&
                        GroundAt(x, y - 2.f) >= 2 && GroundAt(x, y + 2.f) >= 2;
             };
-            // The game also refuses it when something stands between it and the one before.
-            if (m_expLineGround > 0) {
-                in.CanLink = [this](float ax, float ay, float bx, float by) {
-                    return LineOver(ax, ay, bx, by, m_expLineGround).Blocked == 0;
-                };
-            }
+            // The game also refuses it when some things stand between it and the one before. The ground
+            // does not tell which: explosives were placed across walls as well.
+            in.IsClear = [this](float ax, float ay, float bx, float by) { return LineOver(ax, ay, bx, by, 2).Blocked == 0; };
         }
         if (!m_expOnlyIfBetter) m_expStatus = "computing route...";
         m_expSolver.Begin(std::move(in));
@@ -6507,7 +6483,7 @@ private:
     const int*                            m_keyCapture = nullptr;     // the setting that waits for a key
     std::chrono::steady_clock::time_point m_keyCaptureDrawn{};
     bool                                  m_takesMouse = false;        // the mouse is on one of our windows
-    HWND                                  m_overlayWindow = nullptr;   // while kept from coming to the front
+    MouseCatcher                          m_catcher;
     HudTitle                              m_runeTitle;
     HudTitle                              m_strongboxTitle;
     HudTitle                              m_templeTitle;
@@ -6571,7 +6547,6 @@ private:
     bool                                  m_expKept = false;           // the route shown is older than the last search
     float                                 m_expScore = 0.f;
     bool                                  m_expImportFailed = false;
-    int                                   m_expLineGround = 2;         // the least ground a cable may cross: see LearnFromPlaced
     std::string                           m_expWindowState;
     std::chrono::steady_clock::time_point m_expWindowSeen{};
     std::vector<ImVec2>                   m_expWindowBox;              // corners of the window as last drawn

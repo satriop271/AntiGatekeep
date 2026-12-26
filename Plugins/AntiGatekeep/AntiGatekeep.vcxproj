@@ -91,6 +91,7 @@
   <ItemGroup>
     <ClInclude Include="src\ExpeditionRecipes.h" />
     <ClInclude Include="src\LevelingGuide.h" />
+    <ClInclude Include="src\MouseCatcher.h" />
     <ClInclude Include="src\Pathfinder.h" />
     <ClInclude Include="src\Strongbox.h" />
     <ClInclude Include="src\TempleDump.h" />

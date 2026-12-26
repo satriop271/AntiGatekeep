@@ -109,8 +109,9 @@ struct Input {
     std::vector<std::pair<float, float>> Placed;   // in order; the first is the first explosive
     float             Transfer[64] = {};           // weight of each rune on what comes after it
     std::function<bool(float, float)> CanPlace;    // empty = anywhere
-    // Whether the cable from one explosive (x, y) to the next has a clear way; empty = always.
-    std::function<bool(float, float, float, float)> CanLink;
+    // Whether the cable from one explosive (x, y) to the next has a clear way; empty = always. Such
+    // ways are preferred, as the game may refuse the others.
+    std::function<bool(float, float, float, float)> IsClear;
 };
 
 struct Bomb {
@@ -298,6 +299,9 @@ private:
     static constexpr float  kUnpicked = 300.f;
     static constexpr float  kPickBySide = 0.02f;
     static constexpr float  kPickLength = 0.05f;
+    // A step whose cable has something in its way: worth a detour, but no further explosive to a pick.
+    static constexpr float  kPickBlocked = 190.f;
+    static constexpr float  kBlocked = 10.f;
     static constexpr float  kHengeRemnant = 3000.f;   // for the Remnant, per Henge caught before it
     static constexpr float  kRemnantBerth = 1.5f;    // blast radii to stay away from it until then
     static constexpr uint8_t kTooFar = 255;
@@ -492,7 +496,7 @@ private:
         m_hengeSteps.clear();
         m_byX.clear();
         m_linkNext = 0;
-        if (m_henges.empty() && !m_in.CanLink) return;
+        if (m_henges.empty() && !m_in.IsClear) return;
         m_byX.resize(m_points.size());
         for (size_t i = 0; i < m_byX.size(); ++i) m_byX[i] = static_cast<int>(i);
         std::sort(m_byX.begin(), m_byX.end(), [&](int a, int b) { return m_points[a].X < m_points[b].X; });
@@ -504,7 +508,7 @@ private:
     void LinkPoint(size_t i) {
         if (i >= m_byX.size()) {
             auto& links = m_links[i - m_byX.size()];
-            std::sort(links.begin(), links.end());
+            std::sort(links.begin(), links.end(), [](const Cable& a, const Cable& b) { return a.To < b.To; });
             return;
         }
         const float place = m_in.PlaceDist * 0.98f;
@@ -513,9 +517,9 @@ private:
             const Point& b = m_points[m_byX[k]];
             const float dx = b.X - a.X, dy = b.Y - a.Y;
             if (dx * dx + dy * dy > place * place) continue;
-            if (m_in.CanLink && !m_in.CanLink(a.X, a.Y, b.X, b.Y)) continue;
-            m_links[m_byX[i]].push_back(m_byX[k]);
-            m_links[m_byX[k]].push_back(m_byX[i]);
+            const bool blocked = m_in.IsClear && !m_in.IsClear(a.X, a.Y, b.X, b.Y);
+            m_links[m_byX[i]].push_back({ m_byX[k], blocked });
+            m_links[m_byX[k]].push_back({ m_byX[i], blocked });
         }
     }
 
@@ -546,7 +550,7 @@ private:
         }
         for (int after = 0; after < most; ++after) {
             for (size_t k = 0; k < from[after].size(); ++k) {
-                for (const int before : m_links[from[after][k]]) {
+                for (const auto [before, blocked] : m_links[from[after][k]]) {
                     if (steps[before] <= after + 1) continue;
                     steps[before] = static_cast<uint8_t>(after + 1);
                     // An empty step on the way, unless the Remnant is caught there too early.
@@ -639,44 +643,45 @@ private:
         for (size_t choice = 0; choice < kChoices; ++choice) Weigh(s, carried, choice);
         const bool henges = HengesOpen(s);
         m_moves.clear();
-        const std::vector<int>* links = s.Point >= 0 && !m_links.empty() ? &m_links[s.Point] : nullptr;
+        const std::vector<Cable>* links = s.Point >= 0 && !m_links.empty() ? &m_links[s.Point] : nullptr;
         for (size_t k = 0; k < (links ? links->size() : m_points.size()); ++k) {
-            const size_t i = links ? static_cast<size_t>((*links)[k]) : k;
+            const size_t i = links ? static_cast<size_t>((*links)[k].To) : k;
             const Point& p = m_points[i];
             const float dx = p.X - s.X, dy = p.Y - s.Y;
             const float d2 = dx * dx + dy * dy;
             if (d2 > place * place || d2 < 1.f) continue;
-            if (!links && m_in.CanLink && !m_in.CanLink(s.X, s.Y, p.X, p.Y)) continue;
             const float gain = Gain(s, p, 0, nullptr);
             // An empty step is only worth a long way.
             if (gain <= 0.f && !henges && d2 < place * place * 0.36f) continue;
-            m_moves.push_back({ gain, static_cast<int>(i) });
+            const bool blocked = links ? (*links)[k].Blocked : m_in.IsClear && !m_in.IsClear(s.X, s.Y, p.X, p.Y);
+            const float cost = !blocked ? 0.f : m_picks ? kPickBlocked : kBlocked;
+            m_moves.push_back({ gain - cost, static_cast<int>(i), cost });
         }
         // The best by gain, and the empty or poor steps that lead towards the rest. This first
         // choice takes what lies around a point without regard to what is hit already; Pull is exact.
         if (stepsLeft > 0) {
             for (auto& move : m_moves) {
-                const Point& p = m_points[move.second];
-                move.first += kPulls[m_pass] * p.Around;
+                const Point& p = m_points[move.Point];
+                move.Rank += kPulls[m_pass] * p.Around;
                 if (henges && (m_in.HengeRemnant < 0 || !p.Covers[m_in.HengeRemnant])) {
-                    move.first += HengesAheadOf(s.Hit | p.Covers, move.second, stepsLeft);
+                    move.Rank += HengesAheadOf(s.Hit | p.Covers, move.Point, stepsLeft);
                 }
             }
         }
         const size_t keep = (std::min)(kPerState, m_moves.size());
         std::partial_sort(m_moves.begin(), m_moves.begin() + static_cast<std::ptrdiff_t>(keep), m_moves.end(),
-                          [](const auto& a, const auto& b) { return a.first > b.first; });
+                          [](const auto& a, const auto& b) { return a.Rank > b.Rank; });
         for (size_t k = 0; k < keep; ++k) {
-            const Point& p = m_points[m_moves[k].second];
+            const Point& p = m_points[m_moves[k].Point];
             float scores[kChoices];
             uint64_t runes[kChoices];
             for (size_t choice = 0; choice < kChoices; ++choice) {
                 runes[choice] = s.Runes;
-                scores[choice] = s.Score + Gain(s, p, choice, &runes[choice]);
+                scores[choice] = s.Score + Gain(s, p, choice, &runes[choice]) - m_moves[k].Cost;
                 // Not worth a route of its own when another choice gives as much of both.
                 bool same = false;
                 for (size_t c = 0; c < choice; ++c) same = same || (scores[c] >= scores[choice] && (runes[c] | runes[choice]) == runes[c]);
-                if (!same) AddState(s, p, m_moves[k].second, static_cast<int>(choice), scores[choice], runes[choice], stepsLeft);
+                if (!same) AddState(s, p, m_moves[k].Point, static_cast<int>(choice), scores[choice], runes[choice], stepsLeft);
             }
         }
     }
@@ -803,7 +808,8 @@ private:
     std::vector<Link>  m_arena;
     std::vector<State> m_beam;
     std::vector<State> m_next;
-    std::vector<std::pair<float, int>> m_moves;
+    struct Move { float Rank; int Point; float Cost; };
+    std::vector<Move>     m_moves;
     std::vector<Worth> m_worth[kChoices];
     bool                  m_picks = false;
     std::vector<int>      m_henges;       // their rows
@@ -811,7 +817,8 @@ private:
     std::vector<uint32_t> m_hengeSets;    // every set of them, largest first
     size_t                m_hengeNext = 0;   // the set to work out next
     std::vector<uint8_t>  m_hengeSteps;
-    std::vector<std::vector<int>> m_links;
+    struct Cable { int To; bool Blocked; };
+    std::vector<std::vector<Cable>> m_links;
     std::vector<int>      m_byX;          // points from left to right
     size_t                m_linkNext = 0; // the point to link next, then the list to sort
     std::unordered_map<uint64_t, float> m_hengesAhead;
