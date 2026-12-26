@@ -51,12 +51,12 @@ private:
         const auto parts = ctx.Ui.GetChildren(tree);
         if (parts.size() < kFewestNodes || !TextAt(ctx, tree, kTreeId, 0, 0).starts_with("AtlasIncursion")) return false;
         Points seen;
-        int taken = 0, small = 0;
+        int taken = 0, calming = 0;
         for (const uintptr_t part : parts) {
             if (!part) continue;
             const std::string id = TextAt(ctx, part, kNodeId, 0, 0);
             if (id.starts_with("AtlasIncursion")) {
-                small += id.starts_with("AtlasIncursionSmall");
+                calming += id.starts_with("AtlasIncursionSmall");
                 // A taken passive has only its lit frame left, the others list the unlit one first.
                 if (!TextAt(ctx, part, kNodeFrame, 8, 8).ends_with("Active.dds")) continue;
                 ++taken;
@@ -75,7 +75,7 @@ private:
         }
         if (seen.Spent < 0) return false;
         // One more than the points spent is fine: the choice below Atziri's Assets has a frame of its own.
-        if (seen.Spent == seen.Total) seen.Calm = small;
+        if (seen.Spent == seen.Total) seen.Calm = calming;
         else if (taken < seen.Spent || taken > seen.Spent + 1) seen.Calm = 0;     // the frames mean something else now
         out = seen;
         return true;
