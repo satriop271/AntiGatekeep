@@ -280,6 +280,7 @@ private:
     static constexpr size_t kMaxHenges = 10;
     static constexpr float  kHengeSlot = 6000.f;
     static constexpr float  kHengeRemnant = 3000.f;   // for the Remnant, per Henge caught before it
+    static constexpr float  kRemnantBerth = 1.5f;    // blast radii to stay away from it until then
     static constexpr uint8_t kTooFar = 255;
 
     struct Point {
@@ -326,6 +327,12 @@ private:
         const float clear = m_in.BlastRadius + m_in.Margin;
         for (const Node& n : m_in.Nodes) {
             if (n.Never && std::hypot(n.X - x, n.Y - y) <= clear) return;
+        }
+        // Nor may it catch the Henges' Remnant by accident, which would end the slots: with more room,
+        // as explosives placed by hand land well beside their point.
+        if (!m_henges.empty() && m_in.HengeRemnant >= 0 && !covers[m_in.HengeRemnant]) {
+            const Node& n = m_in.Nodes[m_in.HengeRemnant];
+            if (std::hypot(n.X - x, n.Y - y) <= m_in.BlastRadius * kRemnantBerth) return;
         }
         // Two points of one 16-cell square that catch the same targets are as good as one.
         constexpr float kCell = 16.f;
