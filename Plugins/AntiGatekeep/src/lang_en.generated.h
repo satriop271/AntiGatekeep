@@ -193,6 +193,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "tab_radar", "Radar" },
     { "tab_temple", "Vaal Temple" },
     { "tab_tools", "Tools" },
+    { "temple_goal_atziri", "Atziri kills (atlas points)" },
     { "temple_goal_full", "Full snake (53 rooms)" },
     { "temple_goal_link", "My layout from a link" },
     { "temple_goal_lock", "Lock the temple (39 rooms)" },

@@ -5495,9 +5495,9 @@ private:
         Ui::Switch(I18n::TrId("settings_show_temple"), &m_s.ShowTemplePlanner);
         Ui::Hint(I18n::Tr("hint_show_temple"));
         ImGui::BeginDisabled(!m_s.ShowTemplePlanner);
-        const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full"), I18n::Tr("temple_goal_link") };
+        const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full"), I18n::Tr("temple_goal_link"), I18n::Tr("temple_goal_atziri") };
         Ui::Row(I18n::Tr("settings_temple_goal"));
-        ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 3);
+        ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 4);
         if (m_s.TempleGoal == static_cast<int>(Temple::Goal::Own)) {
             char link[512];
             snprintf(link, sizeof(link), "%s", m_s.TempleLink.c_str());
