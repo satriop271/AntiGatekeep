@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.2
+
+**Changed**
+- With Remnants ticked, the Expedition route takes the shortest way to the ticked ones and ends at the last. It goes around the others unless that costs an extra explosive. Leftover explosives are no longer planned; "clear" goes back to the automatic route, which uses them.
+
+**Fixed**
+- With Remnants ticked, the route changed after an explosive was placed and led past Remnants that were not ticked. Now only an explosive placed off the route, or taken back, starts a new one.
+
 ## 1.6.1
 
 **Fixed**
