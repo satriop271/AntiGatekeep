@@ -79,6 +79,9 @@ struct ZonePathSettings {
     bool  ShowTempleLoose      = true;    // tiles that can destabilize or be sacrificed
     int   TempleGoal           = 0;       // 0: the short snake that locks the temple, 1: the full one, 2: the one in TempleLink, 3: Atziri kills
     std::string TempleLink;               // a layout from the temple simulator
+    int   TemplePoints         = -1;      // spent in the temple part of the atlas tree when it was last open; -1: not seen
+    int   TemplePointsTotal    = 36;
+    int   TempleCalm           = 0;       // of them, passives that take 1% off the rooms the temple loses
     float TempleHudScale       = 1.0f;
     float TempleHudPosX        = 1290.f;
     float TempleHudPosY        = 90.f;
@@ -307,6 +310,9 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ShowTempleSteps\": " << (ShowTempleSteps ? "true" : "false") << ",\n";
     out << "  \"ShowTempleLoose\": " << (ShowTempleLoose ? "true" : "false") << ",\n";
     out << "  \"TempleGoal\": "         << TempleGoal << ",\n";
+    out << "  \"TemplePoints\": "       << TemplePoints << ",\n";
+    out << "  \"TemplePointsTotal\": "  << TemplePointsTotal << ",\n";
+    out << "  \"TempleCalm\": "         << TempleCalm << ",\n";
     out << "  \"TempleHudScale\": "     << TempleHudScale << ",\n";
     out << "  \"TempleHudPosX\": "      << TempleHudPosX << ",\n";
     out << "  \"TempleHudPosY\": "      << TempleHudPosY << ",\n";
@@ -657,6 +663,14 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
                 readFloat("TempleGoal", 0.0f, 3.0f, goal);
                 TempleGoal = static_cast<int>(goal);
             }
+            const auto readCount = [&](const char* name, float lowest, float highest, int& count) {
+                float value = static_cast<float>(count);
+                readFloat(name, lowest, highest, value);
+                count = static_cast<int>(value);
+            };
+            readCount("TemplePoints", -1.0f, 200.0f, TemplePoints);
+            readCount("TemplePointsTotal", 1.0f, 200.0f, TemplePointsTotal);
+            readCount("TempleCalm", 0.0f, 100.0f, TempleCalm);
             readFloat("TempleHudScale", 0.6f, 2.5f, TempleHudScale);
             readFloat("ManaWindowSeconds", 1.0f, 15.0f, ManaWindowSeconds);
             readFloat("ManaWindowScale", 0.8f, 5.0f, ManaWindowScale);

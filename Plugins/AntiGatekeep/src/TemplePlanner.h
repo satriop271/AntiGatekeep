@@ -398,17 +398,44 @@ inline std::vector<int> LooseTiles(const Board& board) {
     return out;
 }
 
+inline constexpr int kPointsPerKill = 3;       // for killing Atziri, since 1.0
+inline constexpr int kAtlasPoints  = 36;
+
+// The temple part of the atlas passive tree.
+struct AtlasPoints {
+    int  Spent = -1;                           // -1: not seen yet
+    int  Total = kAtlasPoints;
+    int  Calm  = 0;                            // "1% reduced Temple Destabilisation" passives taken
+    bool operator==(const AtlasPoints&) const = default;
+};
+
+inline int KillsLeft(const AtlasPoints& p) {
+    return p.Spent < 0 ? -1 : ((std::max)(0, p.Total - p.Spent) + kPointsPerKill - 1) / kPointsPerKill;
+}
+
+// What the temple loses, in percent of its rooms: per guides, the game doesn't say. `calm`: percent
+// less from the atlas passives.
+inline constexpr int kLostOnClosing = 10, kLostWithBoss = 30;
+
+inline int RoomCount(const Board& board) {
+    return static_cast<int>(std::count_if(board.begin(), board.end(), [](const Tile& t) { return t.Kind != Room::Empty && t.Kind != Room::Architect; })) - 1;
+}
+
+inline int RoomsLost(int rooms, int percent, int calm) {
+    return (rooms * percent * (100 - calm) + 5000) / 10000;
+}
+
 // How likely he lands on a tile when he is killed now, in percent: about 30% of the rooms go first,
 // then he takes one of the free spots at random. Tried out a few hundred times.
-inline int ChanceToLand(const Board& board, int goal) {
-    const int rooms = static_cast<int>(std::count_if(board.begin(), board.end(), [](const Tile& t) { return t.Kind != Room::Empty && t.Kind != Room::Architect; })) - 1;
+inline int ChanceToLand(const Board& board, int goal, int calm = 0) {
+    const int lose = RoomsLost(RoomCount(board), kLostWithBoss, calm);
     constexpr int kTries = 300;
     uint32_t seed = 2463534242u;                         // the same temple gives the same answer
     const auto pick = [&](size_t count) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return static_cast<size_t>(seed % count); };
     double sum = 0;
     for (int t = 0; t < kTries; ++t) {
         Board b = board;
-        for (int lost = (rooms * 3 + 5) / 10; lost > 0; --lost) {
+        for (int lost = lose; lost > 0; --lost) {
             const auto loose = LooseTiles(b);
             if (loose.empty()) break;
             b[loose[pick(loose.size())]] = {};
@@ -467,6 +494,7 @@ struct Plan {
     int               Chance = 0;   // percent, that he lands on his tile when he is killed after the moves
     std::vector<int>  MustFall;     // tiles that have to go before he can stand on F4, or before the snake fits
     bool              Held = false; // the way to the Architect goes over them, so they can't fall
+    int               LostOnClosing = 0, LostWithBoss = 0;     // about so many rooms go
     bool              Exposed = false;  // the Royal Access Chamber is joined, but Atziri's door isn't
     std::vector<Card> Around;       // the paths still missing on the way around them or to the next goal, ...
     std::vector<int>  AroundAt;     // ... and their tiles
@@ -501,6 +529,9 @@ public:
 
     // Rooms from medallions are used like cards, but only where they make the snake longer: they are
     // kept otherwise. Their numbers in Move::Card go on after the cards'.
+    // How much less the temple loses thanks to the atlas passives, in percent.
+    void SetCalm(int percent) { m_calm = std::clamp(percent, 0, 100); }
+
     Plan Run(std::vector<Card> cards, const Medallions& held = {}) {
         const size_t dealt = cards.size();
         for (const Room room : held.Rooms) cards.push_back({ room });
@@ -1024,6 +1055,8 @@ private:
 
     void Describe(Plan& plan) {
         m_reachable = Reachable(m_board);
+        plan.LostOnClosing = RoomsLost(RoomCount(m_board), kLostOnClosing, m_calm);
+        plan.LostWithBoss = RoomsLost(RoomCount(m_board), kLostWithBoss, m_calm);
         plan.ChainSize = static_cast<int>(m_chain.size());
         for (int i = 0; i < plan.ChainSize; ++i) plan.ChainDone += Stands(i);
         for (int c = 0; c < kCells; ++c) {
@@ -1054,7 +1087,7 @@ private:
         const bool ready = plan.OpenSpots.empty() && plan.MustFall.empty();
         plan.Now = ready ? Phase::KillArchitect : Phase::MoveArchitect;
         plan.Held = IsHeld();
-        plan.Chance = ChanceToLand(m_board, m_goal);
+        plan.Chance = ChanceToLand(m_board, m_goal, m_calm);
         FindDetour();
         if (m_detourWhy == Why::Around) DescribeWayAround(plan);
     }
@@ -1073,6 +1106,7 @@ private:
     Why                      m_detourWhy = Why::Road;    // what the detour is for
     std::array<bool, kCells> m_route{};                  // the tiles still to fill on it, for Goal::Atziri
     int                      m_avoid = -1;               // a room that must not be joined yet
+    int                      m_calm = 0;
     int                      m_architect = -1;
     int                      m_toArchitect = 0;
     bool                     m_moving = true;
