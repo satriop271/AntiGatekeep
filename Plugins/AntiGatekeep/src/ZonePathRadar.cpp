@@ -4796,19 +4796,24 @@ private:
                                          static_cast<int>(x), static_cast<int>(y));
     }
 
-    struct Line { int Cells = 0; int Blocked = 0; };
+    struct Line { int Cells = 0; int Blocked = 0; int First = 0; int Last = 0; };   // First, Last: where the blocked part is
 
     // The ground under the cable between two explosives that is lower than `ground`. The detonator
-    // stands in the way of its own cable and does not count.
+    // stands in the way of its own cable and does not count, nor does the patch of blocked ground that
+    // an explosive itself stands on: the game takes explosives there, on a rock for example.
     Line LineOver(float ax, float ay, float bx, float by, int ground) const {
         Line line;
         const int steps = static_cast<int>(std::ceil(std::hypot(bx - ax, by - ay)));
+        const int skipA = GroundAt(ax, ay) < ground ? 10 : 0, skipB = GroundAt(bx, by) < ground ? 10 : 0;
         for (int i = 1; i < steps; ++i) {
+            if (i <= skipA || i >= steps - skipB) continue;
             const float x = ax + (bx - ax) * static_cast<float>(i) / static_cast<float>(steps);
             const float y = ay + (by - ay) * static_cast<float>(i) / static_cast<float>(steps);
             if (std::fabs(x - m_expStart.X) < 8.f && std::fabs(y - m_expStart.Y) < 8.f) continue;
             ++line.Cells;
-            if (GroundAt(x, y) < ground) ++line.Blocked;
+            if (GroundAt(x, y) >= ground) continue;
+            if (line.Blocked++ == 0) line.First = i;
+            line.Last = i;
         }
         return line;
     }
@@ -4823,9 +4828,10 @@ private:
         const float length = std::hypot(to.X - from.X, to.Y - from.Y);
         if (from.Id == 0 || length > m_expEffPlaceDist * 1.1f) return;
         const Line edge = LineOver(from.X, from.Y, to.X, to.Y, 2), wall = LineOver(from.X, from.Y, to.X, to.Y, 1);
-        char text[128];
-        std::snprintf(text, sizeof(text), "cable: explosive %d, %.0f cells, %d not walkable, %d of them wall, ground there %d",
-                      static_cast<int>(n), length, edge.Blocked, wall.Blocked, GroundAt(to.X, to.Y));
+        char text[160];
+        std::snprintf(text, sizeof(text), "cable: explosive %d, %.0f cells, %d not walkable (%d to %d), %d of them wall, ground %d to %d",
+                      static_cast<int>(n), length, edge.Blocked, edge.First, edge.Last, wall.Blocked,
+                      GroundAt(from.X, from.Y), GroundAt(to.X, to.Y));
         LogExpedition(text);
         const int allowed = wall.Blocked >= 4 ? 0 : edge.Blocked >= 4 ? 1 : 2;   // a cell or two may be rounding
         if (allowed >= m_expLineGround) return;
