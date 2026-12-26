@@ -105,6 +105,7 @@ struct Tile {
     Room  Kind = Room::Empty;
     int   Tier = 1;
     Sides Open = kAllSides;
+    bool  Medal = false;            // in a finished layout: the last tier comes from Quipolatl's Medallion
     bool operator==(const Tile&) const = default;
 };
 using Board = std::array<Tile, kCells>;
@@ -212,6 +213,7 @@ struct Step {
     int  Where;
     Room Want;
     int  Tier = 1;      // from the user's link: what they set there
+    bool Medal = false;
 };
 
 // The chain from the entrance to the Architect, in order.
@@ -296,7 +298,7 @@ inline Layout LayoutOf(const Board& board) {
     for (int c = 0; c < kCells; ++c) if (board[c].Kind == Room::Architect) out.Goal = c;
     const auto add = [&](int cell, int parent) {
         order[cell] = static_cast<int>(out.Steps.size());
-        out.Steps.push_back({ cell, board[cell].Kind, board[cell].Tier });
+        out.Steps.push_back({ cell, board[cell].Kind, board[cell].Tier, board[cell].Medal });
         out.Parent.push_back(parent);
     };
     const auto wanted = [&](int c) { return board[c].Kind != Room::Empty && c != out.Goal && c != kEntrance; };
@@ -384,27 +386,41 @@ inline Board WithTiers(Board b) {
     return b;
 }
 
-// The finished layout, every room with the tier it reaches.
+// Paths, vaults and the rooms of the bosses have no tier in the game.
+inline bool HasTier(Room room) {
+    return room != Room::Empty && room != Room::Path && room != Room::Architect && room != Room::Vault && room != Room::Restricted &&
+           room != Room::Unknown && room != Room::Sacrifice && room != Room::Royal;
+}
+
+// The finished layout, every room with the tier it reaches. Quipolatl's Medallion raises a room by one,
+// once: it goes to the rooms marked in the user's link, or else to all that their neighbours leave below III.
 inline Board FinishedBoard(const Layout& layout) {
     Board b = EmptyBoard();
     if (layout.Rush) return b;
     for (const auto& s : layout.Steps) b[s.Where] = { s.Want, 1 };
     if (layout.Goal >= 0) b[layout.Goal] = { Room::Architect, 1 };
     b = WithTiers(b);
-    for (const auto& s : layout.Steps) b[s.Where].Tier = (std::max)(b[s.Where].Tier, (std::min)(s.Tier, 4));
+    const bool marked = std::any_of(layout.Steps.begin(), layout.Steps.end(), [](const Step& s) { return s.Medal; });
+    for (const auto& s : layout.Steps) {
+        Tile& t = b[s.Where];
+        t.Medal = marked ? s.Medal : HasTier(t.Kind) && (std::max)(t.Tier, s.Tier) < 3;
+        t.Tier = (std::max)((std::min)(t.Tier + (t.Medal ? 1 : 0), 3), (std::min)(s.Tier + (t.Medal && !marked ? 1 : 0), 4));
+    }
     return b;
 }
 
 // Reads a link of the temple simulator (sulozor.github.io/#/atziri-temple?t=...). The part after "t="
 // is base64url: one byte of flags, then one byte per tile from A1 on, the room in the upper five bits
-// and the tier in the lower three. False when there is no layout in the text.
+// and the tier in the lower three. Then come lists of one bit per tile, the flags say which: tiers set by
+// hand (1) and tiles with Quipolatl's Medallion (2). False when there is no layout in the text.
 inline bool ReadLink(const std::string& text, Board& board) {
     size_t at = text.find("?t=");
     if (at == std::string::npos) at = text.find("&t=");
     if (at == std::string::npos) return false;
+    constexpr size_t kList = (kCells + 7) / 8, kLength = kCells + 1 + 2 * kList;
     std::vector<int> bytes;
     int bits = 0, held = 0;
-    for (size_t i = at + 3; i < text.size() && bytes.size() <= static_cast<size_t>(kCells); ++i) {
+    for (size_t i = at + 3; i < text.size() && bytes.size() < kLength; ++i) {
         const char c = text[i];
         const int value = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
                         : c == '-' || c == '+' ? 62 : c == '_' || c == '/' ? 63 : -1;
@@ -413,7 +429,7 @@ inline bool ReadLink(const std::string& text, Board& board) {
         held += 6;
         if (held >= 8) { held -= 8; bytes.push_back(bits >> held & 0xFF); }
     }
-    bytes.resize(static_cast<size_t>(kCells) + 1, 0);    // the simulator takes missing tiles as empty too
+    bytes.resize(kLength, 0);    // the simulator takes missing tiles as empty too
     static constexpr Room kRooms[] = {
         Room::Empty, Room::Path, Room::Garrison, Room::Transcendent, Room::Legion, Room::Commander, Room::Armoury, Room::Smithy,
         Room::Generator, Room::Spymaster, Room::Synthflesh, Room::Surgeon, Room::Golem, Room::Alchemy, Room::Thaumaturge,
@@ -421,9 +437,11 @@ inline bool ReadLink(const std::string& text, Board& board) {
     };
     Board read{};
     int rooms = 0;
+    const size_t medals = kCells + 1 + (bytes[0] & 1 ? kList : 0);
     for (int c = 0; c < kCells; ++c) {
         const size_t room = static_cast<size_t>(bytes[static_cast<size_t>(c) + 1] >> 3);
         if (room < std::size(kRooms)) read[c] = { kRooms[room], (bytes[static_cast<size_t>(c) + 1] & 7) + 1 };
+        read[c].Medal = HasTier(read[c].Kind) && (bytes[0] & 2) && (bytes[medals + static_cast<size_t>(c) / 8] >> c % 8 & 1);
         if (c != kEntrance && read[c].Kind != Room::Empty && read[c].Kind != Room::Architect) ++rooms;
     }
     read[kEntrance] = { Room::Path, 1 };
