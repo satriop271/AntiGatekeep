@@ -644,6 +644,11 @@ private:
         if (m_moving) {
             const int closes = Closes(cell);
             const bool rare = room == Room::Sacrificial || (room == Room::Spymaster);
+            // A path on one of the snake's tiles is a loose end, which falls again once he has moved.
+            if (room == Room::Path && m_want[cell] != Room::Empty && !m_road[cell] && closes > 0) {
+                why = Why::Block;
+                return 600 + 40 * closes;
+            }
             if (!rare && m_want[cell] == Room::Empty && !m_road[cell]) {
                 if (closes > 0) { why = Why::Block; return 1000 + 40 * closes; }
                 const int gain = Approaches(cell);
