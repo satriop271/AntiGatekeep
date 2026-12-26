@@ -3313,9 +3313,20 @@ private:
         const bool lists = m_s.ShowRuneshapeHud;
         if (!route && !lists) return;
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
-        if (m_runeshapes.empty() && !route && !interactive) return;
+        if (m_runeshapes.empty() && !route && !interactive) {
+            if (!m_isTownOrHideout) NoteWindow("no Remnants to list");
+            return;
+        }
         ToggleRuneshapesOnHotkey();
+        NoteWindow(m_s.RuneshapeHudMinimized ? "minimized" : "shown");
         const bool grabbed = GrabTitle(m_runeTitle);
+        if (ImGui::IsMouseClicked(0) && !m_expWindowBox.empty() && MouseIn(m_expWindowBox[0], m_expWindowBox[1])) {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            char text[112];
+            std::snprintf(text, sizeof(text), "window: pressed at %.0f,%.0f in it, %s%s", mouse.x - m_expWindowBox[0].x,
+                          mouse.y - m_expWindowBox[0].y, grabbed ? "taken" : "left to the game", ctx()->Game.IsForeground() ? "" : ", game not in front");
+            LogExpedition(text);
+        }
         const bool clicked = grabbed && ImGui::IsMouseReleased(0) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f;
 
         const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
@@ -3356,6 +3367,8 @@ private:
                 m_s.RuneshapeHudPosY = pos.y;
             }
             ImGui::SetWindowFontScale(m_s.RuneshapeHudScale);
+            const ImVec2 corner = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+            m_expWindowBox = { corner, ImVec2(corner.x + size.x, corner.y + size.y) };
             const bool onTitle = MouseIn(m_runeTitle.Min, m_runeTitle.Max);
             DrawFoldButton(m_s.RuneshapeHudMinimized, onTitle);
             const ImVec4 blue(0.45f, 0.90f, 1.00f, 1.00f);
@@ -4300,9 +4313,11 @@ private:
                           std::to_string(placedSeen.size()) + " total=" + std::to_string(m_expEffCharges) +
                           (m_expCounter.Trusted() ? " (game)" : " (estimate)") + " taken back=" + std::to_string(m_expUndone.size()));
         }
+        const bool more = placed.size() == m_expPlacedBefore.size() + 1;
         m_expPlacedBefore = placed;
         m_expMarksBefore = m_expMarks;
         m_expPlaced = std::move(placed);
+        if (more) LearnFromPlaced();
     }
 
     void ForgetExplosivesLeft() {
@@ -4736,6 +4751,63 @@ private:
         LogExpedition(line);
     }
 
+    // The ground at a grid position: 0 wall, 1 an edge that can only be shot over, 2 and up walkable.
+    int GroundAt(float x, float y) const {
+        return ZonePath::GetWalkableCell(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
+                                         static_cast<int>(x), static_cast<int>(y));
+    }
+
+    struct Line { int Cells = 0; int Blocked = 0; };
+
+    // The ground under the cable between two explosives that is lower than `ground`. The detonator
+    // stands in the way of its own cable and does not count.
+    Line LineOver(float ax, float ay, float bx, float by, int ground) const {
+        Line line;
+        const int steps = static_cast<int>(std::ceil(std::hypot(bx - ax, by - ay)));
+        for (int i = 1; i < steps; ++i) {
+            const float x = ax + (bx - ax) * static_cast<float>(i) / static_cast<float>(steps);
+            const float y = ay + (by - ay) * static_cast<float>(i) / static_cast<float>(steps);
+            if (std::fabs(x - m_expStart.X) < 8.f && std::fabs(y - m_expStart.Y) < 8.f) continue;
+            ++line.Cells;
+            if (GroundAt(x, y) < ground) ++line.Blocked;
+        }
+        return line;
+    }
+
+    // An explosive just placed shows what the game allows. Where its cable crosses ground that the
+    // route keeps clear of, the rule is too strict, and the route may use such ground from now on.
+    void LearnFromPlaced() {
+        const size_t n = m_expPlaced.size();
+        if (n == 0 || !m_walkable.Valid()) return;
+        const ExpPoint& to = m_expPlaced.back();
+        const ExpPoint& from = n > 1 ? m_expPlaced[n - 2] : m_expStart;
+        const float length = std::hypot(to.X - from.X, to.Y - from.Y);
+        if (from.Id == 0 || length > m_expEffPlaceDist * 1.1f) return;
+        const Line edge = LineOver(from.X, from.Y, to.X, to.Y, 2), wall = LineOver(from.X, from.Y, to.X, to.Y, 1);
+        char text[128];
+        std::snprintf(text, sizeof(text), "cable: explosive %d, %.0f cells, %d not walkable, %d of them wall, ground there %d",
+                      static_cast<int>(n), length, edge.Blocked, wall.Blocked, GroundAt(to.X, to.Y));
+        LogExpedition(text);
+        const int allowed = wall.Blocked >= 4 ? 0 : edge.Blocked >= 4 ? 1 : 2;   // a cell or two may be rounding
+        if (allowed >= m_expLineGround) return;
+        m_expLineGround = allowed;
+        m_expReplanNow = true;
+        m_expReplanWhy = "the game allows such a cable";
+    }
+
+    // Kept in the log when it changes: whether the Expedition window is there, and if not, why.
+    void NoteWindow(const char* state) {
+        const auto now = std::chrono::steady_clock::now();
+        const auto away = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_expWindowSeen).count();
+        const bool gap = m_expWindowSeen.time_since_epoch().count() != 0 && away > 400;
+        m_expWindowSeen = now;
+        if (m_expWindowState == state && !gap) return;
+        m_expWindowState = state;
+        LogExpedition(std::string("window: ") + state + (gap ? ", nothing was drawn for " + std::to_string(away) + " ms" : "") +
+                      (ctx()->Game.IsForeground() ? "" : ", game not in front") +
+                      ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) ? ", mouse button down" : ""));
+    }
+
     void DropExpeditionRoute(const char* status) {
         m_expSolver.Cancel();
         m_expBombs.clear();
@@ -5112,9 +5184,16 @@ private:
         if (m_s.ExpBiggestLast && !henges && !in.PicksOnly) in.Last = ExpPlan::BiggestPack(in);
         if (m_walkable.Valid()) {
             in.CanPlace = [this](float x, float y) {
-                return ZonePath::IsCellWalkable(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(),
-                                                m_walkable.SizeBytes(), static_cast<int>(x), static_cast<int>(y));
+                // With a little room around it: the game refuses a spot right at a wall.
+                return GroundAt(x, y) >= 2 && GroundAt(x - 2.f, y) >= 2 && GroundAt(x + 2.f, y) >= 2 &&
+                       GroundAt(x, y - 2.f) >= 2 && GroundAt(x, y + 2.f) >= 2;
             };
+            // The game also refuses it when something stands between it and the one before.
+            if (m_expLineGround > 0) {
+                in.CanLink = [this](float ax, float ay, float bx, float by) {
+                    return LineOver(ax, ay, bx, by, m_expLineGround).Blocked == 0;
+                };
+            }
         }
         if (!m_expOnlyIfBetter) m_expStatus = "computing route...";
         m_expSolver.Begin(std::move(in));
@@ -6509,6 +6588,10 @@ private:
     bool                                  m_expKept = false;           // the route shown is older than the last search
     float                                 m_expScore = 0.f;
     bool                                  m_expImportFailed = false;
+    int                                   m_expLineGround = 2;         // the least ground a cable may cross: see LearnFromPlaced
+    std::string                           m_expWindowState;
+    std::chrono::steady_clock::time_point m_expWindowSeen{};
+    std::vector<ImVec2>                   m_expWindowBox;              // corners of the window as last drawn
     bool                                  m_expReplanNow = false;      // asked for in the settings, or by a pick
     std::string                           m_expReplanWhy = "asked for";
     std::unordered_set<uint64_t>          m_expPicks;                  // Remnants ticked in the list
