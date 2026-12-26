@@ -154,6 +154,7 @@
   "temple_goal_lock": "Lock the temple (39 rooms)",
   "temple_goal_full": "Full snake (53 rooms)",
   "temple_goal_link": "My layout from a link",
+  "temple_goal_atziri": "Atziri kills (atlas points)",
   "settings_temple_medallions": "Use my medallions in the plan",
   "settings_temple_loose": "Mark rooms that can destabilize",
   "hint_temple_loose": "Dashed white: spare, safe to sacrifice. Dashed pink: could destabilize too, but your plan needs it.",

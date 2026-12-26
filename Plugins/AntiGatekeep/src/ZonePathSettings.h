@@ -77,7 +77,7 @@ struct ZonePathSettings {
     bool  TempleUseMedallions  = true;
     bool  ShowTempleSteps      = true;    // the box with the steps
     bool  ShowTempleLoose      = true;    // tiles that can destabilize or be sacrificed
-    int   TempleGoal           = 0;       // 0: the short snake that locks the temple, 1: the full one, 2: the one in TempleLink
+    int   TempleGoal           = 0;       // 0: the short snake that locks the temple, 1: the full one, 2: the one in TempleLink, 3: Atziri kills
     std::string TempleLink;               // a layout from the temple simulator
     float TempleHudScale       = 1.0f;
     float TempleHudPosX        = 1290.f;
@@ -654,7 +654,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("StrongboxHudPosY", 0.0f, 4320.0f, StrongboxHudPosY);
             {
                 float goal = static_cast<float>(TempleGoal);
-                readFloat("TempleGoal", 0.0f, 2.0f, goal);
+                readFloat("TempleGoal", 0.0f, 3.0f, goal);
                 TempleGoal = static_cast<int>(goal);
             }
             readFloat("TempleHudScale", 0.6f, 2.5f, TempleHudScale);

@@ -85,6 +85,9 @@ inline ImVec4 WhyColor(Why why) {
         case Why::Road:     return ImVec4(1.00f, 0.84f, 0.35f, 1.f);
         case Why::Reach:
         case Why::Around:
+        case Why::Door:
+        case Why::RoyalSpot:
+        case Why::Royal:
         case Why::Block:    return ImVec4(1.00f, 0.55f, 0.25f, 1.f);
         case Why::Bait:
         case Why::SpyFight: return ImVec4(0.45f, 0.75f, 1.00f, 1.f);
@@ -103,6 +106,10 @@ inline const char* WhyText(Why why) {
         case Why::Chain:    return "snake";
         case Why::Road:     return "road";
         case Why::Reach:    return "way to the Architect";
+        case Why::Door:     return "way to Atziri";
+        case Why::Royal:    return "way to the Royal Access Chamber";
+        case Why::RoyalSpot: return "closest free tile to Atziri";
+        case Why::Enough:   return "leave: one more room to clear";
         case Why::Around:   return "way around the red tile";
         case Why::Block:    return "blocks the Architect";
         case Why::Bait:     return "bait";
@@ -154,6 +161,11 @@ inline std::string PhaseText(const Plan& plan) {
         case Phase::KillArchitect: return "Step 1: the purple tile is his only free spot";
         case Phase::BuildSnake:    return plan.Guide ? "Step 2: build the snake to the Architect" : "Build your layout";
         case Phase::SnakeDone:     return plan.Guide ? "Snake finished: don't kill the Architect" : "Your layout is finished";
+        case Phase::ReachArchitect: return "Temple 1: build the way to the Architect";
+        case Phase::TakeRoyal:     return "Temple 1: kill the Architect";
+        case Phase::ReachDoor:     return "Temple 2: build the way to Atziri";
+        case Phase::ReachRoyal:    return "Temple 2: join the Royal Access Chamber";
+        case Phase::KillAtziri:    return "Temple 2: kill Atziri now";
     }
     return "";
 }
@@ -180,6 +192,14 @@ inline std::string AdviceText(const Plan& plan) {
             return plan.Goal < 0 ? "Your layout has no Architect, so he can stay where he is." : "Don't kill the Architect any more.";
         case Phase::SnakeDone:
             return plan.BaitCount < 9 ? "Add bait: keep at least 9 spare rooms." : "Keep the bait topped up.";
+        case Phase::ReachArchitect: return "Put paths on the dashed orange tiles. He gives you the Royal Access Chamber.";
+        case Phase::TakeRoyal:
+            return "Take the Royal Access Chamber from his console, on a tile close to Atziri. It needs a temple of level 75 or higher.";
+        case Phase::ReachDoor:
+            return plan.Exposed ? "Don't run the temple yet: the Royal Access Chamber is joined and Atziri isn't, so it would be lost for nothing."
+                                : "Don't join the Royal Access Chamber yet. It is lost when you leave, so her door comes first.";
+        case Phase::ReachRoyal:    return "The way to Atziri stands. Now join the chamber, which opens her door.";
+        case Phase::KillAtziri:    return "Clear the Royal Access Chamber first. Skip the Architect in this run: killing both costs most of the temple.";
         default: return "";
     }
 }
@@ -226,6 +246,10 @@ inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, co
     if (markLoose) {
         for (const int c : plan.AtRisk) Dashed(dl, grid.Corners(c, 0.92f), kRisk, strength(c), 3.f);
         for (const int c : plan.Spare) Dashed(dl, grid.Corners(c, 0.92f), kSpare, strength(c), 2.f);
+    }
+    if (plan.Rush) {
+        const ImVec2 door = grid.Center(Temple::kDoor);
+        TextAt(dl, ImVec2(door.x - grid.RowStep.x, door.y - grid.RowStep.y), tile * 0.30f, Tint(kRisk, 1.f), "Atziri");
     }
     int number = 0;
     for (const auto& m : plan.Moves) {
@@ -367,7 +391,7 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
         ImGui::TextColored(plan.Chance >= 50 ? WhyColor(Why::Chain) : grey, "If you kill him now: about %d%% to land on purple", plan.Chance);
         if (PointedAt()) pointed = { plan.Goal };
     }
-    ImGui::TextColored(grey, plan.Guide ? "Snake %d/%d" : "Rooms %d/%d", plan.ChainDone, plan.ChainSize);
+    if (!plan.Rush) ImGui::TextColored(grey, plan.Guide ? "Snake %d/%d" : "Rooms %d/%d", plan.ChainDone, plan.ChainSize);
     if (markLoose) {
         ImGui::TextColored(grey, "Can destabilize:");
         ImGui::SameLine();
