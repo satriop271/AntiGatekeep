@@ -532,8 +532,9 @@ inline int RoomsLost(int rooms, int percent, int calm) {
 }
 
 // How likely he lands on a tile when he is killed now, in percent: about 30% of the rooms go first,
-// then he takes one of the free spots at random. Tried out a few hundred times.
-inline int ChanceToLand(const Board& board, int goal, int calm = 0) {
+// then he takes one of the free spots at random. Tried out a few hundred times. `kept`: rooms that a
+// medallion keeps from falling.
+inline int ChanceToLand(const Board& board, int goal, int calm = 0, const std::vector<int>& kept = {}) {
     const int lose = RoomsLost(RoomCount(board), kLostWithBoss, calm);
     constexpr int kTries = 300;
     uint32_t seed = 2463534242u;                         // the same temple gives the same answer
@@ -542,7 +543,8 @@ inline int ChanceToLand(const Board& board, int goal, int calm = 0) {
     for (int t = 0; t < kTries; ++t) {
         Board b = board;
         for (int lost = lose; lost > 0; --lost) {
-            const auto loose = LooseTiles(b);
+            auto loose = LooseTiles(b);
+            std::erase_if(loose, [&](int c) { return std::find(kept.begin(), kept.end(), c) != kept.end(); });
             if (loose.empty()) break;
             b[loose[pick(loose.size())]] = {};
         }
@@ -663,10 +665,21 @@ struct Plan {
     std::vector<int>  LooseSnake;   // pieces of the snake that can fall when the temple closes
     int               LooseBait = 0;    // spare tiles that can fall instead
     std::vector<int>  Protect;      // the rooms to use the protecting medallions on
+    std::vector<int>  Locked;       // the rooms that already have one
+    int               LockChance = 0;   // percent, that he lands on his tile once those are used, 0: they don't help
     // As the temple is now, before the cards are placed: what can destabilize, since nothing hangs on it.
     std::vector<int>  AtRisk;       // needed for the plan
     std::vector<int>  Spare;        // not needed: these can be sacrificed, best first
 };
+
+// The rooms locked so far, going by what changed since `plan` was made: the game doesn't say which
+// room a medallion went to, so one that is gone counts for the room the plan asked for.
+inline std::vector<int> LockedNow(std::vector<int> locked, const Plan& plan, const Board& before, const Board& now, int heldBefore, int heldNow) {
+    if (FindArchitect(before) != FindArchitect(now) || heldNow > heldBefore) return {};
+    if (heldNow == heldBefore - 1 && plan.LockChance > 0 && !plan.Protect.empty()) locked.push_back(plan.Protect.front());
+    std::erase_if(locked, [&](int c) { return !SameRoom(before[c].Kind, now[c].Kind) || now[c].Kind == Room::Empty; });
+    return locked;
+}
 
 class Planner {
 public:
@@ -689,6 +702,7 @@ public:
     // Rooms from medallions are used like cards, but only where they make the snake longer: they are
     // kept otherwise. Their numbers in Move::Card go on after the cards'.
     // How much less the temple loses thanks to the atlas passives, in percent.
+    void SetLocked(std::vector<int> rooms) { m_locked = std::move(rooms); }
     void SetCalm(int percent) { m_calm = std::clamp(percent, 0, 100); }
 
     Plan Run(std::vector<Card> cards, const Medallions& held = {}) {
@@ -1304,12 +1318,40 @@ private:
             if (InPlace(c)) plan.LooseSnake.push_back(c);
             else ++plan.LooseBait;
         }
+        if (plan.Now == Phase::KillArchitect || plan.Now == Phase::MoveArchitect) FindLocks(plan, medallions);
         if (plan.Now != Phase::BuildSnake) return;
         // The longer the piece of the snake behind it, the more there is to lose.
         plan.Protect = plan.LooseSnake;
         std::sort(plan.Protect.begin(), plan.Protect.end(), [&](int a, int b) { return StandsBefore(a) > StandsBefore(b); });
         std::erase_if(plan.Protect, [&](int c) { return StandsBefore(c) < 3; });
         if (plan.Protect.size() > static_cast<size_t>(medallions)) plan.Protect.resize(static_cast<size_t>(medallions));
+    }
+
+    // The rooms that keep the Architect's other spots closed when they can't fall. A medallion is only
+    // worth it for a good chance.
+    void FindLocks(Plan& plan, int medallions) const {
+        constexpr int kGain = 15, kGood = 50, kSure = 95;
+        if (!plan.ArchitectReachable || !plan.MustFall.empty()) return;
+        std::vector<int> locks = m_locked;
+        int chance = plan.Chance;
+        for (int n = (std::min)(medallions, 2); n > 0 && chance < kSure; --n) {
+            int best = -1, reached = chance + kGain - 1;
+            for (int c = 0; c < kCells; ++c) {
+                const Room kind = m_board[c].Kind;
+                if (kind == Room::Empty || kind == Room::Path || kind == Room::Architect || kind == Room::Restricted || kind == Room::Royal) continue;
+                if (std::find(locks.begin(), locks.end(), c) != locks.end()) continue;
+                locks.push_back(c);
+                const int with = ChanceToLand(m_board, m_goal, m_calm, locks);
+                locks.pop_back();
+                if (with > reached) { reached = with; best = c; }
+            }
+            if (best < 0) break;
+            locks.push_back(best);
+            chance = reached;
+        }
+        if (locks.size() == m_locked.size() || chance < kGood) return;
+        plan.Protect.assign(locks.begin() + static_cast<std::ptrdiff_t>(m_locked.size()), locks.end());
+        plan.LockChance = chance;
     }
 
     int StandsBefore(int cell) const {
@@ -1361,7 +1403,8 @@ private:
         const bool ready = plan.OpenSpots.empty() && plan.MustFall.empty();
         plan.Now = ready ? Phase::KillArchitect : Phase::MoveArchitect;
         plan.Held = IsHeld();
-        plan.Chance = ChanceToLand(m_board, m_goal, m_calm);
+        plan.Chance = ChanceToLand(m_board, m_goal, m_calm, m_locked);
+        plan.Locked = m_locked;
         FindDetour();
         if (m_detourWhy == Why::Around) DescribeWayAround(plan);
     }
@@ -1383,6 +1426,7 @@ private:
     std::array<bool, kCells> m_route{};                  // the tiles still to fill on it, for Goal::Atziri
     int                      m_avoid = -1;               // a room that must not be joined yet
     int                      m_calm = 0;
+    std::vector<int>         m_locked;
     int                      m_architect = -1;
     int                      m_toArchitect = 0;
     bool                     m_moving = true;

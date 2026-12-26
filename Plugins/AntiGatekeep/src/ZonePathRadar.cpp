@@ -1550,6 +1550,7 @@ private:
         m_templeMedallions = m_s.TempleUseMedallions;
         m_templePlanner.emplace(m_templeBoard, TempleLayout());
         m_templePlanner->SetCalm(m_s.TempleCalm);
+        m_templePlanner->SetLocked(m_templeLocked);
         m_templePlan = m_templePlanner->Run(m_templeCards, m_templeMedallions ? m_templeHeld : Temple::Medallions{});
     }
 
@@ -1574,6 +1575,8 @@ private:
         const TempleReader::State& temple = m_temple.Update(*ctx());
         if (!temple.Open) return;
         if (temple.Readable && (!m_templeSeen || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != temple.Held)) {
+            m_templeLocked = m_templeSeen ? Temple::LockedNow(m_templeLocked, m_templePlan, m_templeBoard, temple.Tiles, m_templeHeld.Protect, temple.Held.Protect)
+                                          : std::vector<int>{};
             m_templeSeen = true;
             m_templeSeenTried = true;
             m_templeBoard = temple.Tiles;
@@ -6646,6 +6649,7 @@ private:
     Temple::Board                         m_templeBoard{};   // what the plan was made for
     std::vector<Temple::Card>             m_templeCards;
     Temple::Medallions                    m_templeHeld;
+    std::vector<int>                      m_templeLocked;    // the rooms a lock medallion was used on
     int                                   m_templeGoal = -1;
     std::string                           m_templeLink;
     bool                                  m_templeMedallions = true;
