@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -481,6 +482,55 @@ struct Medallions {
     int               Protect = 0;  // each keeps one room from falling once (Juatalotli's)
     bool operator==(const Medallions&) const = default;
 };
+
+// The temple as it was last seen, as text, to show its plan away from the console.
+inline constexpr const char* kSeenHeader = "temple 1";
+
+inline std::string WriteSeen(const Board& board, const std::vector<Card>& cards, const Medallions& held) {
+    std::ostringstream out;
+    out << kSeenHeader << "\n";
+    for (const Tile& t : board) out << static_cast<int>(t.Kind) << " " << t.Tier << " " << static_cast<int>(t.Open) << "\n";
+    out << cards.size();
+    for (const Card& c : cards) out << " " << static_cast<int>(c.Kind) << " " << static_cast<int>(c.Open);
+    out << "\n" << held.Protect << " " << held.Rooms.size();
+    for (const Room room : held.Rooms) out << " " << static_cast<int>(room);
+    out << "\n";
+    return out.str();
+}
+
+inline bool ReadSeen(const std::string& text, Board& board, std::vector<Card>& cards, Medallions& held) {
+    std::istringstream in(text);
+    std::string header;
+    if (!std::getline(in, header) || header != kSeenHeader) return false;
+    bool good = true;
+    const auto number = [&](int highest) {
+        int value = 0;
+        if (!(in >> value) || value < 0 || value > highest) good = false;
+        return good ? value : 0;
+    };
+    const auto room = [&] { return static_cast<Room>(number(static_cast<int>(Room::Count) - 1)); };
+    Board tiles{};
+    std::vector<Card> hand;
+    Medallions medals;
+    for (Tile& t : tiles) {
+        t.Kind = room();
+        t.Tier = (std::max)(1, number(4));
+        t.Open = static_cast<Sides>(number(kAllSides));
+    }
+    for (int left = number(100); good && left > 0; --left) {
+        Card c;
+        c.Kind = room();
+        c.Open = static_cast<Sides>(number(kAllSides));
+        hand.push_back(c);
+    }
+    medals.Protect = number(100);
+    for (int left = number(100); good && left > 0; --left) medals.Rooms.push_back(room());
+    if (!good) return false;
+    board = tiles;
+    cards = std::move(hand);
+    held = std::move(medals);
+    return true;
+}
 
 enum class Phase : uint8_t { FindArchitect, MoveArchitect, KillArchitect, BuildSnake, SnakeDone,
                              ReachArchitect, TakeRoyal, ReachDoor, ReachRoyal, KillAtziri };      // the last five: Goal::Atziri
