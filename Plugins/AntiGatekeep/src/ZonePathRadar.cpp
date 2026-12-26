@@ -4626,7 +4626,28 @@ private:
             AdviseExpedition();
             CountHenges();
             LogRewards();
+            LogHengeOrder();
         }
+    }
+
+    // On the Moor: what each stop catches, in order, and how far it is from the Remnant.
+    void LogHengeOrder() const {
+        const int remnant = HengeRemnant(m_expNodes);
+        if (remnant < 0) return;
+        const ExpPlan::Node& r = m_expNodes[remnant];
+        const auto remnants = std::count_if(m_expNodes.begin(), m_expNodes.end(),
+                                            [](const ExpPlan::Node& n) { return n.Type == ExpPlan::Kind::Remnant; });
+        char text[96];
+        std::snprintf(text, sizeof(text), "stops: remnants=%d, the henges' one at %.0f,%.0f;", static_cast<int>(remnants), r.X, r.Y);
+        std::string line = text;
+        for (size_t i = 0; i < m_expBombs.size(); ++i) {
+            const auto& b = m_expBombs[i];
+            const bool last = std::find(b.Hits.begin(), b.Hits.end(), static_cast<size_t>(remnant)) != b.Hits.end();
+            std::snprintf(text, sizeof(text), " %d%s%s(%.0f)", static_cast<int>(i) + 1, b.HitsHenge ? " henge" : "",
+                          last ? " remnant" : "", std::hypot(b.X - r.X, b.Y - r.Y));
+            line += text;
+        }
+        LogExpedition(line);
     }
 
     void DropExpeditionRoute(const char* status) {
@@ -6422,6 +6443,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.6.0",
+    "1.6.1",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
