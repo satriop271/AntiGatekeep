@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1
+
+**Fixed**
+- Moor of Fallen Skies: the route could blow up the Remnant before the Runic Henges, so they added no rune slots. Every stop before the last henge now keeps well away from the Remnant.
+
 ## 1.6.0
 
 **New**
