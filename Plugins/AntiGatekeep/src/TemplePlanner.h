@@ -17,6 +17,7 @@
 #include <sstream>
 #include <string>
 #include <utility>
+#include <tuple>
 #include <vector>
 
 namespace Temple {
@@ -567,6 +568,7 @@ enum class Why : uint8_t {
     KeepSpy,        // would fight the snake's Spymaster while that is still tier 1
     SpyDone,        // the snake's Spymaster is tier 3 already
     Sacrifice,      // the room to give up for the Sacrifice Room card
+    Later,          // a room of the snake whose turn comes after the line along the edge
 };
 
 struct Move {
@@ -656,6 +658,7 @@ struct Plan {
     std::vector<Move> Moves;        // in the order to place them, then the cards to leave
     int               ChainDone = 0;
     int               ChainSize = 0;
+    int               LineDone = 0, LineSize = 0;   // the Smithies and Golem Works along the edge
     int               BaitCount = 0;
     std::vector<int>  LooseSnake;   // pieces of the snake that can fall when the temple closes
     int               LooseBait = 0;    // spare tiles that can fall instead
@@ -768,8 +771,9 @@ private:
         const bool loop = MakesLoop(card, cell);
 
         if (m_want[cell] != Room::Empty && SameRoom(room, m_want[cell]) && Leads(room, card.Open, m_order[cell]) && !(m_moving && KeepClear(cell))) {
-            why = Why::Chain;
             const int at = m_order[cell];
+            if (room != Room::Path && !InTurn(at)) return 0;
+            why = Why::Chain;
             // Next to a piece of the chain that stands already, it makes that piece longer.
             const bool grows = ParentStands(at) || AnyChild(at, [&](int child) { return Stands(child); });
             if (loop && !grows) return 0;                // the road beside the snake falls later, so that loop opens again
@@ -787,12 +791,16 @@ private:
             if (m_road[cell] && RoadHelps(cell)) {
                 // Both ends open to the road make it go on; a shape that turns off it only fills the tile.
                 const int along = RoadEnds(cell, card.Open);
-                if (along == 2 && (!loop || LineWaits())) { why = Why::Road; return 1500 + RoadRank(cell) + (card.Open == kAllSides ? 0 : 1); }
+                const bool leads = LeadsToLine(cell);
+                if (along == 2 && (!loop || leads) && ServesLine(cell, card.Open)) {
+                    why = Why::Road;
+                    return (leads ? 1700 : 1500) + RoadRank(cell) + (card.Open == kAllSides ? 0 : 1);
+                }
             }
         }
         if (room == Room::Path && OnDetour(cell, card.Open)) {
             why = m_detourWhy;
-            return (why != Why::Road ? 1600 : 1450) + (card.Open == kAllSides ? 1 : 0);
+            return (why != Why::Road ? 1600 : m_layout.Guide ? 1700 : 1450) + (card.Open == kAllSides ? 1 : 0);
         }
         if (m_moving && m_architect >= 0 && !m_reachable[m_architect] && room == Room::Path &&
             Distance(cell, m_architect) < m_toArchitect && OpensTowards(cell, card.Open, m_architect)) {
@@ -912,7 +920,7 @@ private:
         m_route.fill(false);
         if (m_layout.Rush) { FindRush(); return; }
         if (FindWayAround()) { m_detourWhy = Why::Around; return; }
-        if (m_layout.Guide && !(LineWaits() && RoadBlocked())) return;       // the guide has its road
+        if (m_layout.Guide && !(LineWaits() >= 0 && RoadBlocked())) return;       // the guide has its road
         for (int i = 0; i < static_cast<int>(m_chain.size()); ++i) {
             const int to = Where(i);
             if (m_board[to].Kind != Room::Empty || (m_moving && KeepClear(to)) || !ParentStands(i)) continue;
@@ -1014,6 +1022,7 @@ private:
 
     bool OnDetour(int cell, Sides open) const {
         if (m_detourStart == kNoWay || m_detour[cell] != m_detourStart || !CanPlace(m_board, m_detourFrom, { Room::Path, open }, cell)) return false;
+        if (m_layout.Guide && m_road[cell] && !ServesLine(cell, open)) return false;
         for (const int n : Neighbours(cell)) if ((open & SideTo(cell, n)) && LeadsOn(cell, n)) return true;
         return false;
     }
@@ -1089,14 +1098,57 @@ private:
         return false;
     }
 
-    // Whether the line along the edge ends where only a path can carry it on: a Smithy that has its Golem
-    // Works takes no second one, unless that one stands beside a path as well.
-    bool LineWaits() const {
+    static bool OfLine(Room room) { return room == Room::Golem || room == Room::Smithy; }
+
+    // The last step of the line of Smithies and Golem Works along the edge, -1 without one.
+    int LineEnd() const {
+        if (!m_layout.Guide) return -1;
+        for (int i = static_cast<int>(m_chain.size()) - 1; i >= 0; --i) if (OfLine(m_chain[static_cast<size_t>(i)].Want)) return i;
+        return -1;
+    }
+
+    // How much of that line stands, and how long it gets.
+    std::pair<int, int> Line() const {
+        int have = 0, all = 0;
+        for (int i = LineEnd(); i >= 0; --i) if (OfLine(m_chain[static_cast<size_t>(i)].Want)) { ++all; have += Stands(i); }
+        return { have, all };
+    }
+
+    // Whether it is this step's turn. The line along the edge comes first, with what leads to it: the rooms
+    // further in would stand in the way of its road, and there is no way back to the edge later.
+    bool InTurn(int order) const {
+        const auto [have, all] = Line();
+        return have == all || (order <= LineEnd() && !m_road[Where(order)]);
+    }
+
+    // Whether a path on the road would do for the line: it leads on, and to the Golem Works to come beside it.
+    bool ServesLine(int cell, Sides open) const {
+        const auto& road = Road();
+        const auto at = std::find(road.begin(), road.end(), cell);
+        if (at != road.end() && at + 1 != road.end() && !(open & SideTo(cell, *(at + 1)))) return false;
+        for (const int n : Neighbours(cell)) {
+            if (OnEdge(n) && m_want[n] == Room::Golem && m_board[n].Kind == Room::Empty && !(open & SideTo(cell, n))) return false;
+        }
+        return true;
+    }
+
+    // Where the line along the edge ends and only a path can carry it on, -1 for nowhere: a Smithy that has
+    // its Golem Works takes no second one, unless that one stands beside a path as well.
+    int LineWaits() const {
         for (int i = 0; i < static_cast<int>(m_chain.size()); ++i) {
             const int to = Where(i);
-            if (OnEdge(to) && m_board[to].Kind == Room::Empty && ParentStands(i) && !CanPlace(m_board, m_reachable, { m_want[to] }, to)) return true;
+            if (OnEdge(to) && m_board[to].Kind == Room::Empty && ParentStands(i) && !CanPlace(m_board, m_reachable, { m_want[to] }, to)) return to;
         }
-        return false;
+        return -1;
+    }
+
+    // Whether this tile of the road lies on the way to where the line waits.
+    bool LeadsToLine(int cell) const {
+        const int to = LineWaits();
+        if (to < 0 || RoadBlocked()) return false;
+        const auto& road = Road();
+        const auto end = std::find_if(road.begin(), road.end(), [&](int c) { return Distance(c, to) == 1; });
+        return end != road.end() && std::find(road.begin(), end + 1, cell) != end + 1;
     }
 
     // Whether a room stands on the road before the place it still has to reach.
@@ -1195,6 +1247,13 @@ private:
     }
 
     Why LeaveReason(Room room) const {
+        const auto waits = [&] {
+            for (int i = 0; i < static_cast<int>(m_chain.size()); ++i) {
+                if (SameRoom(room, m_chain[static_cast<size_t>(i)].Want) && m_board[Where(i)].Kind == Room::Empty && !InTurn(i)) return true;
+            }
+            return false;
+        };
+        if (room != Room::Path && room != Room::Spymaster && waits()) return Why::Later;
         if (m_layout.Rush && room != Room::Path && SpareRooms() >= kEnoughRooms) return Why::Enough;
         if (room != Room::Spymaster) return Why::NoPlace;
         const Tile& mine = m_board[SpyCell()];
@@ -1273,6 +1332,7 @@ private:
         plan.LostWithBoss = RoomsLost(RoomCount(m_board), kLostWithBoss, m_calm);
         plan.ChainSize = static_cast<int>(m_chain.size());
         for (int i = 0; i < plan.ChainSize; ++i) plan.ChainDone += Stands(i);
+        std::tie(plan.LineDone, plan.LineSize) = Line();
         for (int c = 0; c < kCells; ++c) {
             const Room kind = m_board[c].Kind;
             if (kind == Room::Empty || kind == Room::Architect || c == kEntrance) continue;

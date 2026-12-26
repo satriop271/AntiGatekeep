@@ -126,6 +126,7 @@ inline const char* WhyText(Why why) {
         case Why::SpyFight: return "levels up your Spymaster";
         case Why::KeepSpy:  return "leave: would fight your tier 1 Spymaster";
         case Why::SpyDone:  return "leave: your Spymaster is tier 3";
+        case Why::Later:    return "leave: the line on the edge comes first";
         case Why::NoPlace:  return "leave: no good tile";
         case Why::Sacrifice: return "sacrifice the room there";
     }
@@ -547,6 +548,7 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
         else if (kills == 0) ImGui::TextColored(WhyColor(Why::Chain), "Temple points %d/%d: full. You can go back to a snake", points.Spent, points.Total);
         else                 ImGui::TextColored(WhyColor(Why::Chain), "Temple points %d/%d: %d more Atziri kill%s", points.Spent, points.Total, kills, kills == 1 ? "" : "s");
     }
+    if (plan.LineDone < plan.LineSize) ImGui::TextColored(kMedal, "First: Smithies and Golem Works on the edge, %d of %d stand", plan.LineDone, plan.LineSize);
     if (!plan.Rush) ImGui::TextColored(grey, plan.Guide ? "Snake %d/%d" : "Rooms %d/%d", plan.ChainDone, plan.ChainSize);
     if (markLoose) {
         ImGui::TextColored(grey, "Falls when you close: about %d, with the Architect or Atziri killed about %d", plan.LostOnClosing, plan.LostWithBoss);
