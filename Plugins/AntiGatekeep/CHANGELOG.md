@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.1
+
+**Changed**
+- "Min reward price" is set in the currency chosen under "Price currency" (Exalted for Auto). Switching the currency converts it, so the limit stays the same; a saved value carries over.
+- "Name and weight of the gold runes" shows them on folded lists too, for the suggested or picked reward.
+
 ## 1.5.0
 
 **New**
