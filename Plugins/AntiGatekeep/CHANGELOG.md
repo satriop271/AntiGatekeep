@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.0
+
+**New**
+- Choose the Remnants yourself: tick the box left of a Remnant in the Expedition window and the route goes only to the ticked ones. Leftover explosives take chests and monsters. The others are listed under "Skipped", and a pick your explosives can't reach says "out of reach". "clear", or finishing all your picks, goes back to the automatic route.
+
+**Good to know**
+- A skipped Remnant right beside the route can still be blown up.
+- The new labels are in English only.
+
 ## 1.5.1
 
 **Changed**
