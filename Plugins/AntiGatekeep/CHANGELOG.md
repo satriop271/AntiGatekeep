@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.0
+
+**New**
+- Temple planner: a goal "Atziri kills (atlas points)". It shows the shortest way to the Architect, a tile for the Royal Access Chamber he gives you, then the way to Atziri, and warns when a run would waste the chamber.
+- It reads your temple points from the atlas tree (open its temple part once) and shows how many Atziri kills are left at 3 points each.
+- An estimate of how many rooms fall when you close the temple, and when the Architect or Atziri is killed. The "reduced Temple Destabilisation" passives count.
+
+**Changed**
+- Snake goals: spare paths may fill the tiles the Architect could still move to, and the box says when killing him is worth a try.
+
+**Fixed**
+- A second Synthflesh Lab was suggested beside a Transcendent Barracks that already has one, and one beside a Garrison with an Armoury. The game doesn't allow either.
+
+**Good to know**
+- The numbers of rooms that fall are estimates from guides: the game doesn't publish them.
+
 ## 1.6.1
 
 **Fixed**
