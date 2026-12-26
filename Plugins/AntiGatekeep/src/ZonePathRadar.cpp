@@ -48,6 +48,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace I18n = PluginSDK::I18n;
@@ -78,6 +79,7 @@ public:
         m_guide.SaveProgress(DirectoryPath());
         SaveTimerState();
         ctx()->Overlay.SetWantsOverlayInput(false);
+        KeepGameInFront(false);
         m_walkable.Reset();
         m_heights.Reset();
         m_rooms = {};
@@ -146,6 +148,7 @@ public:
     }
 
     void DrawUI() override {
+        KeepGameInFront(std::exchange(m_takesMouse, false));
         if (!HostCompatible()) {
             ctx()->Overlay.SetWantsOverlayInput(false);
             return;
@@ -1362,7 +1365,42 @@ private:
         if (dropped) m_s.Save(DirectoryPath());
         const bool grabbed = over || title.Held;
         if (grabbed || !m_s.LockLevelingHud) ctx()->Overlay.SetWantsOverlayInput(true);
+        m_takesMouse |= grabbed;
         return grabbed;
+    }
+
+    // Windows brings a window to the front when it is clicked. For the overlay that means the game
+    // loses the keyboard, and the overlay may hide. While the mouse is on one of our windows the
+    // overlay takes the click without that. Not with PoeFixer's menu open, where one may type.
+    void KeepGameInFront(bool on) {
+        on = on && !ctx()->Game.IsMenuVisible();
+        if (!on && !m_overlayWindow) return;
+        if (on && !IsWindow(m_overlayWindow)) m_overlayWindow = OverlayWindow();
+        if (!m_overlayWindow) return;
+        // PoeFixer changes the styles of this window as well, so look each time.
+        const LONG_PTR style = GetWindowLongPtrW(m_overlayWindow, GWL_EXSTYLE);
+        const LONG_PTR wanted = on ? style | WS_EX_NOACTIVATE : style & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE);
+        if (IsWindow(m_overlayWindow) && style != wanted) SetWindowLongPtrW(m_overlayWindow, GWL_EXSTYLE, wanted);
+        if (!on) m_overlayWindow = nullptr;
+    }
+
+    // PoeFixer's overlay: the see-through window of this thread that covers the middle of the game.
+    // None if it already never comes to the front, as then there is nothing to change or put back.
+    HWND OverlayWindow() const {
+        struct Search { POINT Middle{}; HWND Found = nullptr; } search;
+        RECT game{};
+        if (!GetWindowRect(ctx()->Game.GetGameWindow(), &game)) return nullptr;
+        search.Middle = { (game.left + game.right) / 2, (game.top + game.bottom) / 2 };
+        EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM data) -> BOOL {
+            auto& found = *reinterpret_cast<Search*>(data);
+            const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+            RECT area{};
+            if (!IsWindowVisible(window) || !(style & WS_EX_LAYERED) || !GetWindowRect(window, &area) ||
+                !PtInRect(&area, found.Middle)) return TRUE;
+            if (!(style & WS_EX_NOACTIVATE)) found.Found = window;
+            return FALSE;
+        }, reinterpret_cast<LPARAM>(&search));
+        return search.Found;
     }
 
     // Called right after the last item of the title line.
@@ -3272,7 +3310,8 @@ private:
             const ImVec2 mouse = ImGui::GetIO().MousePos;
             char text[112];
             std::snprintf(text, sizeof(text), "window: pressed at %.0f,%.0f in it, %s%s", mouse.x - m_expWindowBox[0].x,
-                          mouse.y - m_expWindowBox[0].y, grabbed ? "taken" : "left to the game", ctx()->Game.IsForeground() ? "" : ", game not in front");
+                          mouse.y - m_expWindowBox[0].y, grabbed ? m_overlayWindow ? "taken, game stays in front" : "taken" : "left to the game",
+                          GetForegroundWindow() == ctx()->Game.GetGameWindow() ? "" : ", game not in front");
             LogExpedition(text);
         }
         const bool clicked = grabbed && ImGui::IsMouseReleased(0) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f;
@@ -6461,6 +6500,8 @@ private:
     bool                                  m_runeKeyWasDown = false;
     const int*                            m_keyCapture = nullptr;     // the setting that waits for a key
     std::chrono::steady_clock::time_point m_keyCaptureDrawn{};
+    bool                                  m_takesMouse = false;        // the mouse is on one of our windows
+    HWND                                  m_overlayWindow = nullptr;   // while kept from coming to the front
     HudTitle                              m_runeTitle;
     HudTitle                              m_strongboxTitle;
     HudTitle                              m_templeTitle;
