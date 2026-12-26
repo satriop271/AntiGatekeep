@@ -3341,10 +3341,13 @@ private:
     // "Only my picks: 1, 2, 3   all on the route   clear".
     void DrawPicksLine(const std::unordered_map<uint64_t, RouteStop>& stops, bool clicked) {
         std::vector<int> picks, missing;
+        bool ahead = false;
         for (const auto& rs : m_runeshapes) {
             if (!Picked(rs.Device.entityId) || rs.Device.completed) continue;
             picks.push_back(rs.Number);
-            if (!stops.count(rs.Device.entityId)) missing.push_back(rs.Number);
+            const auto stop = stops.find(rs.Device.entityId);
+            if (stop == stops.end()) missing.push_back(rs.Number);
+            else ahead = ahead || !stop->second.Placed;
         }
         const auto list = [](std::vector<int>& numbers) {
             std::sort(numbers.begin(), numbers.end());
@@ -3356,7 +3359,8 @@ private:
         ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.30f, 1.f), "Only my picks: %s", list(picks).c_str());
         ImGui::SameLine(0.f, gap);
         if (m_expReplanNow || m_expSolver.Running()) ImGui::TextDisabled("computing");
-        else if (missing.empty()) ImGui::TextColored(ImVec4(0.40f, 0.92f, 0.45f, 1.f), "all on the route");
+        else if (missing.empty()) ImGui::TextColored(ImVec4(0.40f, 0.92f, 0.45f, 1.f), ahead ? "all on the route" : "all placed");
+        else if (picks.size() > ExpPlan::Solver::kMaxHenges && ahead) ImGui::TextDisabled("after these: %s", list(missing).c_str());
         else ImGui::TextColored(ImVec4(1.00f, 0.55f, 0.25f, 1.f), "out of reach: %s", list(missing).c_str());
         ImGui::SameLine(0.f, gap);
         const ImVec2 at = ImGui::GetCursorScreenPos(), size = ImGui::CalcTextSize("clear");
@@ -4627,6 +4631,7 @@ private:
             CountHenges();
             LogRewards();
             LogHengeOrder();
+            LogPicks();
         }
     }
 
@@ -4646,6 +4651,24 @@ private:
             std::snprintf(text, sizeof(text), " %d%s%s(%.0f)", static_cast<int>(i) + 1, b.HitsHenge ? " henge" : "",
                           last ? " remnant" : "", std::hypot(b.X - r.X, b.Y - r.Y));
             line += text;
+        }
+        LogExpedition(line);
+    }
+
+    // With picks: which are ticked, and the Remnants each stop catches.
+    void LogPicks() const {
+        if (!m_expSolver.In().PicksOnly) return;
+        std::string line = "picks:";
+        for (const auto& n : m_expNodes) {
+            if (n.Must) line += " " + std::to_string(n.EntityId);
+        }
+        line += "; stops:";
+        for (size_t i = 0; i < m_expBombs.size(); ++i) {
+            line += " " + std::to_string(ExpBombNumber(i));
+            for (const size_t row : m_expBombs[i].Hits) {
+                const ExpPlan::Node& n = m_expNodes[row];
+                if (n.Type == ExpPlan::Kind::Remnant) line += (n.Must ? "=" : "=unticked ") + std::to_string(n.EntityId);
+            }
         }
         LogExpedition(line);
     }
@@ -4727,6 +4750,15 @@ private:
     void TogglePick(uint64_t remnant) {
         if (!m_expPicks.erase(remnant)) m_expPicks.insert(remnant);
         PicksChanged();
+    }
+
+    // Whether a pick is not caught yet by the explosives placed.
+    static bool PickLeft(const ExpPlan::Input& in) {
+        return std::any_of(in.Nodes.begin(), in.Nodes.end(), [&](const ExpPlan::Node& n) {
+            return n.Must && std::none_of(in.Placed.begin(), in.Placed.end(), [&](const auto& p) {
+                return std::hypot(n.X - p.first, n.Y - p.second) <= in.BlastRadius;
+            });
+        });
     }
 
     void PicksChanged() {
@@ -4889,6 +4921,7 @@ private:
             return a.X != b.X ? a.X < b.X : a.Y < b.Y;
         });
         in.HengeRemnant = HengeRemnant(in.Nodes);
+        in.PicksOnly = m_expPicksOnly && in.HengeRemnant < 0;
         const auto hengesIn = [](const std::vector<ExpPlan::Node>& nodes) {
             return std::count_if(nodes.begin(), nodes.end(), [](const ExpPlan::Node& n) { return n.Type == ExpPlan::Kind::Henge; });
         };
@@ -4931,6 +4964,8 @@ private:
         auto number = [](float v) { return static_cast<uint64_t>(static_cast<int64_t>(std::lround(v))); };
         uint64_t targets = 1469598103934665603ull, settings = targets;
         for (const auto& n : in.Nodes) {
+            // With picks only they count, and what no blast may touch.
+            if (in.PicksOnly && !n.Must && !n.Never) continue;
             mix(targets, number(n.X));
             mix(targets, number(n.Y));
             mix(targets, number(n.Value));
@@ -4975,6 +5010,13 @@ private:
         // A route kept over a newer search does not count its targets yet.
         change.Targets  = targets != m_expTargetSig || (change.JustPlaced && m_expKept);
         change.HasRoute = !m_expBombs.empty();
+        if (in.PicksOnly) {
+            m_expRerolled = false;   // other runes do not make the way shorter
+            if (change.HasRoute && m_expDone >= m_expBombs.size() && PickLeft(in)) {
+                m_expReplanNow = true;
+                m_expReplanWhy = "the picks left";
+            }
+        }
         change.Searching = m_expSolver.Running();
         change.Rerolled = m_expRerolled;
         // Another henge is worth a new route even at the site.
@@ -5004,7 +5046,7 @@ private:
             m_expSettingSig = settings;
             return;
         }
-        if (m_s.ExpBiggestLast && !henges) in.Last = ExpPlan::BiggestPack(in);
+        if (m_s.ExpBiggestLast && !henges && !in.PicksOnly) in.Last = ExpPlan::BiggestPack(in);
         if (m_walkable.Valid()) {
             in.CanPlace = [this](float x, float y) {
                 return ZonePath::IsCellWalkable(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(),
@@ -5014,7 +5056,7 @@ private:
         if (!m_expOnlyIfBetter) m_expStatus = "computing route...";
         m_expSolver.Begin(std::move(in));
         if (!m_expSolver.Running()) {
-            DropExpeditionRoute("nothing in reach");
+            DropExpeditionRoute(m_expSolver.In().PicksOnly && !PickLeft(m_expSolver.In()) ? "all your picks are placed" : "nothing in reach");
             m_expTargetSig = targets;
             m_expSettingSig = settings;
         }
