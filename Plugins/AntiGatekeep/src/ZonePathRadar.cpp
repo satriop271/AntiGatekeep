@@ -3133,8 +3133,31 @@ private:
     }
 
     float RuneshapeMinChaos(const PluginSDK::PriceRates& rates) const {
-        return m_s.RuneshapeMinExalt > 0.f && rates.exaltedInChaos > 0.f
-            ? m_s.RuneshapeMinExalt * rates.exaltedInChaos : 0.f;
+        return m_s.RuneshapeMinPrice * ChaosPerUnit(m_s.RuneshapeMinUnit, rates);
+    }
+
+    // `unit`: 1 Divine, 2 Exalted, 3 Chaos. 0 while its price is not known.
+    static float ChaosPerUnit(int unit, const PluginSDK::PriceRates& rates) {
+        return unit == 1 ? (std::max)(0.f, rates.divineInChaos) : unit == 2 ? (std::max)(0.f, rates.exaltedInChaos) : 1.f;
+    }
+
+    // Keeps the minimum price in the currency chosen for prices (Exalted for Auto), worth the same as before.
+    void ConvertMinPrice() {
+        const int unit = m_s.RuneshapeCurrency == 0 ? 2 : m_s.RuneshapeCurrency;
+        if (unit == m_s.RuneshapeMinUnit) return;
+        const auto rates = ctx()->Prices.GetRates();
+        const float from = ChaosPerUnit(m_s.RuneshapeMinUnit, rates), to = ChaosPerUnit(unit, rates);
+        if (m_s.RuneshapeMinPrice > 0.f && (from <= 0.f || to <= 0.f)) return;   // once the prices are there
+        if (m_s.RuneshapeMinPrice > 0.f) m_s.RuneshapeMinPrice *= from / to;
+        m_s.RuneshapeMinUnit = unit;
+    }
+
+    void DrawMinPrice() {
+        ConvertMinPrice();
+        const int unit = m_s.RuneshapeMinUnit;
+        const bool small = m_s.RuneshapeMinPrice > 0.f && m_s.RuneshapeMinPrice < 10.f;
+        const char* format = unit == 1 ? "%.2f Div" : unit == 2 ? (small ? "%.1f Ex" : "%.0f Ex") : (small ? "%.1f Chaos" : "%.0f Chaos");
+        Ui::Slider(I18n::TrId("settings_runeshape_min_price"), &m_s.RuneshapeMinPrice, 0.0f, unit == 1 ? 10.f : 100.f, format);
     }
 
     // Gold from 1 divine, green from 20 exalted, blue below, gray without a price.
@@ -3369,6 +3392,11 @@ private:
         return out;
     }
 
+    // Purple with a rare rune among them.
+    static ImVec4 GoldenColor(const PluginSDK::RuneshapeReward& reward) {
+        return reward.propagatingHasRare ? ImVec4(0.82f, 0.45f, 1.00f, 1.f) : ImVec4(1.00f, 0.84f, 0.30f, 1.f);
+    }
+
     // Its price for the list; empty when it has none or prices are switched off there.
     std::string ListPrice(const PluginSDK::RuneshapeReward& reward, const PluginSDK::PriceRates& rates) const {
         return m_s.RuneListPrice && reward.totalChaos > 0.f ? FormatRuneshapePrice(reward.totalChaos, rates) : std::string();
@@ -3415,7 +3443,7 @@ private:
         const float font = ImGui::GetFontSize();
         const float line = std::floor(font * 1.35f), step = line + 2.f, gap = font * 0.6f;
         float names = 0.f, prices = 0.f, totals = 0.f, runes = 0.f, height = 0.f;
-        float headNone = 0.f, headName = 0.f, headTotal = 0.f, headPrice = 0.f, headRunes = 0.f;
+        float headNone = 0.f, headName = 0.f, headTotal = 0.f, headPrice = 0.f, headRunes = 0.f, headGolden = 0.f;
         const float caption = std::floor(font * 1.3f);
         const RowKind none = static_cast<RowKind>(-1);
         RowKind before = none;
@@ -3429,6 +3457,8 @@ private:
                 headTotal = (std::max)(headTotal, width(TotalText(rs, shown)));
                 headPrice = (std::max)(headPrice, width(ListPrice(rs.Rewards[shown], rates)));
                 headRunes = (std::max)(headRunes, RuneCells(rs, shown, line));
+                // An open list has them in its lines.
+                if (g.Folded) headGolden = (std::max)(headGolden, width(RunesText(rs.Rewards[shown])));
             } else {
                 headNone = width("No reward known");
             }
@@ -3447,7 +3477,7 @@ private:
                                           (std::max)(width("  you picked this"), advice && advice->Reward == static_cast<int>(i) ? width(ReachText(*advice)) : 0.f));
             }
         }
-        const float heading = line * 4.9f + numbers + (std::max)(headNone, headName + headPrice + headTotal + headRunes + width("suggested") + gap * 4.f) + gap;
+        const float heading = line * 4.9f + numbers + (std::max)(headNone, headName + headPrice + headTotal + headRunes + headGolden + width("suggested") + gap * 5.f) + gap;
         const float content = (std::max)(heading, line * 1.4f + names + prices + totals + runes + gap * 4.f);
         const float room = (std::max)(step * 6.f, ImGui::GetIO().DisplaySize.y - ImGui::GetCursorScreenPos().y - 24.f);
         const bool scrolls = height > room;
@@ -3538,6 +3568,8 @@ private:
                 x += headTotal + (headTotal > 0.f ? gap : 0.f);
                 DrawRuneCells(dl, x, at.y, line, rs, shown, fade);
                 x += headRunes + gap * 0.5f;
+                if (g.Folded) text(x, at.y, tint(GoldenColor(reward)), RunesText(reward));
+                x += headGolden + (headGolden > 0.f ? gap : 0.f);
                 if (picked >= 0) text(x, at.y, tint(gold), "picked");
                 else if (advice && g.Kind != RowKind::Finished) text(x, at.y, tint(green), "suggested");
             }
@@ -3567,7 +3599,7 @@ private:
                 cx += totals + (totals > 0.f ? gap : 0.f);
                 DrawRuneCells(dl, cx, y, line, rs, static_cast<int>(i), fade);
                 cx += RuneCells(rs, static_cast<int>(i), line);
-                text(cx, y, tint(reward.propagatingHasRare ? ImVec4(0.82f, 0.45f, 1.00f, 1.f) : ImVec4(1.00f, 0.84f, 0.30f, 1.f)), RunesText(reward));
+                text(cx, y, tint(GoldenColor(reward)), RunesText(reward));
                 cx += width(RunesText(reward));
                 if (pick) text(cx, y, tint(gold), "  you picked this");
                 else if (suggested) text(cx, y, tint(green), ReachText(*advice));
@@ -5681,7 +5713,7 @@ private:
 
         Ui::Section(I18n::Tr("sec_prices"));
         DrawPriceCurrency();
-        Ui::Slider(I18n::TrId("settings_runeshape_min_exalt"), &m_s.RuneshapeMinExalt, 0.0f, 100.0f, "%.0f Ex");
+        DrawMinPrice();
         const auto ps = ctx()->Prices.GetStatus();
         const float divEx = (ps.exaltedInChaos > 0.f) ? (ps.divineInChaos / ps.exaltedInChaos) : 0.f;
         ImGui::TextDisabled("Detected: %d | Prices: %s (%d items, 1d = %.1fc / %.0fe)",

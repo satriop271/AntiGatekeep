@@ -71,7 +71,7 @@
   "settings_rune_list_runes": "所有符文（關閉：僅金框符文）",
   "settings_rune_list_rune_names": "金框符文的名稱與權重",
   "settings_runeshape_currency": "Price currency",
-  "settings_runeshape_min_exalt": "Min reward price (Ex)",
+  "settings_runeshape_min_price": "Min reward price",
   "settings_runeshape_scale": "Size",
   "settings_runeshape_alpha": "Opacity",
   "sec_exp_planner": "Route",
