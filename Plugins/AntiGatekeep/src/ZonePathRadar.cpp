@@ -138,6 +138,7 @@ public:
             tab(I18n::TrId("tab_radar"),      [&] { DrawRadarTab(); });
             tab(I18n::TrId("tab_expedition"), [&] { DrawExpeditionTab(); });
             tab(I18n::TrId("tab_temple"),     [&] { DrawTempleTab(); });
+            tab(I18n::TrId("tab_temple_plan"), [&] { DrawTemplePlanTab(); });
             tab(I18n::TrId("tab_campaign"),   [&] { DrawCampaignTab(); });
             tab(I18n::TrId("tab_tools"),      [&] { DrawToolsTab(); });
             ImGui::EndTabBar();
@@ -1440,6 +1441,30 @@ private:
     }
 
     // While the Temple Console is open: where each room card goes, on the game's grid and as a list.
+    std::filesystem::path TempleSeenPath() const { return DirectoryPath() / "config" / "temple_seen.txt"; }
+
+    // Plans for the temple last seen, again when that or a setting it depends on has changed.
+    void PlanTemple() {
+        if (!m_templeSeen) return;
+        if (m_templePlanner && m_templeGoal == m_s.TempleGoal && m_templeLink == m_s.TempleLink && m_templeMedallions == m_s.TempleUseMedallions) return;
+        m_templeGoal = m_s.TempleGoal;
+        m_templeLink = m_s.TempleLink;
+        m_templeMedallions = m_s.TempleUseMedallions;
+        Temple::Board own;
+        const auto goal = static_cast<Temple::Goal>(m_templeGoal);
+        if (goal == Temple::Goal::Own && Temple::ReadLink(m_templeLink, own)) m_templePlanner.emplace(m_templeBoard, Temple::LayoutOf(own));
+        else m_templePlanner.emplace(m_templeBoard, goal == Temple::Goal::Own ? Temple::Goal::Lock : goal);
+        m_templePlanner->SetCalm(m_s.TempleCalm);
+        m_templePlan = m_templePlanner->Run(m_templeCards, m_templeMedallions ? m_templeHeld : Temple::Medallions{});
+    }
+
+    void LoadTemplePictures() {
+        if (m_templePictures.Image || m_templePicturesTried) return;
+        m_templePicturesTried = true;
+        m_templePictures.Image = static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(
+            IconTexture::Load(ctx()->D3DDevice, DirectoryPath() / "resources" / "temple_rooms.png")));
+    }
+
     void DrawTemplePlan() {
         if (!m_s.ShowTemplePlanner) return;
         TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
@@ -1453,25 +1478,17 @@ private:
         }
         const TempleReader::State& temple = m_temple.Update(*ctx());
         if (!temple.Open) return;
-        const Temple::Medallions held = m_s.TempleUseMedallions ? temple.Held : Temple::Medallions{};
-        if (temple.Readable && (!m_templePlanner || m_templeGoal != m_s.TempleGoal || m_templeLink != m_s.TempleLink || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != held)) {
-            m_templeGoal = m_s.TempleGoal;
+        if (temple.Readable && (!m_templeSeen || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != temple.Held)) {
+            m_templeSeen = true;
+            m_templeSeenTried = true;
             m_templeBoard = temple.Tiles;
             m_templeCards = temple.Cards;
-            m_templeHeld = held;
-            m_templeLink = m_s.TempleLink;
-            Temple::Board own;
-            const auto goal = static_cast<Temple::Goal>(m_templeGoal);
-            if (goal == Temple::Goal::Own && Temple::ReadLink(m_templeLink, own)) m_templePlanner.emplace(m_templeBoard, Temple::LayoutOf(own));
-            else m_templePlanner.emplace(m_templeBoard, goal == Temple::Goal::Own ? Temple::Goal::Lock : goal);
-            m_templePlanner->SetCalm(m_s.TempleCalm);
-            m_templePlan = m_templePlanner->Run(m_templeCards, m_templeHeld);
+            m_templeHeld = temple.Held;
+            m_templePlanner.reset();
+            std::ofstream(TempleSeenPath(), std::ios::trunc) << Temple::WriteSeen(m_templeBoard, m_templeCards, m_templeHeld);
         }
-        if (!m_templePictures.Image && !m_templePicturesTried) {
-            m_templePicturesTried = true;
-            m_templePictures.Image = static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(
-                IconTexture::Load(ctx()->D3DDevice, DirectoryPath() / "resources" / "temple_rooms.png")));
-        }
+        PlanTemple();
+        LoadTemplePictures();
         const float now = static_cast<float>(ImGui::GetTime());
         if (temple.Readable && temple.Grid.Valid) {
             // The same step lights up when the mouse is on the card in the game's list.
@@ -5693,14 +5710,42 @@ private:
         Ui::Switch(label, shown);
     }
 
+    void DrawTempleGoal() {
+        const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full"), I18n::Tr("temple_goal_link"), I18n::Tr("temple_goal_atziri") };
+        Ui::Row(I18n::Tr("settings_temple_goal"));
+        ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 4);
+    }
+
+    // The same as the box beside the console, for the temple last seen there.
+    void DrawTemplePlanTab() {
+        Ui::Section(I18n::Tr("tab_temple_plan"));
+        if (!m_templeSeenTried) {
+            m_templeSeenTried = true;
+            std::ifstream in(TempleSeenPath());
+            std::stringstream text;
+            text << in.rdbuf();
+            m_templeSeen = Temple::ReadSeen(text.str(), m_templeBoard, m_templeCards, m_templeHeld);
+        }
+        if (!m_templeSeen) {
+            Ui::Hint(I18n::Tr("hint_temple_plan_none"));
+            return;
+        }
+        Ui::Hint(I18n::Tr("hint_temple_plan"));
+        DrawTempleGoal();
+        ImGui::Spacing();
+        PlanTemple();
+        LoadTemplePictures();
+        const TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
+        m_templeTabFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeTabFocus,
+                                                  static_cast<float>(ImGui::GetTime()), true, m_s.ShowTempleLoose, points);
+    }
+
     void DrawTempleTab() {
         Ui::Section(I18n::Tr("sec_temple"));
         Ui::Switch(I18n::TrId("settings_show_temple"), &m_s.ShowTemplePlanner);
         Ui::Hint(I18n::Tr("hint_show_temple"));
         ImGui::BeginDisabled(!m_s.ShowTemplePlanner);
-        const char* goals[] = { I18n::Tr("temple_goal_lock"), I18n::Tr("temple_goal_full"), I18n::Tr("temple_goal_link"), I18n::Tr("temple_goal_atziri") };
-        Ui::Row(I18n::Tr("settings_temple_goal"));
-        ImGui::Combo("##temple_goal", &m_s.TempleGoal, goals, 4);
+        DrawTempleGoal();
         if (m_s.TempleGoal == static_cast<int>(Temple::Goal::Own)) {
             char link[512];
             snprintf(link, sizeof(link), "%s", m_s.TempleLink.c_str());
@@ -6397,6 +6442,9 @@ private:
     Temple::Medallions                    m_templeHeld;
     int                                   m_templeGoal = -1;
     std::string                           m_templeLink;
+    bool                                  m_templeMedallions = true;
+    bool                                  m_templeSeen = false, m_templeSeenTried = false;   // read from the console or its file
+    std::vector<int>                      m_templeTabFocus;
     ImVec2                                m_hoveredRowMin{ 0.f, 0.f };
     ImVec2                                m_hoveredRowMax{ 0.f, 0.f };
     std::unordered_set<uint64_t>          m_toggledRuneshapes;
