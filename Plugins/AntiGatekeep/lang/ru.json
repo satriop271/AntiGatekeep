@@ -71,7 +71,7 @@
   "settings_rune_list_runes": "Все руны (выкл.: только в золотой рамке)",
   "settings_rune_list_rune_names": "Название и вес золотых рун",
   "settings_runeshape_currency": "Price currency",
-  "settings_runeshape_min_exalt": "Min reward price (Ex)",
+  "settings_runeshape_min_price": "Min reward price",
   "settings_runeshape_scale": "Size",
   "settings_runeshape_alpha": "Opacity",
   "sec_exp_planner": "Route",

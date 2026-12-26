@@ -71,7 +71,7 @@
   "settings_rune_list_runes": "모든 룬 (끄면 금색 테두리 룬만)",
   "settings_rune_list_rune_names": "금색 룬의 이름과 가중치",
   "settings_runeshape_currency": "Price currency",
-  "settings_runeshape_min_exalt": "Min reward price (Ex)",
+  "settings_runeshape_min_price": "Min reward price",
   "settings_runeshape_scale": "Size",
   "settings_runeshape_alpha": "Opacity",
   "sec_exp_planner": "Route",

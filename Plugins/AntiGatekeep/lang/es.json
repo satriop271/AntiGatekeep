@@ -71,7 +71,7 @@
   "settings_rune_list_runes": "Todas las runas (desactivado: solo las de borde dorado)",
   "settings_rune_list_rune_names": "Nombre y peso de las runas doradas",
   "settings_runeshape_currency": "Price currency",
-  "settings_runeshape_min_exalt": "Min reward price (Ex)",
+  "settings_runeshape_min_price": "Min reward price",
   "settings_runeshape_scale": "Size",
   "settings_runeshape_alpha": "Opacity",
   "sec_exp_planner": "Route",
