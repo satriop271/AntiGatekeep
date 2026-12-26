@@ -148,7 +148,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "settings_runeshape_currency", "Price currency" },
     { "settings_runeshape_folded", "Lists folded" },
     { "settings_runeshape_hide_done", "Hide finished Remnants" },
-    { "settings_runeshape_min_exalt", "Min reward price (Ex)" },
+    { "settings_runeshape_min_price", "Min reward price" },
     { "settings_runeshape_minimize_key", "Hotkey to minimize it" },
     { "settings_runeshape_minimized", "Minimized" },
     { "settings_runeshape_scale", "Size" },

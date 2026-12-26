@@ -100,7 +100,8 @@ struct ZonePathSettings {
     bool  RuneListAllRunes = true;
     bool  RuneListRuneNames = true;
     int   RuneshapeCurrency      = 0;      // 0=Auto (Div/Ex), 1=Div, 2=Ex, 3=Chaos
-    float RuneshapeMinExalt      = 0.0f;
+    float RuneshapeMinPrice      = 0.0f;   // rewards below it are left out, in RuneshapeMinUnit
+    int   RuneshapeMinUnit       = 2;      // numbered like RuneshapeCurrency, never 0
     float RuneshapeHudScale      = 1.0f;
     float RuneshapeHudAlpha      = 0.82f;
     float RuneshapeHudPosX       = 1340.f;
@@ -320,7 +321,8 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"RuneListAllRunes\": " << (RuneListAllRunes ? "true" : "false") << ",\n";
     out << "  \"RuneListRuneNames\": " << (RuneListRuneNames ? "true" : "false") << ",\n";
     out << "  \"RuneshapeCurrency\": "      << RuneshapeCurrency << ",\n";
-    out << "  \"RuneshapeMinExalt\": "      << RuneshapeMinExalt << ",\n";
+    out << "  \"RuneshapeMinPrice\": "      << RuneshapeMinPrice << ",\n";
+    out << "  \"RuneshapeMinUnit\": "       << RuneshapeMinUnit << ",\n";
     out << "  \"RuneshapeHudScale\": "      << RuneshapeHudScale << ",\n";
     out << "  \"RuneshapeHudAlpha\": "      << RuneshapeHudAlpha << ",\n";
     out << "  \"RuneshapeHudPosX\": "       << RuneshapeHudPosX << ",\n";
@@ -580,7 +582,13 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
                 OverlayHoldKey = static_cast<int>(holdF);
                 OverlayHoldShows = readBool("OverlayHoldShows", OverlayHoldShows);
             }
-            readFloat("RuneshapeMinExalt", 0.0f, 10000.0f, RuneshapeMinExalt);
+            readFloat("RuneshapeMinExalt", 0.0f, 10000.0f, RuneshapeMinPrice);   // up to 1.5.0, always Exalted
+            readFloat("RuneshapeMinPrice", 0.0f, 1000000.0f, RuneshapeMinPrice);
+            {
+                float unit = static_cast<float>(RuneshapeMinUnit);
+                readFloat("RuneshapeMinUnit", 1.0f, 3.0f, unit);
+                RuneshapeMinUnit = static_cast<int>(unit);
+            }
             readFloat("RuneshapeHudScale", 0.6f, 2.5f, RuneshapeHudScale);
             readFloat("RuneshapeHudAlpha", 0.05f, 1.0f, RuneshapeHudAlpha);
             readFloat("RuneshapeHudPosX", 0.0f, 7680.0f, RuneshapeHudPosX);
