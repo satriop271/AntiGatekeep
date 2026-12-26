@@ -1534,16 +1534,21 @@ private:
     std::filesystem::path TempleSeenPath() const { return DirectoryPath() / "config" / "temple_seen.txt"; }
 
     // Plans for the temple last seen, again when that or a setting it depends on has changed.
+    // What the user wants to build: one of the guide's snakes, or the layout from their own link.
+    Temple::Layout TempleLayout() const {
+        const auto goal = static_cast<Temple::Goal>(m_s.TempleGoal);
+        Temple::Board own;
+        if (goal != Temple::Goal::Own) return Temple::GuideLayout(goal);
+        return Temple::ReadLink(m_s.TempleLink, own) ? Temple::LayoutOf(own) : Temple::GuideLayout(Temple::Goal::Lock);
+    }
+
     void PlanTemple() {
         if (!m_templeSeen) return;
         if (m_templePlanner && m_templeGoal == m_s.TempleGoal && m_templeLink == m_s.TempleLink && m_templeMedallions == m_s.TempleUseMedallions) return;
         m_templeGoal = m_s.TempleGoal;
         m_templeLink = m_s.TempleLink;
         m_templeMedallions = m_s.TempleUseMedallions;
-        Temple::Board own;
-        const auto goal = static_cast<Temple::Goal>(m_templeGoal);
-        if (goal == Temple::Goal::Own && Temple::ReadLink(m_templeLink, own)) m_templePlanner.emplace(m_templeBoard, Temple::LayoutOf(own));
-        else m_templePlanner.emplace(m_templeBoard, goal == Temple::Goal::Own ? Temple::Goal::Lock : goal);
+        m_templePlanner.emplace(m_templeBoard, TempleLayout());
         m_templePlanner->SetCalm(m_s.TempleCalm);
         m_templePlan = m_templePlanner->Run(m_templeCards, m_templeMedallions ? m_templeHeld : Temple::Medallions{});
     }
@@ -5902,18 +5907,29 @@ private:
             text << in.rdbuf();
             m_templeSeen = Temple::ReadSeen(text.str(), m_templeBoard, m_templeCards, m_templeHeld);
         }
-        if (!m_templeSeen) {
-            Ui::Hint(I18n::Tr("hint_temple_plan_none"));
-            return;
-        }
-        Ui::Hint(I18n::Tr("hint_temple_plan"));
+        Ui::Hint(m_templeSeen ? I18n::Tr("hint_temple_plan") : I18n::Tr("hint_temple_plan_none"));
         DrawTempleGoal();
         ImGui::Spacing();
-        PlanTemple();
         LoadTemplePictures();
-        const TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
-        m_templeTabFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeTabFocus,
-                                                  static_cast<float>(ImGui::GetTime()), true, m_s.ShowTempleLoose, points, 1.5f);
+        constexpr float kZoom = 1.5f;
+        std::vector<int> focus;
+        if (m_templeSeen) {
+            PlanTemple();
+            const TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
+            focus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeTabFocus,
+                                           static_cast<float>(ImGui::GetTime()), true, m_s.ShowTempleLoose, points, kZoom);
+        }
+
+        Ui::Section(I18n::Tr("sec_temple_final"));
+        const Temple::Layout layout = TempleLayout();
+        if (layout.Rush) {
+            Ui::Hint(I18n::Tr("hint_temple_final_none"));
+        } else {
+            Ui::Hint(I18n::Tr("hint_temple_final"));
+            const int cell = TempleView::DrawFinished(Temple::FinishedBoard(layout), m_templePictures, ImGui::GetFontSize() * 23.f * kZoom);
+            if (cell >= 0) focus = { cell };         // shows the same tile on the board above
+        }
+        m_templeTabFocus = focus;
     }
 
     void DrawTempleTab() {

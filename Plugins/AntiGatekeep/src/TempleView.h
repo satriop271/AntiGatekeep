@@ -323,6 +323,13 @@ inline std::string NameWithTier(Room room, int tier) {
     return name;
 }
 
+inline void DrawTier(ImDrawList* dl, const Lattice& grid, int cell, const Temple::Tile& tile) {
+    if (!HasTier(tile.Kind)) return;
+    const float size = std::hypot(grid.ColStep.x, grid.ColStep.y);
+    const ImVec2 at = grid.Center(cell);
+    TextAt(dl, ImVec2(at.x + size * 0.24f, at.y + size * 0.20f), size * 0.52f, TierColor(tile.Tier), TierText(tile.Tier));
+}
+
 inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& board, const Temple::Planner& planner, const Plan& plan,
                            const Pictures& pictures, bool markLoose) {
     const float tile = std::hypot(grid.ColStep.x, grid.ColStep.y);
@@ -344,7 +351,7 @@ inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& boa
         Quad(dl, p, fill, IM_COL32(70, 72, 82, 160), 1.f);
         const Room shown = have == Room::Empty ? want : have;
         if (have == Room::Path) DrawPath(dl, grid, grid.Center(c), 0.92f, board[c].Open, 0.8f);
-        else if (pictures.Has(shown)) pictures.Draw(dl, shown, grid.Center(c), tile * 0.85f, have == Room::Empty ? 0.30f : 1.f);
+        else if (pictures.Has(shown)) pictures.Draw(dl, shown, grid.Center(c), tile * 0.85f, have == Room::Empty ? 0.42f : 1.f);
         else if (*label) TextAt(dl, grid.Center(c), tile * 0.27f, text, label);
     }
     if (plan.Goal >= 0 && plan.Architect != plan.Goal) Quad(dl, grid.Corners(plan.Goal, 0.92f), 0, IM_COL32(205, 115, 255, 255), 2.f);
@@ -358,9 +365,7 @@ inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& boa
         for (const int c : plan.Spare) Dashed(dl, grid.Corners(c, 0.86f), kSpare, 1.f, 1.5f);
     }
     for (int c = 0; c < Temple::kCells; ++c) {              // over the dashes, or they hide it
-        if (!HasTier(board[c].Kind)) continue;
-        const ImVec2 at = grid.Center(c);
-        TextAt(dl, ImVec2(at.x + tile * 0.24f, at.y + tile * 0.20f), tile * 0.52f, TierColor(board[c].Tier), TierText(board[c].Tier));
+        DrawTier(dl, grid, c, board[c].Kind == Room::Empty ? planner.Target()[c] : board[c]);     // an empty tile: the tier to reach
     }
     int number = 0;
     for (const auto& m : plan.Moves) {
@@ -382,13 +387,15 @@ inline bool PointedAt() {
 
 // One line per card: its number, picture and name, and below that what it is for. Then the medallions
 // to use. A line that the mouse is on puts its tile into `pointed`.
-inline void DrawCards(const Board& after, const Plan& plan, const Pictures& pictures, std::vector<int>& pointed) {
+inline void DrawCards(const Board& after, const Board& target, const Plan& plan, const Pictures& pictures, std::vector<int>& pointed) {
     struct Line { std::string Lead; Room Kind; std::string Name, Text; ImVec4 Color; int Where; Temple::Sides Open = Temple::kAllSides; };
     std::vector<Line> lines;
     int number = 0;
     for (const auto& m : plan.Moves) {
+        std::string goal;
+        if (m.Reason == Why::Chain && target[m.Where].Tier > 1) goal = std::string(", to reach tier ") + TierText(target[m.Where].Tier);
         lines.push_back({ m.Where < 0 ? "-" : std::to_string(++number), m.Kind, NameWithTier(m.Kind, 1),
-                          std::string(m.Kind == Room::Sacrifice && m.Where < 0 ? "leave: no spare room to give up" : WhyText(m.Reason)) + (m.Medallion ? ", from your medallion" : ""), WhyColor(m.Reason), m.Where, m.Open });
+                          std::string(m.Kind == Room::Sacrifice && m.Where < 0 ? "leave: no spare room to give up" : WhyText(m.Reason)) + goal + (m.Medallion ? ", from your medallion" : ""), WhyColor(m.Reason), m.Where, m.Open });
     }
     if (lines.empty()) ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "No room cards to place");
     for (const int c : plan.Protect) lines.push_back({ "+", after[c].Kind, NameWithTier(after[c].Kind, after[c].Tier), "protect it with Juatalotli's Medallion", kShield, c });
@@ -419,8 +426,35 @@ inline void DrawTileTip(const Board& board, const Temple::Planner& planner, int 
     if (have == Room::Empty && want == Room::Empty) return;
     ImGui::BeginTooltip();
     ImGui::TextUnformatted(have == Room::Empty ? "Empty" : NameWithTier(have, board[cell].Tier).c_str());
-    if (want != Room::Empty && !Temple::SameRoom(have, want)) ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "Planned here: %s", Temple::Info(want).Name);
+    const Temple::Tile& target = planner.Target()[cell];
+    if (want != Room::Empty && !(Temple::SameRoom(have, want) && (!HasTier(have) || board[cell].Tier >= target.Tier)))
+        ImGui::TextColored(WhyColor(Why::Chain), "To reach: %s, %s", Temple::Info(target.Kind).Name, NameWithTier(target.Kind, target.Tier).c_str());
     ImGui::EndTooltip();
+}
+
+// The finished layout on its own. Returns the tile the mouse is on, -1 for none.
+inline int DrawFinished(const Board& target, const Pictures& pictures, float across) {
+    const float half = across / 20.f;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const Lattice grid{ ImVec2(at.x + across * 0.5f, at.y + half * 1.2f), ImVec2(half, half), ImVec2(-half, half), true };
+    const float tile = std::hypot(half, half);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (int c = 0; c < Temple::kCells; ++c) {
+        const Room room = target[c].Kind;
+        const ImU32 fill = room == Room::Empty ? IM_COL32(24, 25, 30, 200) : room == Room::Architect ? IM_COL32(120, 55, 150, 235)
+                         : room == Room::Path ? IM_COL32(88, 78, 48, 235) : IM_COL32(35, 110, 60, 235);
+        Quad(dl, grid.Corners(c, 0.92f), fill, IM_COL32(70, 72, 82, 160), 1.f);
+        if (room == Room::Path) DrawPath(dl, grid, grid.Center(c), 0.92f, target[c].Open, 0.8f);
+        else if (pictures.Has(room)) pictures.Draw(dl, room, grid.Center(c), tile * 0.85f, 1.f);
+        else if (room != Room::Empty) TextAt(dl, grid.Center(c), tile * 0.27f, IM_COL32(220, 220, 220, 255), Temple::Info(room).Short);
+        DrawTier(dl, grid, c, target[c]);
+    }
+    ImGui::Dummy(ImVec2(across, half * 18.2f));
+    const int cell = grid.TileAt(ImGui::GetIO().MousePos);
+    if (cell < 0 || target[cell].Kind == Room::Empty) return -1;
+    Quad(dl, grid.Corners(cell, 0.92f), 0, IM_COL32(255, 255, 255, 230), 2.f);
+    ImGui::SetTooltip("%s, %s", Temple::Info(target[cell].Kind).Name, NameWithTier(target[cell].Kind, target[cell].Tier).c_str());
+    return cell;
 }
 
 // The contents of the plan's window. `focus`: the tiles to highlight now. Returns those the mouse asks for.
@@ -481,7 +515,7 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
         ImGui::SameLine();
     }
     ImGui::BeginGroup();
-    DrawCards(planner.After(), plan, pictures, pointed);
+    DrawCards(planner.After(), planner.Target(), plan, pictures, pointed);
     ImGui::EndGroup();
     return pointed;
 }

@@ -211,6 +211,7 @@ enum class Goal : int { Lock = 0, Full = 1, Own = 2, Atziri = 3 };      // Own: 
 struct Step {
     int  Where;
     Room Want;
+    int  Tier = 1;      // from the user's link: what they set there
 };
 
 // The chain from the entrance to the Architect, in order.
@@ -295,7 +296,7 @@ inline Layout LayoutOf(const Board& board) {
     for (int c = 0; c < kCells; ++c) if (board[c].Kind == Room::Architect) out.Goal = c;
     const auto add = [&](int cell, int parent) {
         order[cell] = static_cast<int>(out.Steps.size());
-        out.Steps.push_back({ cell, board[cell].Kind });
+        out.Steps.push_back({ cell, board[cell].Kind, board[cell].Tier });
         out.Parent.push_back(parent);
     };
     const auto wanted = [&](int c) { return board[c].Kind != Room::Empty && c != out.Goal && c != kEntrance; };
@@ -309,6 +310,89 @@ inline Layout LayoutOf(const Board& board) {
     }
     for (int c = 0; c < kCells; ++c) if (wanted(c) && order[c] == Layout::kLoose) add(c, Layout::kLoose);
     return out;
+}
+
+// The board with the tier each room reaches where it stands: every kind of neighbour that works on a room
+// adds one, up to III. The Sacrificial Chamber and the Spymaster are raised by hand, so they count as III.
+// Where a Garrison turns into barracks, the board returned has the barracks.
+inline Board WithTiers(Board b) {
+    const auto beside = [&](int cell, Room room) {
+        int count = 0;
+        for (const int n : Neighbours(cell)) if (b[n].Kind == room && Joined(b, cell, n)) ++count;
+        return count;
+    };
+    const auto kinds = [&](int cell, std::initializer_list<Room> rooms) {
+        int count = 0;
+        for (const Room r : rooms) if (beside(cell, r)) ++count;
+        return count;
+    };
+    std::array<Room, kCells> turned{};
+    for (int c = 0; c < kCells; ++c) {
+        turned[c] = b[c].Kind;
+        if (b[c].Kind != Room::Garrison) continue;
+        if (beside(c, Room::Spymaster)) turned[c] = Room::Legion;
+        else if (beside(c, Room::Synthflesh) && !beside(c, Room::Armoury)) turned[c] = Room::Transcendent;
+    }
+    for (int c = 0; c < kCells; ++c) b[c].Kind = turned[c];
+
+    // A Generator's power runs along Paths and ends in the first rooms beside them.
+    std::array<int, kCells> power{};
+    for (int g = 0; g < kCells; ++g) {
+        if (b[g].Kind != Room::Generator) continue;
+        b[g].Tier = 1 + kinds(g, { Room::Thaumaturge, Room::Sacrificial });
+        std::array<int, kCells> steps;
+        steps.fill(-1);
+        steps[g] = 0;
+        std::vector<int> queue{ g };
+        for (size_t i = 0; i < queue.size(); ++i) {
+            const int c = queue[i];
+            if (steps[c] == 2 + b[g].Tier || (c != g && b[c].Kind != Room::Path)) continue;
+            for (const int n : Neighbours(c)) {
+                if (steps[n] >= 0 || !Joined(b, c, n) || (c == g && b[n].Kind != Room::Path)) continue;
+                steps[n] = steps[c] + 1;
+                queue.push_back(n);
+                if (b[n].Kind != Room::Path) ++power[n];
+            }
+        }
+    }
+    for (int c = 0; c < kCells; ++c) {
+        const int fed = (std::min)(power[c], 1);
+        int tier = 1;
+        switch (b[c].Kind) {
+        case Room::Garrison:     tier = 1 + kinds(c, { Room::Commander, Room::Armoury }); break;
+        case Room::Commander:    tier = beside(c, Room::Garrison) + beside(c, Room::Transcendent); break;
+        case Room::Armoury:      tier = 1 + kinds(c, { Room::Smithy, Room::Alchemy }); break;
+        case Room::Smithy:       tier = 1 + kinds(c, { Room::Golem }) + fed; break;
+        case Room::Golem:        tier = 1 + power[c]; break;
+        case Room::Generator:    tier = b[c].Tier; break;
+        case Room::Synthflesh:   tier = 1 + kinds(c, { Room::Surgeon }) + fed; break;
+        case Room::Legion:       tier = 2 + kinds(c, { Room::Armoury }); break;
+        case Room::Transcendent: tier = 2 + fed; break;
+        case Room::Alchemy:      tier = 1 + beside(c, Room::Thaumaturge); break;
+        case Room::Corruption:   tier = 1 + kinds(c, { Room::Thaumaturge, Room::Sacrificial }); break;
+        case Room::Thaumaturge:  tier = beside(c, Room::Sacrificial) ? 3 : 1; break;
+        case Room::Sacrificial:
+        case Room::Spymaster:    tier = 3; break;
+        default: break;
+        }
+        b[c].Tier = std::clamp(tier, 1, 3);
+    }
+    for (int c = 0; c < kCells; ++c) {                      // as good as the lab beside it
+        if (b[c].Kind != Room::Surgeon) continue;
+        for (const int n : Neighbours(c)) if (b[n].Kind == Room::Synthflesh) b[c].Tier = (std::max)(b[c].Tier, b[n].Tier);
+    }
+    return b;
+}
+
+// The finished layout, every room with the tier it reaches.
+inline Board FinishedBoard(const Layout& layout) {
+    Board b = EmptyBoard();
+    if (layout.Rush) return b;
+    for (const auto& s : layout.Steps) b[s.Where] = { s.Want, 1 };
+    if (layout.Goal >= 0) b[layout.Goal] = { Room::Architect, 1 };
+    b = WithTiers(b);
+    for (const auto& s : layout.Steps) b[s.Where].Tier = (std::max)(b[s.Where].Tier, (std::min)(s.Tier, 4));
+    return b;
 }
 
 // Reads a link of the temple simulator (sulozor.github.io/#/atziri-temple?t=...). The part after "t="
@@ -573,6 +657,7 @@ public:
             m_want[m_chain[i].Where] = m_chain[i].Want;
             m_order[m_chain[i].Where] = static_cast<int>(i);
         }
+        m_target = FinishedBoard(m_layout);
         m_road.fill(false);
         if (m_goal == kGoal) for (const int c : Road()) m_road[c] = true;     // it only works for that tile
     }
@@ -640,6 +725,7 @@ public:
     const Board& After() const { return m_board; }
     Room Wanted(int cell) const { return m_want[cell]; }
     int  Order(int cell) const { return m_order[cell]; }
+    const Board& Target() const { return m_target; }      // the finished layout, with the tiers to reach
 
 private:
     static constexpr int kNoWay = 99;
@@ -1154,6 +1240,7 @@ private:
     const std::vector<Step>& m_chain;
     int                      m_goal = -1;
     std::array<Room, kCells> m_want{};
+    Board m_target{};
     std::array<int, kCells>  m_order{};
     std::array<bool, kCells> m_road{};
     std::array<bool, kCells> m_reachable{};
