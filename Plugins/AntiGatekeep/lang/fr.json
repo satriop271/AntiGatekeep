@@ -137,7 +137,7 @@
   "tab_temple": "Vaal Temple",
   "tab_temple_plan": "Temple Plan",
   "hint_temple_plan": "Your temple as it was when the Temple Console was last open. Point at a step to see its tile.",
-  "hint_temple_final": "What to build. The number on a room is the tier it reaches there. Point at a room for its name.",
+  "hint_temple_final": "What to build. The number on a room is the tier it reaches there. A golden diamond marks a room whose last tier takes Quipolatl's Medallion. Point at a room for its name.",
   "hint_temple_final_none": "This goal has no finished layout. Pick one of the snakes to see it here.",
   "hint_temple_plan_none": "Open the Temple Console once: your temple and its plan then show up here.",
   "tab_radar": "Radar",

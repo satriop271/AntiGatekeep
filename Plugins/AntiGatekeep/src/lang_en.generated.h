@@ -45,7 +45,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "hint_exp_replan", "The route holds still while you walk. Newly found targets are added when you place the next explosive, or when you press this." },
     { "hint_exp_targets", "0 ignores a target, 100 always goes for it." },
     { "hint_show_temple", "While the Temple Console is open: first moves the Architect to the right tile, then builds the snake to him. Point at a step or a card to see its tile." },
-    { "hint_temple_final", "What to build. The number on a room is the tier it reaches there. Point at a room for its name." },
+    { "hint_temple_final", "What to build. The number on a room is the tier it reaches there. A golden diamond marks a room whose last tier takes Quipolatl's Medallion. Point at a room for its name." },
     { "hint_temple_final_none", "This goal has no finished layout. Pick one of the snakes to see it here." },
     { "hint_temple_link_none", "No layout in this text. Copy the full address from sulozor.github.io, with the part after \"?t=\". Until then the 39 room plan is used." },
     { "hint_temple_link_ok", "Layout read. The overlay now builds this temple." },

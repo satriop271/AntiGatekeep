@@ -108,6 +108,7 @@ inline ImVec4 WhyColor(Why why) {
 inline constexpr ImVec4 kRisk{ 1.00f, 0.42f, 0.55f, 1.f };     // can destabilize, and is needed
 inline constexpr ImVec4 kSpare{ 0.95f, 0.95f, 0.95f, 1.f };    // can destabilize or be sacrificed
 
+inline constexpr ImVec4 kMedal{ 0.95f, 0.76f, 0.30f, 1.f };   // rooms to raise with a medallion
 inline constexpr ImVec4 kShield{ 0.35f, 0.95f, 0.95f, 1.f };   // rooms to protect with a medallion
 
 inline const char* WhyText(Why why) {
@@ -298,11 +299,7 @@ inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, co
 }
 
 // The small copy: the rooms there are, the snake to come (dim), and the numbered cards.
-// Paths, vaults and the rooms of the bosses have no tier in the game.
-inline bool HasTier(Room room) {
-    return room != Room::Empty && room != Room::Path && room != Room::Architect && room != Room::Vault && room != Room::Restricted &&
-           room != Room::Unknown && room != Room::Sacrifice && room != Room::Royal;
-}
+using Temple::HasTier;
 
 inline const char* TierText(int tier) {
     static constexpr const char* kTiers[] = { "I", "II", "III", "IV" };
@@ -328,6 +325,26 @@ inline void DrawTier(ImDrawList* dl, const Lattice& grid, int cell, const Temple
     const float size = std::hypot(grid.ColStep.x, grid.ColStep.y);
     const ImVec2 at = grid.Center(cell);
     TextAt(dl, ImVec2(at.x + size * 0.24f, at.y + size * 0.20f), size * 0.52f, TierColor(tile.Tier), TierText(tile.Tier));
+}
+
+// Quipolatl's Medallion: a golden diamond with an arrow up, at the top left of the tile.
+inline void DrawMedal(ImDrawList* dl, const Lattice& grid, int cell, float strength) {
+    const float tile = std::hypot(grid.ColStep.x, grid.ColStep.y), r = tile * 0.19f;
+    const ImVec2 at(grid.Center(cell).x - tile * 0.27f, grid.Center(cell).y - tile * 0.22f);
+    const auto tint = [&](int red, int green, int blue) { return IM_COL32(red, green, blue, static_cast<int>(255.f * strength)); };
+    const ImVec2 p[] = { { at.x, at.y - r }, { at.x + r, at.y }, { at.x, at.y + r }, { at.x - r, at.y } };
+    dl->AddConvexPolyFilled(p, 4, tint(235, 185, 60));
+    dl->AddPolyline(p, 4, tint(40, 26, 5), ImDrawFlags_Closed, 1.f);
+    dl->AddTriangleFilled(ImVec2(at.x - r * 0.45f, at.y + r * 0.25f), ImVec2(at.x, at.y - r * 0.55f), ImVec2(at.x + r * 0.45f, at.y + r * 0.25f), tint(60, 38, 5));
+}
+
+// The rooms that stand in place and have every tier their neighbours can give: a medallion is next.
+inline std::vector<int> MedalsNow(const Board& board, const Board& target) {
+    std::vector<int> out;
+    for (int c = 0; c < Temple::kCells; ++c) {
+        if (target[c].Medal && Temple::SameRoom(board[c].Kind, target[c].Kind) && board[c].Tier == target[c].Tier - 1) out.push_back(c);
+    }
+    return out;
 }
 
 inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& board, const Temple::Planner& planner, const Plan& plan,
@@ -366,7 +383,10 @@ inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& boa
     }
     for (int c = 0; c < Temple::kCells; ++c) {              // over the dashes, or they hide it
         DrawTier(dl, grid, c, board[c].Kind == Room::Empty ? planner.Target()[c] : board[c]);     // an empty tile: the tier to reach
+        const Temple::Tile& target = planner.Target()[c];
+        if (target.Medal && board[c].Kind == Room::Empty) DrawMedal(dl, grid, c, 0.55f);
     }
+    for (const int c : MedalsNow(board, planner.Target())) DrawMedal(dl, grid, c, 1.f);
     int number = 0;
     for (const auto& m : plan.Moves) {
         if (m.Where < 0) continue;
@@ -393,7 +413,7 @@ inline void DrawCards(const Board& after, const Board& target, const Plan& plan,
     int number = 0;
     for (const auto& m : plan.Moves) {
         std::string goal;
-        if (m.Reason == Why::Chain && target[m.Where].Tier > 1) goal = std::string(", to reach tier ") + TierText(target[m.Where].Tier);
+        if (m.Reason == Why::Chain && target[m.Where].Tier > 1) goal = std::string(", to reach tier ") + TierText(target[m.Where].Tier) + (target[m.Where].Medal ? " with a medallion" : "");
         lines.push_back({ m.Where < 0 ? "-" : std::to_string(++number), m.Kind, NameWithTier(m.Kind, 1),
                           std::string(m.Kind == Room::Sacrifice && m.Where < 0 ? "leave: no spare room to give up" : WhyText(m.Reason)) + goal + (m.Medallion ? ", from your medallion" : ""), WhyColor(m.Reason), m.Where, m.Open });
     }
@@ -421,6 +441,10 @@ inline void DrawCards(const Board& after, const Board& target, const Plan& plan,
 }
 
 // What stands on a tile of the small board, and what the layout wants there.
+inline void MedalLine(const Temple::Tile& target) {
+    ImGui::TextColored(kMedal, "Tier %s from its neighbours, tier %s with Quipolatl's Medallion", TierText(target.Tier - 1), TierText(target.Tier));
+}
+
 inline void DrawTileTip(const Board& board, const Temple::Planner& planner, int cell) {
     const Room have = board[cell].Kind, want = planner.Wanted(cell);
     if (have == Room::Empty && want == Room::Empty) return;
@@ -429,6 +453,7 @@ inline void DrawTileTip(const Board& board, const Temple::Planner& planner, int 
     const Temple::Tile& target = planner.Target()[cell];
     if (want != Room::Empty && !(Temple::SameRoom(have, want) && (!HasTier(have) || board[cell].Tier >= target.Tier)))
         ImGui::TextColored(WhyColor(Why::Chain), "To reach: %s, %s", Temple::Info(target.Kind).Name, NameWithTier(target.Kind, target.Tier).c_str());
+    if (target.Medal && board[cell].Tier < target.Tier) MedalLine(target);
     ImGui::EndTooltip();
 }
 
@@ -448,12 +473,16 @@ inline int DrawFinished(const Board& target, const Pictures& pictures, float acr
         else if (pictures.Has(room)) pictures.Draw(dl, room, grid.Center(c), tile * 0.85f, 1.f);
         else if (room != Room::Empty) TextAt(dl, grid.Center(c), tile * 0.27f, IM_COL32(220, 220, 220, 255), Temple::Info(room).Short);
         DrawTier(dl, grid, c, target[c]);
+        if (target[c].Medal) DrawMedal(dl, grid, c, 1.f);
     }
     ImGui::Dummy(ImVec2(across, half * 18.2f));
     const int cell = grid.TileAt(ImGui::GetIO().MousePos);
     if (cell < 0 || target[cell].Kind == Room::Empty) return -1;
     Quad(dl, grid.Corners(cell, 0.92f), 0, IM_COL32(255, 255, 255, 230), 2.f);
-    ImGui::SetTooltip("%s, %s", Temple::Info(target[cell].Kind).Name, NameWithTier(target[cell].Kind, target[cell].Tier).c_str());
+    ImGui::BeginTooltip();
+    ImGui::Text("%s, %s", Temple::Info(target[cell].Kind).Name, NameWithTier(target[cell].Kind, target[cell].Tier).c_str());
+    if (target[cell].Medal) MedalLine(target[cell]);
+    ImGui::EndTooltip();
     return cell;
 }
 
@@ -498,6 +527,10 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
         } else {
             ImGui::TextColored(grey, "Safe to sacrifice: nothing yet");
         }
+    }
+    if (const auto medals = MedalsNow(board, planner.Target()); !medals.empty()) {
+        ImGui::TextColored(kMedal, "Quipolatl's Medallion (tier up): %d room%s ready for it", static_cast<int>(medals.size()), medals.size() == 1 ? "" : "s");
+        if (PointedAt()) pointed = medals;
     }
     if (withBoard) {
         const float across = width * zoom, half = across / 20.f;                    // half of a tile's diagonal
