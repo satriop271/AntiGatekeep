@@ -3207,8 +3207,8 @@ private:
     void DrawMinPrice() {
         ConvertMinPrice();
         const int unit = m_s.RuneshapeMinUnit;
-        const bool small = m_s.RuneshapeMinPrice > 0.f && m_s.RuneshapeMinPrice < 10.f;
-        const char* format = unit == 1 ? "%.2f Div" : unit == 2 ? (small ? "%.1f Ex" : "%.0f Ex") : (small ? "%.1f Chaos" : "%.0f Chaos");
+        const bool lowPrice = m_s.RuneshapeMinPrice > 0.f && m_s.RuneshapeMinPrice < 10.f;
+        const char* format = unit == 1 ? "%.2f Div" : unit == 2 ? (lowPrice ? "%.1f Ex" : "%.0f Ex") : (lowPrice ? "%.1f Chaos" : "%.0f Chaos");
         Ui::Slider(I18n::TrId("settings_runeshape_min_price"), &m_s.RuneshapeMinPrice, 0.0f, unit == 1 ? 10.f : 100.f, format);
     }
 
