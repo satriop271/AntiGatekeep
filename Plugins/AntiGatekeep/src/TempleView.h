@@ -184,10 +184,15 @@ inline std::string PhaseText(const Plan& plan) {
 // One line of advice below the heading.
 // Waiting for a better chance took longer than this in simulated temples.
 inline constexpr int kWorthATry = 8;
+inline constexpr int kLikely = 50;
 
 inline std::string AdviceText(const Plan& plan) {
+    if (plan.LockChance > 0) return "Don't kill him yet. Lock the room marked Protect with Juatalotli's Medallion first, then kill him.";
     switch (plan.Now) {
         case Phase::KillArchitect:
+            if (plan.ArchitectReachable && plan.Chance < kLikely) {
+                return "Rooms fall before he moves, which can open other tiles for him. Add spare rooms first, or take the chance.";
+            }
             return plan.ArchitectReachable ? "Kill him now. If he lands somewhere else, try again."
                                            : "Build a way to him, then kill him.";
         case Phase::MoveArchitect:
@@ -289,6 +294,11 @@ inline void DrawOnGame(ImDrawList* dl, const Lattice& grid, const Plan& plan, co
             TextAt(dl, ImVec2(at.x, at.y - tile * 0.13f), tile * 0.40f, IM_COL32(255, 255, 255, 255), order.c_str());
             TextAt(dl, ImVec2(at.x, at.y + tile * 0.20f), tile * 0.24f, Tint(color, 1.f), Temple::Info(m.Kind).Short);
         }
+    }
+    for (const int c : plan.Locked) {
+        Quad(dl, grid.Corners(c, 0.92f), 0, Tint(kShield, strength(c)), 2.5f);
+        const ImVec2 at = grid.Center(c);
+        TextAt(dl, ImVec2(at.x, at.y + tile * 0.30f), tile * 0.22f, Tint(kShield, 1.f), "Locked");
     }
     for (const int c : plan.Protect) {
         const float a = strength(c);
@@ -452,7 +462,7 @@ inline void DrawCards(const Board& after, const Board& target, const Plan& plan,
                           std::string(m.Kind == Room::Sacrifice && m.Where < 0 ? "leave: no spare room to give up" : WhyText(m.Reason)) + goal + (m.Medallion ? ", from your medallion" : "") + (m.Loop ? ", a loop for now" : ""), WhyColor(m.Reason), m.Where, m.Open });
     }
     if (lines.empty()) ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "No room cards to place");
-    for (const int c : plan.Protect) lines.push_back({ "+", after[c].Kind, NameWithTier(after[c].Kind, after[c].Tier), "protect it with Juatalotli's Medallion", kShield, c });
+    for (const int c : plan.Protect) lines.push_back({ "+", after[c].Kind, NameWithTier(after[c].Kind, after[c].Tier), plan.LockChance > 0 ? "lock it with Juatalotli's Medallion, then kill the Architect" : "protect it with Juatalotli's Medallion", kShield, c });
 
     const float line = ImGui::GetTextLineHeight(), size = line * 2.f, left = line * 1.3f;
     float wide = 0.f;                                       // all lines alike, so the mouse finds them anywhere
@@ -539,8 +549,16 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
     if (PointedAt()) pointed = !plan.Around.empty() ? plan.AroundAt : !plan.MustFall.empty() ? plan.MustFall : plan.OpenSpots;
     const ImVec4 grey(0.65f, 0.65f, 0.70f, 1.f);
     if (plan.Goal >= 0 && (plan.Now == Phase::MoveArchitect || plan.Now == Phase::KillArchitect)) {
-        ImGui::TextColored(plan.Chance >= 50 ? WhyColor(Why::Chain) : grey, "If you kill him now: about %d%% to land on purple", plan.Chance);
+        ImGui::TextColored(plan.Chance >= kLikely ? WhyColor(Why::Chain) : grey, "If you kill him now: about %d%% to land on purple", plan.Chance);
         if (PointedAt()) pointed = { plan.Goal };
+        if (!plan.Locked.empty()) {
+            ImGui::TextColored(kShield, "That counts your lock on the room marked Locked");
+            if (PointedAt()) pointed = plan.Locked;
+        }
+        if (plan.LockChance > 0) {
+            ImGui::TextColored(kShield, "With the lock on the marked room%s: about %d%%", plan.Protect.size() == 1 ? "" : "s", plan.LockChance);
+            if (PointedAt()) pointed = plan.Protect;
+        }
     }
     if (plan.Rush) {
         const int kills = Temple::KillsLeft(points);
