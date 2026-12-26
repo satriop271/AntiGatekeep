@@ -151,7 +151,7 @@ struct Card {
 inline bool TakesOnlyOne(Room target, Room source) {
     return (target == Room::Smithy && source == Room::Golem) || (target == Room::Garrison && source == Room::Armoury) ||
            (target == Room::Armoury && source == Room::Alchemy) || (target == Room::Corruption && source == Room::Thaumaturge) ||
-           (target == Room::Legion && source == Room::Spymaster);
+           (target == Room::Legion && source == Room::Spymaster) || (target == Room::Transcendent && source == Room::Synthflesh);
 }
 
 // A Garrison beside a Spymaster turns into a Legion Barracks, beside a Synthflesh Lab into a
@@ -183,10 +183,12 @@ inline bool CanPlace(const Board& board, const std::array<bool, kCells>& reachab
     if (room == Room::Sacrificial) {
         for (const auto& t : board) if (t.Kind == Room::Sacrificial) return false;
     }
-    if (room == Room::Spymaster) {
+    // Both turn a Garrison into other barracks, which the room it already works with can rule out.
+    if (room == Room::Spymaster || room == Room::Synthflesh) {
+        const Room holds = room == Room::Spymaster ? Room::Commander : Room::Armoury;
         for (const int n : around) {
             if (board[n].Kind != Room::Garrison) continue;
-            for (const int m : Neighbours(n)) if (board[m].Kind == Room::Commander) return false;
+            for (const int m : Neighbours(n)) if (board[m].Kind == holds) return false;
         }
     }
     for (const int n : around) {
