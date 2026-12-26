@@ -104,6 +104,7 @@ struct Input {
     float             Margin = 0.f;       // planned blasts count as this much smaller: nobody hits a point exactly
     std::vector<Node> Nodes;
     int               Last = -1;          // row of a target to finish on, if it can be reached
+    bool              PicksOnly = false;  // the shortest route to the Must nodes, which ends at the last of them
     int               HengeRemnant = -1;  // row of the Remnant that every Henge caught before it gives a rune slot
     std::vector<std::pair<float, float>> Placed;   // in order; the first is the first explosive
     float             Transfer[64] = {};           // weight of each rune on what comes after it
@@ -205,6 +206,7 @@ inline HengeCount CountHenges(const std::vector<Node>& nodes, int remnant, const
 class Solver {
 public:
     static constexpr size_t kMaxNodes = 512;
+    static constexpr size_t kMaxHenges = 10;   // Henges, or picks, looked at in one search
     using Cover = std::bitset<kMaxNodes>;
 
     bool Running() const { return m_running; }
@@ -241,6 +243,13 @@ public:
             start.X = x;
             start.Y = y;
         }
+        m_picks = m_in.PicksOnly && m_in.HengeRemnant < 0;
+        if (m_picks) {
+            m_in.Last = -1;
+            for (Node& n : m_in.Nodes) {
+                if (!n.Must && n.Type != Kind::Henge) n.Value = (std::max)(0.f, n.Value) * kPickBySide;
+            }
+        }
         if (m_in.Last >= static_cast<int>(m_in.Nodes.size()) || (m_in.Last >= 0 && start.Hit[m_in.Last])) m_in.Last = -1;
         FindHenges(start);
         BuildPoints(start);
@@ -248,7 +257,7 @@ public:
         m_start = start;
         m_pass = 0;
         m_beam.push_back(start);
-        m_running = !m_points.empty();
+        m_running = !m_points.empty() && !(m_picks && m_henges.empty());
     }
 
     // Works for about `budget`; true once the route is ready.
@@ -277,8 +286,14 @@ private:
     // Runic Henges go before everything else: a slot for each caught before their Remnant, which is
     // worth nothing without them, nor they without it. Targets the player has picked are searched for
     // in the same way, as henges without a Remnant to end at.
-    static constexpr size_t kMaxHenges = 10;
     static constexpr float  kHengeSlot = 6000.f;
+    // With PicksOnly: one more pick is worth more than all explosives, one explosive less more than
+    // anything else on the way. Then unpicked Remnants are avoided, and the rest hardly counts.
+    static constexpr float  kPick = 100000.f;
+    static constexpr float  kPickStep = 3000.f;
+    static constexpr float  kUnpicked = 300.f;
+    static constexpr float  kPickBySide = 0.02f;
+    static constexpr float  kPickLength = 0.05f;
     static constexpr float  kHengeRemnant = 3000.f;   // for the Remnant, per Henge caught before it
     static constexpr float  kRemnantBerth = 1.5f;    // blast radii to stay away from it until then
     static constexpr uint8_t kTooFar = 255;
@@ -394,7 +409,9 @@ private:
             }
         }
         if (m_points.empty()) return;
-        const float kLattice = m_henges.empty() ? 24.f : 18.f;
+        // Where the steps count, whole rows of it make up one full step.
+        const float place = m_in.PlaceDist * 0.98f * 0.999f;
+        const float kLattice = m_henges.empty() ? 24.f : place / (std::max)(1.f, std::floor(place / 16.5f));
         for (float y = minY - kLattice; y <= maxY + kLattice; y += kLattice) {
             for (float x = minX - kLattice; x <= maxX + kLattice; x += kLattice) AddPoint(x, y, cells);
         }
@@ -443,7 +460,16 @@ private:
         const int rows = static_cast<int>(m_in.Nodes.size());
         if (m_in.HengeRemnant < 0 || m_in.HengeRemnant >= rows) m_in.HengeRemnant = -1;
         if (m_in.HengeRemnant >= 0 && start.Hit[m_in.HengeRemnant]) return;
-        for (int i = 0; i < rows && m_henges.size() < kMaxHenges; ++i) {
+        std::vector<int> order(static_cast<size_t>(rows));
+        for (int i = 0; i < rows; ++i) order[i] = i;
+        if (m_picks) {   // the nearest, should there be too many
+            std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+                return std::hypot(m_in.Nodes[a].X - start.X, m_in.Nodes[a].Y - start.Y) <
+                       std::hypot(m_in.Nodes[b].X - start.X, m_in.Nodes[b].Y - start.Y);
+            });
+        }
+        for (const int i : order) {
+            if (m_henges.size() >= kMaxHenges) break;
             const Node& n = m_in.Nodes[i];
             const bool goal = m_in.HengeRemnant >= 0 ? n.Type == Kind::Henge : n.Type == Kind::Henge || (n.Must && !start.Hit[i]);
             if (!goal || n.Never) continue;
@@ -541,8 +567,9 @@ private:
             size = more;
             float sum = remnant + each * static_cast<float>(had + more);
             for (size_t k = 0; k < m_henges.size(); ++k) {
-                if (set >> k & 1) sum += kHengeSlot + m_in.Nodes[m_henges[k]].Value;
+                if (set >> k & 1) sum += (m_picks ? kPick : kHengeSlot) + m_in.Nodes[m_henges[k]].Value;
             }
+            if (m_picks) sum -= kPickStep * static_cast<float>(m_hengeSteps[set * m_points.size() + point]);
             best = (std::max)(best, sum);
         }
         return best;
@@ -564,7 +591,8 @@ private:
             if (s.Hit[i]) continue;
             gain += m_worth[choice][i].Gain;
             if (static_cast<int>(i) == m_in.Last) gain += kLastBonus;
-            if (m_goals[i] && HengesOpen(s)) gain += kHengeSlot;
+            if (m_goals[i] && HengesOpen(s)) gain += m_picks ? kPick : kHengeSlot;
+            if (m_picks && !m_goals[i] && m_in.Nodes[i].Type == Kind::Remnant) gain += m_in.Nodes[i].Must ? kPick : -kUnpicked;
             if (static_cast<int>(i) == m_in.HengeRemnant) gain += kHengeRemnant * static_cast<float>(HengesHit(s));
             if (runes) *runes |= m_worth[choice][i].Carries;
         }
@@ -639,6 +667,7 @@ private:
     void AddState(const State& s, const Point& p, int point, int choice, float score, uint64_t runes, int stepsLeft) {
         State n = s;
         n.Score = score;
+        if (m_picks) n.Score -= kPickStep + kPickLength * std::hypot(p.X - s.X, p.Y - s.Y);
         n.Runes = runes;
         n.X = p.X;
         n.Y = p.Y;
@@ -648,6 +677,18 @@ private:
         // A hair for shorter routes among equals.
         n.Rank = n.Score + Pull(n, stepsLeft) - 0.0005f * std::hypot(p.X - s.X, p.Y - s.Y);
         if (HengesOpen(n)) n.Rank += HengesAheadOf(n.Hit, point, stepsLeft);
+        // With picks a route ends where no further one can be reached.
+        if (m_picks) {
+            const uint32_t open = ((1u << m_henges.size()) - 1u) & ~HengesIn(n.Hit);
+            if (!open || HengesAheadOf(n.Hit, point, stepsLeft) <= 0.f) {
+                if (n.Score > m_result.Score + 0.01f) {
+                    m_result.Score = n.Score;
+                    m_arena.push_back({ n.Point, n.Arena, n.Choice });
+                    m_bestArena = static_cast<int>(m_arena.size()) - 1;
+                }
+                return;
+            }
+        }
         // A route that has reached its last target ends there.
         if (m_in.Last >= 0 && !s.Hit[m_in.Last] && n.Hit[m_in.Last]) {
             if (n.Score > m_result.Score + 0.01f) {
@@ -747,6 +788,7 @@ private:
     std::vector<State> m_next;
     std::vector<std::pair<float, int>> m_moves;
     std::vector<Worth> m_worth[kChoices];
+    bool                  m_picks = false;
     std::vector<int>      m_henges;       // their rows
     Cover                 m_goals;        // the same as a set
     std::vector<uint32_t> m_hengeSets;    // every set of them, largest first
