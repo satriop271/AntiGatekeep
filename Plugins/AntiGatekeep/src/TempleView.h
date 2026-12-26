@@ -346,10 +346,6 @@ inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& boa
         if (have == Room::Path) DrawPath(dl, grid, grid.Center(c), 0.92f, board[c].Open, 0.8f);
         else if (pictures.Has(shown)) pictures.Draw(dl, shown, grid.Center(c), tile * 0.85f, have == Room::Empty ? 0.30f : 1.f);
         else if (*label) TextAt(dl, grid.Center(c), tile * 0.27f, text, label);
-        if (HasTier(have)) {
-            const ImVec2 at = grid.Center(c);
-            TextAt(dl, ImVec2(at.x + tile * 0.30f, at.y + tile * 0.22f), tile * 0.50f, TierColor(board[c].Tier), TierText(board[c].Tier));
-        }
     }
     if (plan.Goal >= 0 && plan.Architect != plan.Goal) Quad(dl, grid.Corners(plan.Goal, 0.92f), 0, IM_COL32(205, 115, 255, 255), 2.f);
     for (const int c : plan.MustFall) Quad(dl, grid.Corners(c, 0.92f), 0, IM_COL32(255, 80, 80, 230), 2.f);
@@ -360,6 +356,11 @@ inline void DrawSmallBoard(ImDrawList* dl, const Lattice& grid, const Board& boa
     if (markLoose) {
         for (const int c : plan.AtRisk) Dashed(dl, grid.Corners(c, 0.86f), kRisk, 1.f, 1.5f);
         for (const int c : plan.Spare) Dashed(dl, grid.Corners(c, 0.86f), kSpare, 1.f, 1.5f);
+    }
+    for (int c = 0; c < Temple::kCells; ++c) {              // over the dashes, or they hide it
+        if (!HasTier(board[c].Kind)) continue;
+        const ImVec2 at = grid.Center(c);
+        TextAt(dl, ImVec2(at.x + tile * 0.24f, at.y + tile * 0.20f), tile * 0.52f, TierColor(board[c].Tier), TierText(board[c].Tier));
     }
     int number = 0;
     for (const auto& m : plan.Moves) {
