@@ -377,7 +377,7 @@ inline void DrawCards(const Board& after, const Plan& plan, const Pictures& pict
 // The contents of the plan's window. `focus`: the tiles to highlight now. Returns those the mouse asks for.
 // The small copy is on the left, the cards on the right.
 inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& planner, const Plan& plan, const Pictures& pictures,
-                                   const std::vector<int>& focus, float time, bool withBoard, bool markLoose) {
+                                   const std::vector<int>& focus, float time, bool withBoard, bool markLoose, const Temple::AtlasPoints& points) {
     std::vector<int> pointed;
     ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "%s", PhaseText(plan).c_str());
     if (PointedAt() && plan.Now < Phase::BuildSnake) pointed = { plan.Goal };
@@ -391,8 +391,15 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
         ImGui::TextColored(plan.Chance >= 50 ? WhyColor(Why::Chain) : grey, "If you kill him now: about %d%% to land on purple", plan.Chance);
         if (PointedAt()) pointed = { plan.Goal };
     }
+    if (plan.Rush) {
+        const int kills = Temple::KillsLeft(points);
+        if (kills < 0)       ImGui::TextColored(grey, "Open the temple part of your atlas tree once: I count your points there");
+        else if (kills == 0) ImGui::TextColored(WhyColor(Why::Chain), "Temple points %d/%d: full. You can go back to a snake", points.Spent, points.Total);
+        else                 ImGui::TextColored(WhyColor(Why::Chain), "Temple points %d/%d: %d more Atziri kill%s", points.Spent, points.Total, kills, kills == 1 ? "" : "s");
+    }
     if (!plan.Rush) ImGui::TextColored(grey, plan.Guide ? "Snake %d/%d" : "Rooms %d/%d", plan.ChainDone, plan.ChainSize);
     if (markLoose) {
+        ImGui::TextColored(grey, "Falls when you close: about %d, with the Architect or Atziri killed about %d", plan.LostOnClosing, plan.LostWithBoss);
         ImGui::TextColored(grey, "Can destabilize:");
         ImGui::SameLine();
         ImGui::TextColored(plan.AtRisk.empty() ? grey : kRisk, "%d needed", static_cast<int>(plan.AtRisk.size()));
