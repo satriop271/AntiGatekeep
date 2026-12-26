@@ -5737,7 +5737,7 @@ private:
         LoadTemplePictures();
         const TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
         m_templeTabFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeTabFocus,
-                                                  static_cast<float>(ImGui::GetTime()), true, m_s.ShowTempleLoose, points);
+                                                  static_cast<float>(ImGui::GetTime()), true, m_s.ShowTempleLoose, points, 1.5f);
     }
 
     void DrawTempleTab() {
