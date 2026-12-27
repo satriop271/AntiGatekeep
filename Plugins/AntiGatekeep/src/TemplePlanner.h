@@ -127,7 +127,7 @@ inline Board EmptyBoard() {
 inline bool Linked(Room a, Room b) {
     if (a == Room::Empty || b == Room::Empty) return false;
     if (a == Room::Path || b == Room::Path) return true;
-    if (a == Room::Architect || b == Room::Architect) return true;
+    if (a == Room::Architect || b == Room::Architect || a == Room::Royal || b == Room::Royal) return true;
     static constexpr std::pair<Room, Room> kPairs[] = {
         { Room::Garrison, Room::Commander },     { Room::Garrison, Room::Armoury },
         { Room::Garrison, Room::Spymaster },     { Room::Garrison, Room::Synthflesh },
@@ -204,7 +204,7 @@ inline bool CanPlace(const Board& board, const std::array<bool, kCells>& reachab
         const Room other = board[n].Kind;
         if (!reachable[n] || !(card.Open & SideTo(cell, n)) || !(board[n].Open & SideTo(n, cell))) continue;
         if (other == Room::Path) return true;
-        if (room == Room::Path || room == Room::Generator || other == Room::Architect || !Linked(room, other)) continue;
+        if (room == Room::Path || room == Room::Generator || other == Room::Architect || other == Room::Royal || !Linked(room, other)) continue;
         if (TakesOnlyOne(other, room)) {
             const auto beside = Neighbours(n);
             if (std::any_of(beside.begin(), beside.end(), [&](int m) { return board[m].Kind == room; })) continue;
@@ -780,7 +780,7 @@ public:
 
 private:
     static constexpr int kNoWay = 99;
-    static constexpr int kEnoughRooms = 4;
+    static constexpr int kEnoughRooms = 6;
     static constexpr int kGrows = 2500;      // scores from here on join on to the snake
     static constexpr int kRoadFirst = 2700;  // the road comes before the line that is built beside it
 
@@ -852,6 +852,11 @@ private:
             return room == Room::Path ? 1600 : 1700;     // any room will do there: keep the paths
         }
         if (KeepClear(cell)) return 0;
+        // The last tile before the Architect or the chamber can be any room, which keeps the paths for elsewhere.
+        if (m_layout.Rush && (m_detourWhy == Why::Reach || m_detourWhy == Why::Royal) && m_detourStart == 1 && m_detour[cell] == 1 && room != Room::Path) {
+            why = m_detourWhy;
+            return 1500;
+        }
 
         if (room == Room::Path) {
             if (m_road[cell] && RoadHelps(cell)) {
@@ -906,6 +911,8 @@ private:
         if (loop) return 0;
         if (!SafeBait(room, card.Open, cell)) return 0;
         why = room == Room::Spymaster ? Why::SpyFight : Why::Bait;
+        // For Atziri it goes beside the far end of the way: there it keeps the end from being a loose one.
+        if (m_layout.Rush) return 300 - 10 * Distance(cell, kDoor);
         // Bait belongs near the entrance on the left, away from the Architect and the snake's turns.
         const int away = std::abs(Col(cell) - Col(kEntrance)) + (kSize - 1 - Row(cell));
         return 300 - 10 * away + (Col(cell) < Col(kEntrance) ? 40 : 0);
@@ -1411,12 +1418,24 @@ private:
             else ++plan.LooseBait;
         }
         if (plan.Now == Phase::KillArchitect || plan.Now == Phase::MoveArchitect) FindLocks(plan, medallions);
+        if ((plan.Now == Phase::TakeRoyal || plan.Now == Phase::KillAtziri) && medallions > 0) ProtectEnd(plan);
         if (plan.Now != Phase::BuildSnake) return;
         // The longer the piece of the snake behind it, the more there is to lose.
         plan.Protect = plan.LooseSnake;
         std::sort(plan.Protect.begin(), plan.Protect.end(), [&](int a, int b) { return StandsBefore(a) > StandsBefore(b); });
         std::erase_if(plan.Protect, [&](int c) { return StandsBefore(c) < 3; });
         if (plan.Protect.size() > static_cast<size_t>(medallions)) plan.Protect.resize(static_cast<size_t>(medallions));
+    }
+
+    // The end of the way nearest to Atziri, if it hangs loose once a boss is dead and the chamber gone.
+    void ProtectEnd(Plan& plan) const {
+        Board b = m_board;
+        if (const int royal = FindRoom(b, Room::Royal); royal >= 0 && m_reachable[royal]) b[royal] = {};
+        int end = -1;
+        for (const int c : LooseTiles(b)) {
+            if (Row(c) < 4 && m_reachable[c] && (c == kDoor || b[c].Kind == Room::Path) && (end < 0 || Distance(c, kDoor) < Distance(end, kDoor))) end = c;
+        }
+        if (end >= 0) plan.Protect.push_back(end);
     }
 
     // The rooms that keep the Architect's other spots closed when they can't fall. A medallion is only

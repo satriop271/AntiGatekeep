@@ -119,7 +119,7 @@ inline const char* WhyText(Why why) {
         case Why::Door:     return "way to Atziri";
         case Why::Royal:    return "way to the Royal Access Chamber";
         case Why::RoyalSpot: return "closest free tile to Atziri";
-        case Why::Enough:   return "leave: one more room to clear";
+        case Why::Enough:   return "leave: enough spare rooms, one more only has to be cleared";
         case Why::Around:   return "way around the red tile";
         case Why::Block:    return "fills a tile he could move to";
         case Why::Bait:     return "bait";
@@ -217,14 +217,14 @@ inline std::string AdviceText(const Plan& plan) {
             return plan.Goal < 0 ? "Your layout has no Architect, so he can stay where he is." : "Don't kill the Architect any more.";
         case Phase::SnakeDone:
             return plan.BaitCount < 9 ? "Add bait: keep at least 9 spare rooms." : "Keep the bait topped up.";
-        case Phase::ReachArchitect: return "Put paths on the dashed orange tiles. He gives you the Royal Access Chamber.";
+        case Phase::ReachArchitect: return "Put paths on the dashed orange tiles; the last one can be any room. He gives you the Royal Access Chamber.";
         case Phase::TakeRoyal:
-            return "Take the Royal Access Chamber from his console, on a tile close to Atziri. It needs a temple of level 75 or higher.";
+            return "Clear half of the rooms, then kill him. Put the Royal Access Chamber on the tile he offers closest to your path. It needs a temple of level 75 or higher.";
         case Phase::ReachDoor:
             return plan.Exposed ? "Don't run the temple yet: the Royal Access Chamber is joined and Atziri isn't, so it would be lost for nothing."
                                 : "Don't join the Royal Access Chamber yet. It is lost when you leave, so her door comes first.";
-        case Phase::ReachRoyal:    return "The way to Atziri stands. Now join the chamber, which opens her door.";
-        case Phase::KillAtziri:    return "Clear the Royal Access Chamber first. Skip the Architect in this run: killing both costs most of the temple.";
+        case Phase::ReachRoyal:    return "The way to Atziri stands. Now join the chamber, with a path or any room as the last tile. It opens her door.";
+        case Phase::KillAtziri:    return "Clear half of the rooms and visit the Royal Access Chamber, then kill her. Skip the Architect in this run: killing both costs most of the temple.";
         default: return "";
     }
 }
