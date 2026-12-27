@@ -1660,7 +1660,9 @@ private:
         Atlas::Point At;
         float        Radius = 0.f;
         bool         Listed = false;    // the game has it on the atlas now; otherwise the place is worked out
-        bool         Known = false;
+        bool         Ahead = false;     // At means something: it is not behind the viewer
+        float        Away = -1.f;       // from the middle of the screen, in the atlas's own steps
+        Atlas::Point Way;               // which way it is on the screen, one long
     };
 
     // Reads all maps twice a second, their places each frame. False while the atlas is closed.
@@ -1715,8 +1717,8 @@ private:
             elements.push_back(node.uiAddress);
         }
         const auto rects = ctx()->Ui.ComputeScreenRects(elements);
-        std::vector<Atlas::Projection::Seen> seen;
-        std::map<Atlas::Grid, AtlasSpot> spots;
+        std::vector<Atlas::View::Seen> seen;
+        std::map<Atlas::Grid, std::pair<Atlas::Point, float>> placed;     // the bookmarked maps the game has a place for
         m_atlasDots.clear();
         for (size_t i = 0; i < rects.size(); ++i) {
             const auto& r = rects[i];
@@ -1724,11 +1726,43 @@ private:
             const Atlas::Point at{ r.x + r.w * 0.5f, r.y + r.h * 0.5f };
             seen.push_back({ grids[i], at });
             m_atlasDots.push_back(at);
-            if (m_atlasBook.Maps().count(grids[i])) spots[grids[i]] = { at, (std::max)(r.w, r.h) * 0.5f, true, true };
+            if (m_atlasBook.Maps().count(grids[i])) placed[grids[i]] = { at, (std::max)(r.w, r.h) * 0.5f };
         }
-        const auto projection = Atlas::Projection::Learn(seen);
+        const Atlas::Point screen{ ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y }, mid{ screen.X * 0.5f, screen.Y * 0.5f };
+        if (opened) m_atlasView.reset();
+        // Learnt anew now and then, while enough maps are in view: the first look may have been during a zoom.
+        const auto inView = std::count_if(seen.begin(), seen.end(), [&](const auto& m) { return Atlas::Box{ {}, screen }.Has(m.Screen); });
+        if (!m_atlasTrip && inView >= 12 && now >= m_atlasNextView) {
+            m_atlasNextView = now + std::chrono::seconds(2);
+            if (auto fresh = Atlas::View::Learn(seen, screen, std::nullopt)) m_atlasView = fresh;
+        }
+        m_atlasView = Atlas::View::Learn(seen, screen, m_atlasView);
+        std::map<Atlas::Grid, AtlasSpot> spots;
         for (const auto& [at, name] : m_atlasBook.Maps()) {
-            if (projection && !spots.count(at)) spots[at] = { projection->Of(at), 0.f, false, true };
+            if (!m_atlasView) break;
+            const Atlas::Point board{ static_cast<float>(at.first), static_cast<float>(at.second) }, here = m_atlasView->ToBoard(mid);
+            AtlasSpot& spot = spots[at];
+            spot.Away = Atlas::Apart(here, board);
+            const auto place = m_atlasView->ToScreen(board);
+            const auto own = placed.find(at);
+            spot.Listed = own != placed.end();
+            if (place) {
+                spot.Ahead = true;
+                spot.At = *place;
+                // The game's own place is exact, but only means something near where the map must be.
+                if (spot.Listed && Atlas::Apart(own->second.first, *place) < 150.f + 0.3f * Atlas::Apart(*place, mid)) {
+                    spot.At = own->second.first;
+                    spot.Radius = own->second.second;
+                } else {
+                    spot.Listed = false;
+                }
+            }
+            // A small step that way on the board is always in view.
+            const float part = 2.f / (std::max)(2.f, spot.Away);
+            if (const auto next = m_atlasView->ToScreen({ here.X + (board.X - here.X) * part, here.Y + (board.Y - here.Y) * part })) {
+                const float far_ = (std::max)(0.01f, Atlas::Apart(*next, mid));
+                spot.Way = { (next->X - mid.X) / far_, (next->Y - mid.Y) / far_ };
+            }
         }
         m_atlasSpots = std::move(spots);
 
@@ -1739,7 +1773,7 @@ private:
             char text[256];
             std::snprintf(text, sizeof(text), "atlas open: %d maps listed, %d with a place, %d names, screen %.0fx%.0f, places off by %.1f px",
                           static_cast<int>(nodes.size()), static_cast<int>(seen.size()), static_cast<int>(m_atlasNames.size()),
-                          size.x, size.y, projection ? projection->Error() : -1.f);
+                          size.x, size.y, m_atlasView ? m_atlasView->Error() : -1.f);
             LogAtlas(text);
             int samples = 0;
             for (const auto& node : nodes) {
@@ -1763,11 +1797,10 @@ private:
         return true;
     }
 
-    // Whether the mouse can be put on this place: on the screen, not at its very edge, and not under our list.
+    // Whether the mouse can be put on this place: on the screen, under none of the game's buttons nor our list.
     bool AtlasInReach(const Atlas::Point& p) const {
         const ImVec2 size = ImGui::GetIO().DisplaySize;
-        const Atlas::Box screen{ { size.x * 0.05f, size.y * 0.09f }, { size.x * 0.95f, size.y * 0.88f } };
-        return screen.Has(p) && !m_atlasBox.Has(p);
+        return Atlas::FreePart({ size.x, size.y }).Has(p) && !m_atlasBox.Has(p);
     }
 
     void StopAtlasTrip(const std::string& why, const std::string& shown = {}) {
@@ -1805,19 +1838,21 @@ private:
             return StopAtlasTrip("mouse moved by hand");
         }
         const auto spot = m_atlasSpots.find(trip.To);
-        if (spot == m_atlasSpots.end()) {
+        if (spot == m_atlasSpots.end() || !m_atlasView) {
             if (now - trip.Began > std::chrono::seconds(3)) StopAtlasTrip("no place known", "I can't tell where this map is from here.");
             return;
         }
         const AtlasSpot& to = spot->second;
         // The atlas may still slide, and a map that comes into view needs a moment to be listed.
-        if (std::hypot(to.At.X - trip.Last.X, to.At.Y - trip.Last.Y) > 1.5f || to.Listed != trip.Listed) {
-            trip.Last = to.At;
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        const Atlas::Point here = m_atlasView->ToBoard({ size.x * 0.5f, size.y * 0.5f });
+        if (Atlas::Apart(here, trip.Last) > 0.05f || to.Listed != trip.Listed) {
+            trip.Last = here;
             trip.Listed = to.Listed;
             trip.Still = now;
             return;
         }
-        const bool reached = AtlasInReach(to.At);
+        const bool reached = to.Ahead && AtlasInReach(to.At);
         if (now - trip.Still < std::chrono::milliseconds(reached && !to.Listed ? 900 : 120)) return;
 
         char text[192];
@@ -1826,26 +1861,31 @@ private:
             if (ToDesktop(to.At, at)) SetCursorPos(at.x, at.y);
             m_atlasFlash = trip.To;
             m_atlasFlashUntil = now + std::chrono::seconds(4);
-            std::snprintf(text, sizeof(text), "at the map after %d pulls, %.0f,%.0f%s", trip.Pulls, to.At.X, to.At.Y, to.Listed ? "" : ", place only worked out");
+            std::snprintf(text, sizeof(text), "at the map after %d pulls, %.1f away, %.0f,%.0f%s", trip.Pulls, to.Away, to.At.X, to.At.Y, to.Listed ? "" : ", place only worked out");
             return StopAtlasTrip(text, to.Listed ? "" : "About here: the game doesn't show this map right now.");
         }
         if (!m_s.AtlasDrag) return StopAtlasTrip("off the screen, moving the atlas is off", "This map is off the screen.");
-        const ImVec2 size = ImGui::GetIO().DisplaySize;
-        const float left = std::hypot(to.At.X - size.x * 0.5f, to.At.Y - size.y * 0.5f);
-        if (trip.Pulls > 0 && trip.Left - left < trip.Length * 0.2f) {
-            if (++trip.Stuck >= 2) return StopAtlasTrip("the atlas does not follow", "The atlas doesn't move any further that way.");
+        // A pull that did next to nothing began on something other than the atlas: not there again.
+        if (trip.Pulls > 0 && Atlas::Apart(here, trip.Before) < trip.Length * 0.15f) {
+            trip.Bad.push_back(trip.From);
+            if (++trip.Stuck >= 5) return StopAtlasTrip("the atlas does not follow", "The atlas doesn't move any further that way.");
         } else {
             trip.Stuck = 0;
         }
+        if (trip.Pulls > 0 && to.Away > trip.Left + 3.f) return StopAtlasTrip("farther than before", "That went the wrong way, so I stopped.");
         if (trip.Pulls >= 60) return StopAtlasTrip("too many pulls", "I could not get there.");
-        const Atlas::Pull pull = Atlas::PullTowards(to.At, { size.x, size.y }, m_atlasDots, m_atlasBox);
+        const auto pull = Atlas::PullTowards(*m_atlasView, { static_cast<float>(trip.To.first), static_cast<float>(trip.To.second) },
+                                             { size.x, size.y }, m_atlasDots, m_atlasBox, trip.Bad);
+        if (!pull) return StopAtlasTrip("no free spot to pull from", "I found no free spot to drag the atlas from.");
         POINT from{};
-        if (!ToDesktop(pull.From, from) || !ToDesktop(pull.To, trip.Mouse)) return StopAtlasTrip("no game window");
-        trip.Left = left;
-        trip.Length = std::hypot(pull.To.X - pull.From.X, pull.To.Y - pull.From.Y);
+        if (!ToDesktop(pull->From, from) || !ToDesktop(pull->To, trip.Mouse)) return StopAtlasTrip("no game window");
+        trip.Before = here;
+        trip.From = pull->From;
+        trip.Left = to.Away;
+        trip.Length = pull->Length;
         ++trip.Pulls;
-        std::snprintf(text, sizeof(text), "pull %d: map at %.0f,%.0f%s, from %.0f,%.0f to %.0f,%.0f", trip.Pulls, to.At.X, to.At.Y,
-                      to.Listed ? "" : " (worked out)", pull.From.X, pull.From.Y, pull.To.X, pull.To.Y);
+        std::snprintf(text, sizeof(text), "pull %d: %.1f away, view at %.1f,%.1f, by %.1f from %.0f,%.0f to %.0f,%.0f", trip.Pulls, to.Away, here.X, here.Y,
+                      pull->Length, pull->From.X, pull->From.Y, pull->To.X, pull->To.Y);
         LogAtlas(text);
         m_atlasMouse.Drag(from, trip.Mouse);
     }
@@ -1893,10 +1933,11 @@ private:
             std::vector<std::string> texts;
             for (size_t i = 0; i < shown; ++i) {
                 const auto spot = m_atlasSpots.find(rows[i].At);
-                const char* text = rows[i].Ready ? "ready to run" : spot != m_atlasSpots.end() && spot->second.Listed ? "" : "hidden";
+                std::string text = spot == m_atlasSpots.end() ? "" : std::to_string(static_cast<int>(std::lround(spot->second.Away))) + " away";
+                if (rows[i].Ready) text += "  ready to run";
                 texts.push_back(text);
                 names = (std::max)(names, ImGui::CalcTextSize(rows[i].Name->c_str()).x);
-                notes = (std::max)(notes, ImGui::CalcTextSize(text).x);
+                notes = (std::max)(notes, ImGui::CalcTextSize(text.c_str()).x);
             }
             const float width = line * 2.2f + names + gap + notes + gap;
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, 2.f));
@@ -1916,17 +1957,16 @@ private:
                 if (spot != m_atlasSpots.end()) {
                     // Which way it is, or a dot when it is on the screen.
                     const ImVec2 c(at.x + line * 1.55f, at.y + line * 0.5f);
-                    if (AtlasInReach(spot->second.At)) {
+                    if (spot->second.Ahead && AtlasInReach(spot->second.At)) {
                         dl->AddCircleFilled(c, line * 0.16f, IM_COL32(255, 255, 255, 230));
                     } else {
-                        const float dx = spot->second.At.X - size.x * 0.5f, dy = spot->second.At.Y - size.y * 0.5f, len = (std::max)(1.f, std::hypot(dx, dy));
-                        const ImVec2 d(dx / len, dy / len);
+                        const ImVec2 d(spot->second.Way.X, spot->second.Way.Y);
                         const float r = line * 0.3f;
                         dl->AddTriangleFilled(ImVec2(c.x + d.x * r, c.y + d.y * r), ImVec2(c.x - d.x * r - d.y * r * 0.7f, c.y - d.y * r + d.x * r * 0.7f),
                                               ImVec2(c.x - d.x * r + d.y * r * 0.7f, c.y - d.y * r - d.x * r * 0.7f), IM_COL32(255, 255, 255, 230));
                     }
                 }
-                dl->AddText(ImVec2(at.x + line * 2.2f, y), ImGui::ColorConvertFloat4ToU32(row.Ready || texts[i].empty() ? white : grey), row.Name->c_str());
+                dl->AddText(ImVec2(at.x + line * 2.2f, y), ImGui::ColorConvertFloat4ToU32(white), row.Name->c_str());
                 dl->AddText(ImVec2(at.x + line * 2.2f + names + gap, y), ImGui::ColorConvertFloat4ToU32(row.Ready ? green : grey), texts[i].c_str());
                 if (clicked && over) {
                     m_atlasTrip = AtlasTrip{};
@@ -1949,7 +1989,7 @@ private:
         if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
             for (size_t i = 0; i < shown; ++i) {
                 const auto spot = m_atlasSpots.find(rows[i].At);
-                if (spot == m_atlasSpots.end() || !AtlasInReach(spot->second.At)) continue;
+                if (spot == m_atlasSpots.end() || !spot->second.Ahead || !AtlasInReach(spot->second.At)) continue;
                 const bool lit = hovered == rows[i].At || (m_atlasTrip && m_atlasTrip->To == rows[i].At) || (m_atlasFlash == rows[i].At && now < m_atlasFlashUntil);
                 const float beat = lit ? 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 7.f) : 0.f;
                 const float r = std::clamp(spot->second.Radius, 16.f, 48.f) + 4.f + beat * 6.f;
@@ -7043,11 +7083,13 @@ private:
     struct AtlasTrip {
         Atlas::Grid  To;
         std::chrono::steady_clock::time_point Began{}, Still{};
-        Atlas::Point Last{ -1e9f, -1e9f };
+        Atlas::Point Last{ -1e9f, -1e9f };        // the middle of the screen, on the board
         bool         Listed = false;
         int          Pulls = 0;
         int          Stuck = 0;
-        float        Left = 0.f, Length = 0.f;    // before the last pull, and how long that was
+        Atlas::Point Before, From;                // the middle of the screen before the last pull, and where that began
+        float        Left = 0.f, Length = 0.f;    // how far it was then, and how long the pull was
+        std::vector<Atlas::Point> Bad;            // where pulls did nothing
         POINT        Mouse{};                     // where the last pull left the mouse
     };
     HudTitle                              m_atlasTitle;
@@ -7059,6 +7101,8 @@ private:
     std::set<Atlas::Grid>                 m_atlasReady;
     std::map<Atlas::Grid, AtlasSpot>      m_atlasSpots;       // of the bookmarked maps, on the screen
     std::vector<Atlas::Point>             m_atlasDots;        // of all maps
+    std::optional<Atlas::View>            m_atlasView;
+    std::chrono::steady_clock::time_point m_atlasNextView{};
     Atlas::Box                            m_atlasBox;         // our list
     std::string                           m_atlasChar;
     bool                                  m_atlasOpen = false, m_atlasLoaded = false;
