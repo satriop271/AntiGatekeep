@@ -570,6 +570,7 @@ enum class Why : uint8_t {
     KeepSpy,        // would fight the snake's Spymaster while that is still tier 1
     SpyDone,        // the snake's Spymaster is tier 3 already
     Sacrifice,      // the room to give up for the Sacrifice Room card
+    KeepSacrifice,  // the second Sacrifice Room card, which has its own moment
     Later,          // a room of the snake whose turn comes after the line along the edge
 };
 
@@ -745,10 +746,11 @@ public:
             m_board[best.Where] = { best.Kind, 1, best.Open };
             plan.Moves.push_back(best);
         }
+        const int give = ToSacrifice(plan);
         for (size_t i = 0; i < dealt; ++i) {
-            if (used[i] || cards[i].Kind != Room::Sacrifice || plan.Spare.empty()) continue;
+            if (used[i] || cards[i].Kind != Room::Sacrifice || give < 0) continue;
             used[i] = true;
-            plan.Moves.push_back({ static_cast<int>(i), Room::Sacrifice, plan.Spare.front(), Why::Sacrifice });
+            plan.Moves.push_back({ static_cast<int>(i), Room::Sacrifice, give, Why::Sacrifice });
             break;                                       // one at a time: what hangs loose changes with it
         }
         for (size_t i = 0; i < dealt; ++i) {
@@ -768,6 +770,20 @@ private:
     static constexpr int kNoWay = 99;
     static constexpr int kEnoughRooms = 4;
     static constexpr int kGrows = 2500;      // scores from here on join on to the snake
+    static constexpr int kRoadFirst = 2700;  // the road comes before the line that is built beside it
+
+    // The room to give up for a Sacrifice Room card, -1 for none. The Sacrificial Chamber can be raised
+    // twice. The guide keeps the second one for the moment when the Architect is joined from E4 as well:
+    // giving up F3 then moves the end of the snake, so that it can grow into the full one.
+    int ToSacrifice(const Plan& plan) const {
+        const int chamber = FindRoom(m_board, Room::Sacrificial);
+        if (m_layout.Guide && chamber >= 0 && m_board[chamber].Tier >= 2) {
+            const int old = Cell("F3"), now = Cell("E4");
+            const bool both = FindArchitect(m_board) == kGoal && Joined(m_board, old, kGoal) && Joined(m_board, now, kGoal);
+            return both && m_board[old].Kind != Room::Path && Reachable(m_board)[now] ? old : -1;
+        }
+        return plan.Spare.empty() ? -1 : plan.Spare.front();
+    }
 
     // The Architect's tile and its four sides stay clear: until he is there a tile would keep him away,
     // and after that it would join him and give the snake a second way in.
@@ -791,6 +807,9 @@ private:
             // Next to a piece of the chain that stands already, it makes that piece longer.
             const bool grows = ParentStands(at) || AnyChild(at, [&](int child) { return Stands(child); });
             if (loop && !grows) return 0;                // the road beside the snake falls later, so that loop opens again
+            // The line along the edge starts at its far end: the road beside it falls from there, and what
+            // the line has got by then stays.
+            if (OfLine(room) && at <= LineEnd()) return (grows ? kGrows + kCells : 2000) + at;
             return (grows ? kGrows + kCells : 2000) - at;
         }
         if (cell == kDoor && m_detourWhy == Why::Door && m_detourStart == 0 && (room != Room::Path || (card.Open & kTop))) {
@@ -808,13 +827,17 @@ private:
                 const bool leads = LeadsToLine(cell);
                 if (along == 2 && (!loop || leads) && ServesLine(cell, card.Open)) {
                     why = Why::Road;
-                    return (leads ? 1700 : 1500) + RoadRank(cell) + (card.Open == kAllSides ? 0 : 1);
+                    return (m_layout.Guide ? kRoadFirst : 1500) + (leads ? 200 : 0) + RoadRank(cell) + (card.Open == kAllSides ? 0 : 1);
                 }
             }
         }
+        if (room == Room::Path && !loop && PassesArchitect(cell, card.Open)) {
+            why = Why::Road;
+            return (m_layout.Guide ? kRoadFirst : 1500) + RoadRank(m_architect) + (card.Open == kAllSides ? 0 : 1);
+        }
         if (room == Room::Path && OnDetour(cell, card.Open)) {
             why = m_detourWhy;
-            return (why != Why::Road ? 1600 : m_layout.Guide ? 1700 : 1450) + (card.Open == kAllSides ? 1 : 0);
+            return (why != Why::Road ? (m_layout.Guide ? kRoadFirst + 100 : 1600) : m_layout.Guide ? kRoadFirst + 200 : 1450) + (card.Open == kAllSides ? 1 : 0);
         }
         if (m_moving && m_architect >= 0 && !m_reachable[m_architect] && room == Room::Path &&
             Distance(cell, m_architect) < m_toArchitect && OpensTowards(cell, card.Open, m_architect)) {
@@ -1132,7 +1155,15 @@ private:
     // further in would stand in the way of its road, and there is no way back to the edge later.
     bool InTurn(int order) const {
         const auto [have, all] = Line();
-        return have == all || (order <= LineEnd() && !m_road[Where(order)]);
+        if (have == all) return true;
+        const int end = LineEnd();
+        if (order <= end) return !m_road[Where(order)];
+        // What comes right behind the far end keeps it from falling, so those rooms go on from there.
+        for (int i = end; i <= order; ++i) {
+            if (m_chain[static_cast<size_t>(i)].Want == Room::Sacrificial) return false;
+            if (i < order && !Stands(i)) return false;
+        }
+        return true;
     }
 
     // Whether a path on the road would do for the line: it leads on, and to the Golem Works to come beside it.
@@ -1169,6 +1200,17 @@ private:
     bool RoadBlocked() const {
         for (const int c : Road()) if (m_board[c].Kind != Room::Empty && m_board[c].Kind != Room::Path && RoadHelps(c)) return true;
         return false;
+    }
+
+    // Where the Architect stands on a corner of the road, it goes on over the tile on the inner side of it.
+    bool PassesArchitect(int cell, Sides open) const {
+        if (!m_moving || m_architect < 0 || !m_road[m_architect] || m_road[cell]) return false;
+        const auto& road = Road();
+        const auto at = std::find(road.begin(), road.end(), m_architect);
+        if (at == road.begin() || at + 1 == road.end()) return false;
+        const int before = *(at - 1), next = *(at + 1);
+        return Distance(cell, before) == 1 && Distance(cell, next) == 1 && m_reachable[before] &&
+               (m_board[next].Kind == Room::Empty || !m_reachable[next]) && (open & SideTo(cell, before)) && (open & SideTo(cell, next));
     }
 
     static int RoadRank(int cell) {
@@ -1261,6 +1303,10 @@ private:
     }
 
     Why LeaveReason(Room room) const {
+        if (room == Room::Sacrifice && m_layout.Guide) {
+            const int chamber = FindRoom(m_board, Room::Sacrificial);
+            if (chamber >= 0 && m_board[chamber].Tier == 2) return Why::KeepSacrifice;
+        }
         const auto waits = [&] {
             for (int i = 0; i < static_cast<int>(m_chain.size()); ++i) {
                 if (SameRoom(room, m_chain[static_cast<size_t>(i)].Want) && m_board[Where(i)].Kind == Room::Empty && !InTurn(i)) return true;

@@ -126,6 +126,7 @@ inline const char* WhyText(Why why) {
         case Why::SpyFight: return "levels up your Spymaster";
         case Why::KeepSpy:  return "leave: would fight your tier 1 Spymaster";
         case Why::SpyDone:  return "leave: your Spymaster is tier 3";
+        case Why::KeepSacrifice: return "leave: save it to change the snake's end at the Architect";
         case Why::Later:    return "leave: the line on the edge comes first";
         case Why::NoPlace:  return "leave: no good tile";
         case Why::Sacrifice: return "sacrifice the room there";
@@ -460,7 +461,7 @@ inline void DrawCards(const Board& after, const Board& target, const Plan& plan,
         std::string goal;
         if (m.Reason == Why::Chain && target[m.Where].Tier > 1) goal = std::string(", to reach tier ") + TierText(target[m.Where].Tier) + (target[m.Where].Medal ? " with a medallion" : "");
         lines.push_back({ m.Where < 0 ? "-" : std::to_string(++number), m.Kind, NameWithTier(m.Kind, 1),
-                          std::string(m.Kind == Room::Sacrifice && m.Where < 0 ? "leave: no spare room to give up" : WhyText(m.Reason)) + goal + (m.Medallion ? ", from your medallion" : "") + (m.Loop ? ", a loop for now" : ""), WhyColor(m.Reason), m.Where, m.Open });
+                          std::string(m.Kind == Room::Sacrifice && m.Where < 0 && m.Reason != Why::KeepSacrifice ? "leave: no spare room to give up" : WhyText(m.Reason)) + goal + (m.Medallion ? ", from your medallion" : "") + (m.Loop ? ", a loop for now" : ""), WhyColor(m.Reason), m.Where, m.Open });
     }
     if (lines.empty()) ImGui::TextColored(ImVec4(0.65f, 0.65f, 0.70f, 1.f), "No room cards to place");
     for (const int c : plan.Protect) lines.push_back({ "+", after[c].Kind, NameWithTier(after[c].Kind, after[c].Tier), plan.LockChance > 0 ? "lock it with Juatalotli's Medallion, then kill the Architect" : "protect it with Juatalotli's Medallion", kShield, c });
