@@ -11,6 +11,8 @@
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "lang_en.generated.h"   // once per DLL, after PluginSDK.h
 
+#include "AtlasBookmarks.h"
+#include "AtlasMouse.h"
 #include "ExpeditionPlanner.h"
 #include "ExpeditionRecipes.h"
 #include "IconTexture.h"
@@ -44,7 +46,9 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -119,6 +123,9 @@ public:
         m_runeshapeOffers.clear();
         m_toggledRuneshapes.clear();
         ClearExpedition();
+        m_atlasMouse.Wait();
+        m_atlasTrip.reset();
+        m_atlasOpen = m_atlasLoaded = false;
         ctx()->Log.Info("ZonePathRadar disabled");
     }
 
@@ -140,6 +147,7 @@ public:
             tab(I18n::TrId("tab_endgame"),    [&] { DrawEndgameTab(); });
             tab(I18n::TrId("tab_radar"),      [&] { DrawRadarTab(); });
             tab(I18n::TrId("tab_expedition"), [&] { DrawExpeditionTab(); });
+            tab(I18n::TrId("tab_atlas"),      [&] { DrawAtlasTab(); });
             tab(I18n::TrId("tab_temple"),     [&] { DrawTempleTab(); });
             tab(I18n::TrId("tab_temple_plan"), [&] { DrawTemplePlanTab(); });
             tab(I18n::TrId("tab_campaign"),   [&] { DrawCampaignTab(); });
@@ -188,6 +196,7 @@ public:
         DrawExpeditionWindow();
         DrawTemplePlan();
         DrawManaWindow();
+        DrawAtlasBookmarks();
         CheckVendorWindowAndApplyRegex();
 
         RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
@@ -1621,6 +1630,394 @@ private:
             if (!m_templeTitle.Held && !ImGui::IsMouseDown(0) && (inside.x != pos.x || inside.y != pos.y)) ImGui::SetWindowPos(inside);
         }
         ImGui::End();
+    }
+
+    // ---- Atlas bookmarks: maps wanted by name, kept until they are completed ----
+
+    std::filesystem::path AtlasBookPath() const {
+        if (!m_charKey.empty()) return DirectoryPath() / "config" / "chars" / m_charKey / "atlas_bookmarks.txt";
+        return DirectoryPath() / "config" / "atlas_bookmarks.txt";
+    }
+
+    void SaveAtlasBook() const {
+        std::error_code ec;
+        std::filesystem::create_directories(AtlasBookPath().parent_path(), ec);
+        std::ofstream out(AtlasBookPath(), std::ios::trunc);
+        m_atlasBook.Write(out);
+    }
+
+    // What was read and done, in config/atlas_log.txt: the way to find out why a map is missing or not reached.
+    void LogAtlas(const std::string& text) {
+        std::ofstream out(DirectoryPath() / "config" / "atlas_log.txt", m_atlasLogLines == 0 ? std::ios::trunc : std::ios::app);
+        if (++m_atlasLogLines > 3000) m_atlasLogLines = 0;
+        const std::time_t t = std::time(nullptr);
+        char clock[16]{};
+        if (const std::tm* tm = std::localtime(&t)) std::strftime(clock, sizeof(clock), "%H:%M:%S", tm);
+        out << clock << "  " << text << "\n";
+    }
+
+    struct AtlasSpot {
+        Atlas::Point At;
+        float        Radius = 0.f;
+        bool         Listed = false;    // the game has it on the atlas now; otherwise the place is worked out
+        bool         Known = false;
+    };
+
+    // Reads all maps twice a second, their places each frame. False while the atlas is closed.
+    bool UpdateAtlas() {
+        const uintptr_t panel = ctx()->Atlas.GetPanel();
+        if (!panel || !ctx()->Ui.IsVisible(panel)) {
+            m_atlasOpen = false;
+            return false;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const bool opened = !m_atlasOpen;
+        m_atlasOpen = true;
+        if (m_atlasChar != m_charKey || !m_atlasLoaded) {
+            m_atlasChar = m_charKey;
+            m_atlasLoaded = true;
+            m_atlasNames.clear();
+            std::ifstream in(AtlasBookPath());
+            m_atlasBook.Read(in);
+        }
+        if (opened) {
+            m_atlasTries.clear();
+            m_atlasLogAt = now + std::chrono::seconds(3);     // once the names are read
+        }
+        if (opened || now >= m_atlasNextRead) {
+            m_atlasNextRead = now + std::chrono::milliseconds(500);
+            const std::vector<std::string> names = Atlas::SplitNames(m_s.AtlasWatch);
+            bool changed = m_atlasBook.KeepWanted(names);
+            m_atlasReady.clear();
+            int budget = 200;                                 // names are slow to read
+            for (const auto& node : ctx()->Atlas.Nodes()) {
+                const Atlas::Grid at{ node.gridX, node.gridY };
+                const bool completed = (node.flags & 2) != 0 || (node.mapState & 2) != 0;
+                if ((node.flags & 1) != 0) m_atlasReady.insert(at);
+                auto name = m_atlasNames.find(at);
+                if (name == m_atlasNames.end() && node.uiAddress && budget > 0 && m_atlasTries[at] < 4) {
+                    --budget;
+                    ++m_atlasTries[at];
+                    std::string read = ctx()->Atlas.GetNodeName(node.uiAddress);
+                    if (!read.empty()) name = m_atlasNames.emplace(at, std::move(read)).first;
+                }
+                changed |= m_atlasBook.See(at, name == m_atlasNames.end() ? std::string() : name->second, completed, names);
+            }
+            if (changed) SaveAtlasBook();
+        }
+
+        // The elements of the maps move in memory all the time, so they are asked for anew each frame.
+        std::vector<Atlas::Grid> grids;
+        std::vector<uintptr_t> elements;
+        for (const auto& node : ctx()->Atlas.Nodes(PSDK_ATLAS_NODE_BASIC)) {
+            if (!node.uiAddress) continue;
+            grids.push_back({ node.gridX, node.gridY });
+            elements.push_back(node.uiAddress);
+        }
+        const auto rects = ctx()->Ui.ComputeScreenRects(elements);
+        std::vector<Atlas::Projection::Seen> seen;
+        std::map<Atlas::Grid, AtlasSpot> spots;
+        m_atlasDots.clear();
+        for (size_t i = 0; i < rects.size(); ++i) {
+            const auto& r = rects[i];
+            if (!r.ok || r.w <= 0.f || r.h <= 0.f) continue;
+            const Atlas::Point at{ r.x + r.w * 0.5f, r.y + r.h * 0.5f };
+            seen.push_back({ grids[i], at });
+            m_atlasDots.push_back(at);
+            if (m_atlasBook.Maps().count(grids[i])) spots[grids[i]] = { at, (std::max)(r.w, r.h) * 0.5f, true, true };
+        }
+        const auto projection = Atlas::Projection::Learn(seen);
+        for (const auto& [at, name] : m_atlasBook.Maps()) {
+            if (projection && !spots.count(at)) spots[at] = { projection->Of(at), 0.f, false, true };
+        }
+        m_atlasSpots = std::move(spots);
+
+        if (m_atlasLogAt && now >= *m_atlasLogAt) {
+            m_atlasLogAt.reset();
+            const auto nodes = ctx()->Atlas.Nodes();
+            const auto size = ImGui::GetIO().DisplaySize;
+            char text[256];
+            std::snprintf(text, sizeof(text), "atlas open: %d maps listed, %d with a place, %d names, screen %.0fx%.0f, places off by %.1f px",
+                          static_cast<int>(nodes.size()), static_cast<int>(seen.size()), static_cast<int>(m_atlasNames.size()),
+                          size.x, size.y, projection ? projection->Error() : -1.f);
+            LogAtlas(text);
+            int samples = 0;
+            for (const auto& node : nodes) {
+                const Atlas::Grid at{ node.gridX, node.gridY };
+                const bool kept = m_atlasBook.Maps().count(at) > 0;
+                const auto name = m_atlasNames.find(at);
+                if (!kept && !(name != m_atlasNames.end() && Atlas::Wanted(name->second, Atlas::SplitNames(m_s.AtlasWatch))) && samples++ >= 15) continue;
+                float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+                const bool ok = ctx()->Ui.ComputeScreenRect(node.uiAddress, x, y, w, h);
+                std::snprintf(text, sizeof(text), "  %s (%d,%d) '%s' flags=%u state=%d biome=%d visible=%d rect=%s%.0f,%.0f %.0fx%.0f", kept ? "kept" : "map",
+                              at.first, at.second, name == m_atlasNames.end() ? "" : name->second.c_str(), node.flags, node.mapState, node.biome,
+                              ctx()->Ui.IsVisible(node.uiAddress) ? 1 : 0, ok ? "" : "none ", x, y, w, h);
+                LogAtlas(text);
+            }
+            for (const auto& [at, name] : m_atlasBook.Maps()) {
+                const auto spot = m_atlasSpots.find(at);
+                if (spot != m_atlasSpots.end() && spot->second.Listed) continue;
+                LogAtlas("  kept, not listed now (" + std::to_string(at.first) + "," + std::to_string(at.second) + ") '" + name + "'");
+            }
+        }
+        return true;
+    }
+
+    // Whether the mouse can be put on this place: on the screen, not at its very edge, and not under our list.
+    bool AtlasInReach(const Atlas::Point& p) const {
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        const Atlas::Box screen{ { size.x * 0.05f, size.y * 0.09f }, { size.x * 0.95f, size.y * 0.88f } };
+        return screen.Has(p) && !m_atlasBox.Has(p);
+    }
+
+    void StopAtlasTrip(const std::string& why, const std::string& shown = {}) {
+        m_atlasTrip.reset();
+        m_atlasNote = shown;
+        m_atlasNoteUntil = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+        LogAtlas("trip over: " + why);
+    }
+
+    bool ToDesktop(const Atlas::Point& p, POINT& out) const {
+        out = { static_cast<LONG>(std::lround(p.X)), static_cast<LONG>(std::lround(p.Y)) };
+        return ClientToScreen(ctx()->Game.GetGameWindow(), &out) != 0;
+    }
+
+    // Brings the mouse to the map clicked in the list, pulling the atlas along as often as needed.
+    // Moving the mouse by hand, the right button or Esc ends it.
+    void ContinueAtlasTrip() {
+        if (!m_atlasTrip || m_atlasMouse.Busy()) return;
+        AtlasTrip& trip = *m_atlasTrip;
+        const auto now = std::chrono::steady_clock::now();
+        if ((GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_ESCAPE)) & 0x8000) return StopAtlasTrip("stopped by a key");
+        if (ctx()->Game.IsHostAutomationActive()) return StopAtlasTrip("PoeFixer uses the mouse", "PoeFixer is using the mouse right now.");
+        if (now - trip.Began > std::chrono::seconds(45)) return StopAtlasTrip("too long", "I could not get there.");
+        if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) return;           // the click itself
+        const HWND game = ctx()->Game.GetGameWindow();
+        if (GetForegroundWindow() != game) {
+            if (now - trip.Began > std::chrono::seconds(2) && trip.Pulls == 0) return StopAtlasTrip("the game is not in front", "Click the game once, then try again.");
+            if (trip.Pulls > 0) return StopAtlasTrip("another window came to the front");
+            SetForegroundWindow(game);
+            return;
+        }
+        POINT mouse{};
+        GetCursorPos(&mouse);
+        if (trip.Pulls > 0 && std::hypot(static_cast<float>(mouse.x - trip.Mouse.x), static_cast<float>(mouse.y - trip.Mouse.y)) > 40.f) {
+            return StopAtlasTrip("mouse moved by hand");
+        }
+        const auto spot = m_atlasSpots.find(trip.To);
+        if (spot == m_atlasSpots.end()) {
+            if (now - trip.Began > std::chrono::seconds(3)) StopAtlasTrip("no place known", "I can't tell where this map is from here.");
+            return;
+        }
+        const AtlasSpot& to = spot->second;
+        // The atlas may still slide, and a map that comes into view needs a moment to be listed.
+        if (std::hypot(to.At.X - trip.Last.X, to.At.Y - trip.Last.Y) > 1.5f || to.Listed != trip.Listed) {
+            trip.Last = to.At;
+            trip.Listed = to.Listed;
+            trip.Still = now;
+            return;
+        }
+        const bool reached = AtlasInReach(to.At);
+        if (now - trip.Still < std::chrono::milliseconds(reached && !to.Listed ? 900 : 120)) return;
+
+        char text[192];
+        if (reached) {
+            POINT at{};
+            if (ToDesktop(to.At, at)) SetCursorPos(at.x, at.y);
+            m_atlasFlash = trip.To;
+            m_atlasFlashUntil = now + std::chrono::seconds(4);
+            std::snprintf(text, sizeof(text), "at the map after %d pulls, %.0f,%.0f%s", trip.Pulls, to.At.X, to.At.Y, to.Listed ? "" : ", place only worked out");
+            return StopAtlasTrip(text, to.Listed ? "" : "About here: the game doesn't show this map right now.");
+        }
+        if (!m_s.AtlasDrag) return StopAtlasTrip("off the screen, moving the atlas is off", "This map is off the screen.");
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        const float left = std::hypot(to.At.X - size.x * 0.5f, to.At.Y - size.y * 0.5f);
+        if (trip.Pulls > 0 && trip.Left - left < trip.Length * 0.2f) {
+            if (++trip.Stuck >= 2) return StopAtlasTrip("the atlas does not follow", "The atlas doesn't move any further that way.");
+        } else {
+            trip.Stuck = 0;
+        }
+        if (trip.Pulls >= 60) return StopAtlasTrip("too many pulls", "I could not get there.");
+        const Atlas::Pull pull = Atlas::PullTowards(to.At, { size.x, size.y }, m_atlasDots, m_atlasBox);
+        POINT from{};
+        if (!ToDesktop(pull.From, from) || !ToDesktop(pull.To, trip.Mouse)) return StopAtlasTrip("no game window");
+        trip.Left = left;
+        trip.Length = std::hypot(pull.To.X - pull.From.X, pull.To.Y - pull.From.Y);
+        ++trip.Pulls;
+        std::snprintf(text, sizeof(text), "pull %d: map at %.0f,%.0f%s, from %.0f,%.0f to %.0f,%.0f", trip.Pulls, to.At.X, to.At.Y,
+                      to.Listed ? "" : " (worked out)", pull.From.X, pull.From.Y, pull.To.X, pull.To.Y);
+        LogAtlas(text);
+        m_atlasMouse.Drag(from, trip.Mouse);
+    }
+
+    // While the atlas is open: the bookmarked maps as a list and as rings on the atlas.
+    void DrawAtlasBookmarks() {
+        if (!m_s.ShowAtlasBookmarks || !UpdateAtlas()) {
+            if (m_atlasTrip) StopAtlasTrip("atlas closed");
+            m_atlasTitle.Held = false;
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        struct Row { Atlas::Grid At; const std::string* Name; bool Ready; };
+        std::vector<Row> rows;
+        for (const auto& [at, name] : m_atlasBook.Maps()) rows.push_back({ at, &name, m_atlasReady.count(at) > 0 });
+        std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.Ready != b.Ready ? a.Ready : *a.Name < *b.Name; });
+        const size_t shown = (std::min)(rows.size(), static_cast<size_t>(25));
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        const ImVec4 gold(1.00f, 0.84f, 0.45f, 1.f), green(0.45f, 0.95f, 0.58f, 1.f), grey(0.62f, 0.64f, 0.68f, 1.f), white(0.95f, 0.95f, 0.98f, 1.f);
+
+        // The mouse belongs to the game while the atlas is pulled.
+        const bool travelling = m_atlasTrip.has_value() || m_atlasMouse.Busy();
+        if (travelling) ctx()->Overlay.SetWantsOverlayInput(false);
+        const bool interactive = !travelling && (!m_s.LockLevelingHud || ctx()->Game.IsMenuVisible());
+        const bool grabbed = !travelling && GrabTitle(m_atlasTitle);
+        const bool clicked = (grabbed || interactive) && ImGui::IsMouseReleased(0) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.f;
+        std::optional<Atlas::Grid> hovered;
+
+        ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings;
+        if (!interactive && !grabbed) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+        ImGui::SetNextWindowPos(ImVec2(m_s.AtlasHudPosX, m_s.AtlasHudPosY), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowBgAlpha(0.88f);
+        if (ImGui::Begin("##AntiGatekeepAtlas", nullptr, flags)) {
+            if (interactive || grabbed) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                m_s.AtlasHudPosX = pos.x;
+                m_s.AtlasHudPosY = pos.y;
+            }
+            ImGui::SetWindowFontScale(m_s.AtlasHudScale);
+            ImGui::TextColored(gold, "Atlas bookmarks (%d)", static_cast<int>(rows.size()));
+            EndTitle(m_atlasTitle, grabbed && MouseIn(m_atlasTitle.Min, m_atlasTitle.Max));
+            if (rows.empty()) ImGui::TextColored(grey, "No open map here has a name on your list.");
+            const float font = ImGui::GetFontSize(), line = std::floor(font * 1.4f), gap = font * 0.6f;
+            float names = 0.f, notes = 0.f;
+            std::vector<std::string> texts;
+            for (size_t i = 0; i < shown; ++i) {
+                const auto spot = m_atlasSpots.find(rows[i].At);
+                const char* text = rows[i].Ready ? "ready to run" : spot != m_atlasSpots.end() && spot->second.Listed ? "" : "hidden";
+                texts.push_back(text);
+                names = (std::max)(names, ImGui::CalcTextSize(rows[i].Name->c_str()).x);
+                notes = (std::max)(notes, ImGui::CalcTextSize(text).x);
+            }
+            const float width = line * 2.2f + names + gap + notes + gap;
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, 2.f));
+            for (size_t i = 0; i < shown; ++i) {
+                const Row& row = rows[i];
+                const ImVec2 at = ImGui::GetCursorScreenPos(), to(at.x + width, at.y + line);
+                ImGui::Dummy(ImVec2(width, line));
+                m_atlasTitle.Parts.push_back({ at, to });
+                const bool over = !travelling && MouseIn(at, to), going = m_atlasTrip && m_atlasTrip->To == row.At;
+                if (over) hovered = row.At;
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddRectFilled(at, to, going ? IM_COL32(120, 84, 24, 230) : over ? IM_COL32(74, 86, 110, 230) : IM_COL32(44, 50, 63, 215), 3.f);
+                const float y = at.y + (line - font) * 0.5f;
+                const std::string number = std::to_string(i + 1);
+                dl->AddText(ImVec2(at.x + line * 0.55f - ImGui::CalcTextSize(number.c_str()).x * 0.5f, y), ImGui::ColorConvertFloat4ToU32(gold), number.c_str());
+                const auto spot = m_atlasSpots.find(row.At);
+                if (spot != m_atlasSpots.end()) {
+                    // Which way it is, or a dot when it is on the screen.
+                    const ImVec2 c(at.x + line * 1.55f, at.y + line * 0.5f);
+                    if (AtlasInReach(spot->second.At)) {
+                        dl->AddCircleFilled(c, line * 0.16f, IM_COL32(255, 255, 255, 230));
+                    } else {
+                        const float dx = spot->second.At.X - size.x * 0.5f, dy = spot->second.At.Y - size.y * 0.5f, len = (std::max)(1.f, std::hypot(dx, dy));
+                        const ImVec2 d(dx / len, dy / len);
+                        const float r = line * 0.3f;
+                        dl->AddTriangleFilled(ImVec2(c.x + d.x * r, c.y + d.y * r), ImVec2(c.x - d.x * r - d.y * r * 0.7f, c.y - d.y * r + d.x * r * 0.7f),
+                                              ImVec2(c.x - d.x * r + d.y * r * 0.7f, c.y - d.y * r - d.x * r * 0.7f), IM_COL32(255, 255, 255, 230));
+                    }
+                }
+                dl->AddText(ImVec2(at.x + line * 2.2f, y), ImGui::ColorConvertFloat4ToU32(row.Ready || texts[i].empty() ? white : grey), row.Name->c_str());
+                dl->AddText(ImVec2(at.x + line * 2.2f + names + gap, y), ImGui::ColorConvertFloat4ToU32(row.Ready ? green : grey), texts[i].c_str());
+                if (clicked && over) {
+                    m_atlasTrip = AtlasTrip{};
+                    m_atlasTrip->To = row.At;
+                    m_atlasTrip->Began = m_atlasTrip->Still = now;
+                    m_atlasNote.clear();
+                    LogAtlas("clicked '" + *row.Name + "' (" + std::to_string(row.At.first) + "," + std::to_string(row.At.second) + ")");
+                }
+            }
+            ImGui::PopStyleVar();
+            if (shown < rows.size()) ImGui::TextColored(grey, "and %d more", static_cast<int>(rows.size() - shown));
+            if (!m_atlasNote.empty() && now < m_atlasNoteUntil) ImGui::TextColored(gold, "%s", m_atlasNote.c_str());
+            const ImVec2 pos = ImGui::GetWindowPos(), box = ImGui::GetWindowSize();
+            m_atlasBox = { { pos.x, pos.y }, { pos.x + box.x, pos.y + box.y } };
+            const ImVec2 inside((std::max)(0.f, (std::min)(pos.x, size.x - box.x)), (std::max)(0.f, (std::min)(pos.y, size.y - box.y)));
+            if (!m_atlasTitle.Held && !ImGui::IsMouseDown(0) && (inside.x != pos.x || inside.y != pos.y)) ImGui::SetWindowPos(inside);
+        }
+        ImGui::End();
+
+        if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
+            for (size_t i = 0; i < shown; ++i) {
+                const auto spot = m_atlasSpots.find(rows[i].At);
+                if (spot == m_atlasSpots.end() || !AtlasInReach(spot->second.At)) continue;
+                const bool lit = hovered == rows[i].At || (m_atlasTrip && m_atlasTrip->To == rows[i].At) || (m_atlasFlash == rows[i].At && now < m_atlasFlashUntil);
+                const float beat = lit ? 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 7.f) : 0.f;
+                const float r = std::clamp(spot->second.Radius, 16.f, 48.f) + 4.f + beat * 6.f;
+                const ImVec2 c(spot->second.At.X, spot->second.At.Y);
+                dl->AddCircle(c, r + 1.5f, IM_COL32(0, 0, 0, 170), 0, lit ? 5.f : 4.f);
+                dl->AddCircle(c, r, rows[i].Ready ? IM_COL32(110, 240, 145, 255) : IM_COL32(255, 210, 95, 255), 0, lit ? 3.5f : 2.f);
+                DrawRuneshapeBadge(dl, ImVec2(c.x + r * 0.75f, c.y - r * 0.75f), 10.f, static_cast<int>(i + 1), gold);
+            }
+        }
+        ContinueAtlasTrip();
+    }
+
+    void DrawAtlasTab() {
+        Ui::Section(I18n::Tr("tab_atlas"));
+        Ui::Switch(I18n::TrId("settings_show_atlas"), &m_s.ShowAtlasBookmarks);
+        Ui::Hint(I18n::Tr("hint_show_atlas"));
+        ImGui::BeginDisabled(!m_s.ShowAtlasBookmarks);
+        Ui::Switch(I18n::TrId("settings_atlas_drag"), &m_s.AtlasDrag);
+        Ui::Hint(I18n::Tr("hint_atlas_drag"));
+        Ui::Slider(I18n::TrId("settings_atlas_scale"), &m_s.AtlasHudScale, 0.6f, 2.0f, "%.2f");
+
+        Ui::Section(I18n::Tr("sec_atlas_names"));
+        std::vector<std::string> names = Atlas::SplitNames(m_s.AtlasWatch);
+        const auto keep = [&] {
+            m_s.AtlasWatch = Atlas::JoinNames(names);
+            m_atlasNextRead = {};
+            m_s.Save(DirectoryPath());
+        };
+        int drop = -1;
+        for (size_t i = 0; i < names.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::Button(I18n::TrId("btn_atlas_remove"))) drop = static_cast<int>(i);
+            ImGui::SameLine();
+            ImGui::TextUnformatted(names[i].c_str());
+            ImGui::PopID();
+        }
+        if (drop >= 0) {
+            names.erase(names.begin() + drop);
+            keep();
+        }
+        const auto add = [&](const std::string& text) {
+            for (const auto& name : Atlas::SplitNames(text)) if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+            keep();
+        };
+        Ui::Row(I18n::Tr("settings_atlas_add"));
+        const bool entered = ImGui::InputText("##atlas_add", m_atlasTyped, sizeof(m_atlasTyped), ImGuiInputTextFlags_EnterReturnsTrue);
+        if ((ImGui::Button(I18n::TrId("btn_atlas_add")) || entered) && !Atlas::Trimmed(m_atlasTyped).empty()) {
+            add(m_atlasTyped);
+            m_atlasTyped[0] = 0;
+        }
+        std::set<std::string> known;
+        for (const auto& [at, name] : m_atlasNames) known.insert(name);
+        Ui::Row(I18n::Tr("settings_atlas_pick"));
+        ImGui::BeginDisabled(known.empty());
+        if (ImGui::BeginCombo("##atlas_pick", known.empty() ? I18n::Tr("atlas_pick_none") : I18n::Tr("atlas_pick_some"))) {
+            for (const auto& name : known) if (ImGui::Selectable(name.c_str(), Atlas::Wanted(name, names))) add(name);
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        if (ImGui::Button(I18n::TrId("btn_atlas_forget"))) {
+            m_atlasBook.Clear();
+            SaveAtlasBook();
+            m_atlasLoaded = true;
+            m_atlasChar = m_charKey;
+            m_atlasNextRead = {};
+        }
+        Ui::Hint(I18n::Tr("hint_atlas_forget"));
+        ImGui::EndDisabled();
     }
 
     // Azmeri wisps move, so the entity types that hold them are read about 15 times a second. The
@@ -3882,6 +4279,8 @@ private:
         m_runeTitle.Held = false;
         m_strongboxTitle.Held = false;
         m_templeTitle.Held = false;
+        m_atlasTitle.Held = false;
+        m_atlasTrip.reset();
         CheckVendorWindowAndApplyRegex();
         RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
         if (m_isTownOrHideout || ZonePath::WildcardMatch(m_areaId, "*ChayulaLeague*") ||
@@ -6640,6 +7039,35 @@ private:
     std::chrono::steady_clock::time_point m_manaBuffTime{};
     bool                                  m_manaBuffOn = false;
     TempleReader::Reader                  m_temple;
+    // On the way to a map on the atlas.
+    struct AtlasTrip {
+        Atlas::Grid  To;
+        std::chrono::steady_clock::time_point Began{}, Still{};
+        Atlas::Point Last{ -1e9f, -1e9f };
+        bool         Listed = false;
+        int          Pulls = 0;
+        int          Stuck = 0;
+        float        Left = 0.f, Length = 0.f;    // before the last pull, and how long that was
+        POINT        Mouse{};                     // where the last pull left the mouse
+    };
+    HudTitle                              m_atlasTitle;
+    Atlas::Book                           m_atlasBook;
+    Atlas::Mouse                          m_atlasMouse;
+    std::optional<AtlasTrip>              m_atlasTrip;
+    std::map<Atlas::Grid, std::string>    m_atlasNames;
+    std::map<Atlas::Grid, int>            m_atlasTries;       // at reading a name, since the atlas was opened
+    std::set<Atlas::Grid>                 m_atlasReady;
+    std::map<Atlas::Grid, AtlasSpot>      m_atlasSpots;       // of the bookmarked maps, on the screen
+    std::vector<Atlas::Point>             m_atlasDots;        // of all maps
+    Atlas::Box                            m_atlasBox;         // our list
+    std::string                           m_atlasChar;
+    bool                                  m_atlasOpen = false, m_atlasLoaded = false;
+    std::chrono::steady_clock::time_point m_atlasNextRead{}, m_atlasNoteUntil{}, m_atlasFlashUntil{};
+    std::optional<std::chrono::steady_clock::time_point> m_atlasLogAt;
+    std::optional<Atlas::Grid>            m_atlasFlash;       // the map the mouse was just brought to
+    std::string                           m_atlasNote;
+    int                                   m_atlasLogLines = 0;
+    char                                  m_atlasTyped[96]{};
     TempleAtlas::Reader m_templeAtlas;
     TempleView::Pictures                  m_templePictures;
     bool                                  m_templePicturesTried = false;

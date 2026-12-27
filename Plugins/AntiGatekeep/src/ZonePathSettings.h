@@ -82,6 +82,12 @@ struct ZonePathSettings {
     int   TemplePoints         = -1;      // spent in the temple part of the atlas tree when it was last open; -1: not seen
     int   TemplePointsTotal    = 36;
     int   TempleCalm           = 0;       // of them, passives that take 1% off the rooms the temple loses
+    bool  ShowAtlasBookmarks   = true;
+    bool  AtlasDrag            = true;    // move the atlas when a clicked map is off the screen
+    std::string AtlasWatch     = "Moor;Fallen Skies";   // parts of map names, ; between them
+    float AtlasHudScale        = 1.0f;
+    float AtlasHudPosX         = 40.f;
+    float AtlasHudPosY         = 260.f;
     float TempleHudScale       = 1.0f;
     float TempleHudPosX        = 1290.f;
     float TempleHudPosY        = 90.f;
@@ -313,6 +319,11 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"TemplePoints\": "       << TemplePoints << ",\n";
     out << "  \"TemplePointsTotal\": "  << TemplePointsTotal << ",\n";
     out << "  \"TempleCalm\": "         << TempleCalm << ",\n";
+    out << "  \"ShowAtlasBookmarks\": " << (ShowAtlasBookmarks ? "true" : "false") << ",\n";
+    out << "  \"AtlasDrag\": "          << (AtlasDrag ? "true" : "false") << ",\n";
+    out << "  \"AtlasHudScale\": "      << AtlasHudScale << ",\n";
+    out << "  \"AtlasHudPosX\": "       << AtlasHudPosX << ",\n";
+    out << "  \"AtlasHudPosY\": "       << AtlasHudPosY << ",\n";
     out << "  \"TempleHudScale\": "     << TempleHudScale << ",\n";
     out << "  \"TempleHudPosX\": "      << TempleHudPosX << ",\n";
     out << "  \"TempleHudPosY\": "      << TempleHudPosY << ",\n";
@@ -420,6 +431,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
         out << "  \"" << key << "\": [" << c.x << ", " << c.y << ", " << c.z << ", " << c.w << "]"
             << (comma ? ",\n" : "\n");
     };
+    out << "  \"AtlasWatch\": \"" << escapeJson(AtlasWatch) << "\",\n";
     out << "  \"TempleLink\": \"" << escapeJson(TempleLink) << "\",\n";
     out << "  \"VendorRegex\": \""      << escapeJson(VendorRegex) << "\",\n";
     out << "  \"GuideFile\": \""        << escapeJson(GuideFile) << "\",\n";
@@ -497,6 +509,8 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowStrongboxes    = readBool("ShowStrongboxes", ShowStrongboxes);
             ShowStrongboxNames = readBool("ShowStrongboxNames", ShowStrongboxNames);
             ShowStrongboxHud   = readBool("ShowStrongboxHud", ShowStrongboxHud);
+            ShowAtlasBookmarks = readBool("ShowAtlasBookmarks", ShowAtlasBookmarks);
+            AtlasDrag          = readBool("AtlasDrag", AtlasDrag);
             ShowTemplePlanner   = readBool("ShowTemplePlanner", ShowTemplePlanner);
             ShowTempleMap = readBool("ShowTempleMap", ShowTempleMap);
             TempleUseMedallions = readBool("TempleUseMedallions", TempleUseMedallions);
@@ -554,6 +568,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             };
             readString("VendorRegex", VendorRegex);
             readString("TempleLink", TempleLink);
+            readString("AtlasWatch", AtlasWatch);
             readString("GuideFile", GuideFile);
 
             auto readFloat = [&](const char* key, float lo, float hi, float& dst) {
@@ -671,6 +686,9 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readCount("TemplePoints", -1.0f, 200.0f, TemplePoints);
             readCount("TemplePointsTotal", 1.0f, 200.0f, TemplePointsTotal);
             readCount("TempleCalm", 0.0f, 100.0f, TempleCalm);
+            readFloat("AtlasHudScale", 0.6f, 2.5f, AtlasHudScale);
+            readFloat("AtlasHudPosX", 0.0f, 7680.0f, AtlasHudPosX);
+            readFloat("AtlasHudPosY", 0.0f, 4320.0f, AtlasHudPosY);
             readFloat("TempleHudScale", 0.6f, 2.5f, TempleHudScale);
             readFloat("ManaWindowSeconds", 1.0f, 15.0f, ManaWindowSeconds);
             readFloat("ManaWindowScale", 0.8f, 5.0f, ManaWindowScale);
