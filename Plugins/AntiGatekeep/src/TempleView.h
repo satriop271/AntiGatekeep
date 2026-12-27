@@ -459,6 +459,7 @@ inline void DrawCards(const Board& after, const Board& target, const Plan& plan,
     int number = 0;
     for (const auto& m : plan.Moves) {
         std::string goal;
+        if (m.Reason == Why::Bait && plan.Now < Phase::BuildSnake && plan.ArchitectReachable) goal = ": falls first when you kill the Architect";
         if (m.Reason == Why::Chain && target[m.Where].Tier > 1) goal = std::string(", to reach tier ") + TierText(target[m.Where].Tier) + (target[m.Where].Medal ? " with a medallion" : "");
         lines.push_back({ m.Where < 0 ? "-" : std::to_string(++number), m.Kind, NameWithTier(m.Kind, 1),
                           std::string(m.Kind == Room::Sacrifice && m.Where < 0 && m.Reason != Why::KeepSacrifice ? "leave: no spare room to give up" : WhyText(m.Reason)) + goal + (m.Medallion ? ", from your medallion" : "") + (m.Loop ? ", a loop for now" : ""), WhyColor(m.Reason), m.Where, m.Open });

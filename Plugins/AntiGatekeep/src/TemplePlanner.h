@@ -534,13 +534,12 @@ inline int RoomsLost(int rooms, int percent, int calm) {
 // How likely he lands on a tile when he is killed now, in percent: about 30% of the rooms go first,
 // then he takes one of the free spots at random. Tried out a few hundred times. `kept`: rooms that a
 // medallion keeps from falling.
-inline int ChanceToLand(const Board& board, int goal, int calm = 0, const std::vector<int>& kept = {}) {
+inline int ChanceToLand(const Board& board, int goal, int calm = 0, const std::vector<int>& kept = {}, int tries = 300) {
     const int lose = RoomsLost(RoomCount(board), kLostWithBoss, calm);
-    constexpr int kTries = 300;
     uint32_t seed = 2463534242u;                         // the same temple gives the same answer
     const auto pick = [&](size_t count) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return static_cast<size_t>(seed % count); };
     double sum = 0;
-    for (int t = 0; t < kTries; ++t) {
+    for (int t = 0; t < tries; ++t) {
         Board b = board;
         for (int lost = lose; lost > 0; --lost) {
             auto loose = LooseTiles(b);
@@ -551,7 +550,7 @@ inline int ChanceToLand(const Board& board, int goal, int calm = 0, const std::v
         const auto spots = ArchitectSpots(b);
         if (std::find(spots.begin(), spots.end(), goal) != spots.end()) sum += 1.0 / static_cast<double>(spots.size());
     }
-    return static_cast<int>(sum * 100.0 / kTries + 0.5);
+    return static_cast<int>(sum * 100.0 / tries + 0.5);
 }
 
 enum class Why : uint8_t {
@@ -721,6 +720,8 @@ public:
         std::vector<bool> used(cards.size(), false);
         for (size_t round = 0; round < cards.size(); ++round) {
             m_reachable = Reachable(m_board);
+            m_gain.fill(kNoWay);
+            m_chanceNow = -1;
             FindGroups();
             m_toArchitect = m_architect < 0 ? 0 : Nearest(m_architect);
             FindDetour();
@@ -785,6 +786,25 @@ private:
         return plan.Spare.empty() ? -1 : plan.Spare.front();
     }
 
+    // Before the Architect is killed, a spare room does most behind the end of a path that keeps him away
+    // from a tile, or behind other bait: it falls first. The tiles of the road and of the line stay free.
+    bool BaitsWell(Room room, int cell) const {
+        return m_moving && m_layout.Guide && m_architect >= 0 && m_reachable[m_architect] && room != Room::Sacrificial && room != Room::Spymaster &&
+               !m_road[cell] && !OfLine(m_want[cell]);
+    }
+
+    // By how much a room on the tile raises the chance that he lands on his. Worked out once per round.
+    int ChanceGain(int cell) const {
+        constexpr int kTries = 80;
+        if (m_gain[cell] == kNoWay) {
+            if (m_chanceNow < 0) m_chanceNow = ChanceToLand(m_board, m_goal, m_calm, m_locked, kTries);
+            Board with = m_board;
+            with[cell] = { Room::Path, 1 };
+            m_gain[cell] = (std::min)(ChanceToLand(with, m_goal, m_calm, m_locked, kTries) - m_chanceNow, kNoWay - 1);
+        }
+        return m_gain[cell];
+    }
+
     // The Architect's tile and its four sides stay clear: until he is there a tile would keep him away,
     // and after that it would join him and give the snake a second way in.
     bool KeepClear(int cell) const {
@@ -843,6 +863,10 @@ private:
             Distance(cell, m_architect) < m_toArchitect && OpensTowards(cell, card.Open, m_architect)) {
             why = Why::Reach;
             return 1400 + 30 - Distance(cell, m_architect);
+        }
+        if (room != Room::Path && !loop && BaitsWell(room, cell)) {
+            const int gain = ChanceGain(cell);
+            if (gain >= 0) { why = Why::Bait; return gain >= 2 ? 1100 + 5 * gain : 250 + gain; }
         }
         if (m_moving && !loop) {
             const int closes = Closes(cell);
@@ -1473,6 +1497,8 @@ private:
     int                      m_avoid = -1;               // a room that must not be joined yet
     int                      m_calm = 0;
     std::vector<int>         m_locked;
+    mutable std::array<int, kCells> m_gain{};            // see ChanceGain
+    mutable int              m_chanceNow = -1;
     int                      m_architect = -1;
     int                      m_toArchitect = 0;
     bool                     m_moving = true;
