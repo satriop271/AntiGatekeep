@@ -182,16 +182,16 @@ inline std::string PhaseText(const Plan& plan) {
 }
 
 // One line of advice below the heading.
-// Waiting for a better chance took longer than this in simulated temples.
-inline constexpr int kWorthATry = 8;
+// In simulated temples he got to his tile soonest when he was killed from about this chance on.
+inline constexpr int kWorthATry = 30;
 inline constexpr int kLikely = 50;
 
 inline std::string AdviceText(const Plan& plan) {
     if (plan.LockChance > 0) return "Don't kill him yet. Lock the room marked Protect with Juatalotli's Medallion first, then kill him.";
     switch (plan.Now) {
         case Phase::KillArchitect:
-            if (plan.ArchitectReachable && plan.Chance < kLikely) {
-                return "Rooms fall before he moves, which can open other tiles for him. Add spare rooms first, or take the chance.";
+            if (plan.ArchitectReachable && plan.Chance < kWorthATry) {
+                return "Rooms fall before he moves, which can open other tiles for him. Add spare rooms first.";
             }
             return plan.ArchitectReachable ? "Kill him now. If he lands somewhere else, try again."
                                            : "Build a way to him, then kill him.";
@@ -205,6 +205,7 @@ inline std::string AdviceText(const Plan& plan) {
                                            : "The red tile can't fall: the way to the Architect goes over it. Put paths on the dashed orange tiles, then it can.";
             }
             if (!plan.MustFall.empty()) return "Don't kill him yet. The red crossed tiles have to fall first.";
+            if (!plan.ArchitectReachable) return "Build a way to the Architect, and fill the small orange tiles, with rooms or paths: he could still move there.";
             return plan.Chance >= kWorthATry
                 ? "Killing him is worth a try now. Filling more of the small orange tiles first makes it likelier."
                 : "Don't kill him yet. Fill the small orange tiles first, with rooms or paths: he could still move there.";
