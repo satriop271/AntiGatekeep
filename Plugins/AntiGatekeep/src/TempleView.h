@@ -184,8 +184,9 @@ inline std::string PhaseText(const Plan& plan) {
 
 // One line of advice below the heading.
 // In simulated temples he got to his tile soonest when he was killed from about this chance on.
-inline constexpr int kWorthATry = 30;
-inline constexpr int kLikely = 50;
+// Half the kills leave him where he is, so 50% is the most there is.
+inline constexpr int kWorthATry = 15;
+inline constexpr int kLikely = 25;
 
 inline std::string AdviceText(const Plan& plan) {
     if (plan.LockChance > 0) return "Don't kill him yet. Lock the room marked Protect with Juatalotli's Medallion first, then kill him.";
@@ -194,17 +195,18 @@ inline std::string AdviceText(const Plan& plan) {
             if (plan.ArchitectReachable && plan.Chance < kWorthATry) {
                 return "Rooms fall before he moves, which can open other tiles for him. Add spare rooms first.";
             }
-            return plan.ArchitectReachable ? "Kill him now. If he lands somewhere else, try again."
+            return plan.ArchitectReachable ? "Kill him now. If he stays or lands somewhere else, repair what fell and try again."
                                            : "Build a way to him, then kill him.";
         case Phase::MoveArchitect:
-            if (!Temple::ArchitectFits(plan.Goal)) return "He can never stand on the purple tile: only on rows 2 to 4 from Atziri, and not on the edge. Change your layout.";
-            if (std::abs(Temple::Col(plan.Goal) - Temple::Col(plan.Architect)) + std::abs(Temple::Row(plan.Goal) - Temple::Row(plan.Architect)) == 1) {
+            if (!Temple::ArchitectFits(plan.Goal)) return "He can never stand on the purple tile: only on the four rows nearest to Atziri. Change your layout.";
+            if (Temple::Near(plan.Goal, plan.Architect)) {
                 return "He stands beside the purple tile and can't step onto it. Kill him once, so that he moves away first.";
             }
             if (plan.Held) {
                 return plan.Around.empty() ? "The red tile can't fall: the way to the Architect goes over it, and there is no way around. Kill him: once he moves away, it can fall."
                                            : "The red tile can't fall: the way to the Architect goes over it. Put paths on the dashed orange tiles, then it can.";
             }
+            if (!plan.Around.empty()) return "Don't kill him yet. The red tile only falls once the paths behind it have another way: put paths on the dashed orange tiles.";
             if (!plan.MustFall.empty()) return "Don't kill him yet. The red crossed tiles have to fall first.";
             if (!plan.ArchitectReachable) return "Build a way to the Architect, and fill the small orange tiles, with rooms or paths: he could still move there.";
             return plan.Chance >= kWorthATry
@@ -552,7 +554,7 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
     if (PointedAt()) pointed = !plan.Around.empty() ? plan.AroundAt : !plan.MustFall.empty() ? plan.MustFall : plan.OpenSpots;
     const ImVec4 grey(0.65f, 0.65f, 0.70f, 1.f);
     if (plan.Goal >= 0 && (plan.Now == Phase::MoveArchitect || plan.Now == Phase::KillArchitect)) {
-        ImGui::TextColored(plan.Chance >= kLikely ? WhyColor(Why::Chain) : grey, "If you kill him now: about %d%% to land on purple", plan.Chance);
+        ImGui::TextColored(plan.Chance >= kLikely ? WhyColor(Why::Chain) : grey, "If you kill him now: about %d%% to land on purple, %d%% to stay", plan.Chance, Temple::kStays);
         if (PointedAt()) pointed = { plan.Goal };
         if (!plan.Locked.empty()) {
             ImGui::TextColored(kShield, "That counts your lock on the room marked Locked");

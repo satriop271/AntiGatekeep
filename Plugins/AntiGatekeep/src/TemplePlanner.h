@@ -90,6 +90,12 @@ inline std::vector<int> Neighbours(int cell) {
     return out;
 }
 
+// The same tile, or one of the eight around it.
+constexpr bool Near(int a, int b) {
+    const int cols = Col(a) - Col(b), rows = Row(a) - Row(b);
+    return cols >= -1 && cols <= 1 && rows >= -1 && rows <= 1;
+}
+
 // The sides a tile is open to, seen from Atziri's end: left is column A, top is row 1. A path is open
 // only where its picture is; a room opens towards whatever fits it.
 using Sides = uint8_t;
@@ -461,20 +467,24 @@ inline int FindArchitect(const Board& board) {
     return -1;
 }
 
-// The tiles he can ever stand on: not on the edge, and at most 4 rows from Atziri, whose chamber is
-// just outside the grid beyond row 1.
-constexpr bool ArchitectFits(int cell) {
-    return Col(cell) > 0 && Col(cell) < kSize - 1 && Row(cell) > 0 && Row(cell) < 4;
-}
+// Where he moves, per D1REST's guide (youtube hi8ETzXWNEQ, 22:12 to 24:44); the game doesn't say.
 
-// The tiles he could move to: nothing on them and nothing on their four sides. Where he stands now
-// counts as taken too, corners don't matter.
+// The tiles he can ever stand on: the four rows nearest to Atziri, the edge included.
+constexpr bool ArchitectFits(int cell) { return Row(cell) < 4; }
+
+// Half the time he stays where he is, whatever the temple looks like. In percent.
+inline constexpr int kStays = 50;
+
+// The tiles he could move to: nothing on them nor on the eight tiles around. Where he stands now
+// counts as taken too.
 inline std::vector<int> ArchitectSpots(const Board& board) {
     std::vector<int> out;
     for (int c = 0; c < kCells; ++c) {
         if (!ArchitectFits(c) || board[c].Kind != Room::Empty) continue;
-        const auto around = Neighbours(c);
-        if (std::all_of(around.begin(), around.end(), [&](int n) { return board[n].Kind == Room::Empty; })) out.push_back(c);
+        bool clear = true;
+        for (int row = (std::max)(0, Row(c) - 1); row <= (std::min)(kSize - 1, Row(c) + 1); ++row)
+            for (int col = (std::max)(0, Col(c) - 1); col <= (std::min)(kSize - 1, Col(c) + 1); ++col) clear &= board[At(col, row)].Kind == Room::Empty;
+        if (clear) out.push_back(c);
     }
     return out;
 }
@@ -532,7 +542,7 @@ inline int RoomsLost(int rooms, int percent, int calm) {
 }
 
 // How likely he lands on a tile when he is killed now, in percent: about 30% of the rooms go first,
-// then he takes one of the free spots at random. Tried out a few hundred times. `kept`: rooms that a
+// then he stays or takes one of the free spots at random. Tried out a few hundred times. `kept`: rooms that a
 // medallion keeps from falling.
 inline int ChanceToLand(const Board& board, int goal, int calm = 0, const std::vector<int>& kept = {}, int tries = 300) {
     const int lose = RoomsLost(RoomCount(board), kLostWithBoss, calm);
@@ -550,7 +560,7 @@ inline int ChanceToLand(const Board& board, int goal, int calm = 0, const std::v
         const auto spots = ArchitectSpots(b);
         if (std::find(spots.begin(), spots.end(), goal) != spots.end()) sum += 1.0 / static_cast<double>(spots.size());
     }
-    return static_cast<int>(sum * 100.0 / tries + 0.5);
+    return static_cast<int>(sum * (100 - kStays) / tries + 0.5);
 }
 
 enum class Why : uint8_t {
@@ -722,6 +732,7 @@ public:
             m_reachable = Reachable(m_board);
             m_gain.fill(kNoWay);
             m_chanceNow = -1;
+            m_lasting = m_moving && !m_layout.Rush ? Reachable(WithoutBlockers()) : m_reachable;
             FindGroups();
             m_toArchitect = m_architect < 0 ? 0 : Nearest(m_architect);
             FindDetour();
@@ -805,12 +816,12 @@ private:
         return m_gain[cell];
     }
 
-    // The Architect's tile and its four sides stay clear: until he is there a tile would keep him away,
-    // and after that it would join him and give the snake a second way in.
+    // Until the Architect is on his tile, one on it or around it would keep him away. After that, one on
+    // its four sides would join him and give the snake a second way in.
     bool KeepClear(int cell) const {
         if (m_layout.Rush) return m_avoid >= 0 && Distance(cell, m_avoid) <= 1;
         if (m_goal < 0) return false;
-        return Distance(cell, m_goal) <= 1;
+        return m_moving ? Near(cell, m_goal) : Distance(cell, m_goal) <= 1;
     }
 
     int Score(const Card& card, int cell, Why& why) const {
@@ -818,6 +829,8 @@ private:
         if (room == Room::Royal && m_layout.Rush && cell == RoyalSpot()) { why = Why::RoyalSpot; return 5000; }
         if (room == Room::Empty || room == Room::Unknown || room == Room::Architect || room == Room::Restricted || room == Room::Sacrifice || room == Room::Royal) return 0;
         if (!CanPlace(m_board, m_reachable, card, cell)) return 0;
+        // Behind a tile that has to go it would keep that one there, since only loose ends fall.
+        if (m_moving && !CanPlace(m_board, m_lasting, card, cell)) return 0;
         const bool loop = MakesLoop(card, cell);
 
         if (m_want[cell] != Room::Empty && SameRoom(room, m_want[cell]) && Leads(room, card.Open, m_order[cell]) && !(m_moving && KeepClear(cell))) {
@@ -1054,7 +1067,7 @@ private:
     // The board without the tiles that have to go before the Architect can come.
     Board WithoutBlockers() const {
         Board b = m_board;
-        for (const int c : Neighbours(m_goal)) if (c != m_architect) b[c] = {};
+        for (int c = 0; c < kCells; ++c) if (Near(c, m_goal) && c != m_architect && c != kEntrance) b[c] = {};
         if (m_architect != m_goal) b[m_goal] = {};
         return b;
     }
@@ -1064,13 +1077,22 @@ private:
         return m_moving && m_architect >= 0 && m_reachable[m_architect] && !Reachable(WithoutBlockers())[m_architect];
     }
 
-    // The way past such tiles: from what is joined without them to what leads on to the Architect.
+    // The way past such tiles: from what is joined without them to what leads on to the Architect. The same
+    // goes for a longer piece behind them, which would have to fall one by one before they do.
     bool FindWayAround() {
-        if (!IsHeld()) return false;
+        constexpr size_t kPiece = 3;
+        if (!m_moving) return false;
         const Board b = WithoutBlockers();
-        std::vector<int> beyond{ m_architect };
+        std::vector<int> beyond;
+        if (IsHeld()) {
+            beyond.push_back(m_architect);
+        } else {
+            const auto lasting = Reachable(b);
+            for (int c = 0; c < kCells; ++c) if (m_reachable[c] && !lasting[c] && b[c].Kind != Room::Empty) beyond.push_back(c);
+            if (beyond.size() < kPiece) return false;
+        }
         std::array<bool, kCells> seen{};
-        seen[m_architect] = true;
+        for (const int c : beyond) seen[c] = true;
         for (size_t i = 0; i < beyond.size(); ++i) {
             for (const int n : Neighbours(beyond[i])) {
                 if (seen[n] || !Joined(b, beyond[i], n)) continue;
@@ -1356,7 +1378,7 @@ private:
 
     // On the only way to the Architect that will be left once the tiles in the way are gone.
     bool HoldsArchitect(int cell) const {
-        if (!m_moving || m_architect < 0 || Distance(cell, m_goal) <= 1) return false;
+        if (!m_moving || m_architect < 0 || Near(cell, m_goal)) return false;
         Board b = WithoutBlockers();
         if (!Reachable(b)[m_architect]) return false;
         b[cell] = {};
@@ -1367,7 +1389,7 @@ private:
         m_reachable = Reachable(m_board);
         m_toArchitect = m_architect < 0 ? 0 : Nearest(m_architect);
         FindDetour();
-        const auto inTheWay = [&](int c) { return m_moving ? Distance(c, m_goal) <= 1 : m_want[c] != Room::Empty || KeepClear(c); };
+        const auto inTheWay = [&](int c) { return m_moving ? Near(c, m_goal) : m_want[c] != Room::Empty || KeepClear(c); };
         for (int c = 0; c < kCells; ++c) {
             if (!Loose(c)) continue;
             // The road's end, and the way to the Architect as far as it goes.
@@ -1400,7 +1422,7 @@ private:
     // The rooms that keep the Architect's other spots closed when they can't fall. A medallion is only
     // worth it for a good chance.
     void FindLocks(Plan& plan, int medallions) const {
-        constexpr int kGain = 15, kGood = 50, kSure = 95;
+        constexpr int kGain = 8, kGood = 25, kSure = 47;
         if (!plan.ArchitectReachable || !plan.MustFall.empty()) return;
         std::vector<int> locks = m_locked;
         int chance = plan.Chance;
@@ -1449,7 +1471,7 @@ private:
             const Room kind = m_board[c].Kind;
             if (kind == Room::Empty || kind == Room::Architect || c == kEntrance) continue;
             if (InPlace(c)) continue;
-            if (m_moving ? Distance(c, m_goal) <= 1 : (m_want[c] != Room::Empty || KeepClear(c))) plan.MustFall.push_back(c);
+            if (m_moving ? Near(c, m_goal) : (m_want[c] != Room::Empty || KeepClear(c))) plan.MustFall.push_back(c);
             if (m_reachable[c]) ++plan.BaitCount;
         }
         if (plan.Architect < 0) return;
@@ -1489,6 +1511,7 @@ private:
     std::array<int, kCells>  m_order{};
     std::array<bool, kCells> m_road{};
     std::array<bool, kCells> m_reachable{};
+    std::array<bool, kCells> m_lasting{};                // reachable once the tiles in the Architect's way are gone
     std::array<int, kCells>  m_detour{};
     int                      m_detourStart = kNoWay;
     std::array<bool, kCells> m_detourFrom{};             // what the detour can start from
