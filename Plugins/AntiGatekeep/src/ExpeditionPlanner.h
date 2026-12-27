@@ -91,7 +91,7 @@ struct Node {
     uint64_t    Own = 0;           // runes it has itself: carried to it, they add nothing
     uint64_t    Carries = 0;       // glowing runes it passes on to later explosives
     float       Blast = 0.f;       // goes off when an explosive reaches it, and unearths what is this near
-    bool        Grows = false;     // and makes the explosives after that one larger, as an Oil Derrick does
+    bool        Grows = false;     // and makes the explosive that reaches it larger, as an Oil Derrick does
     uint64_t    EntityId = 0;
     std::string Label;
     std::vector<Option> Options;   // to choose from; without any, the fields above are the only one
@@ -128,12 +128,15 @@ struct Bomb {
     std::vector<size_t> Hits;            // rows of Input::Nodes
 };
 
-// Each Oil Derrick set off makes the later explosives larger. The game adds 8 to a base of 37 in Grand
-// Expeditions, the only ones that have them.
+// An explosive is larger by each Oil Derrick in its normal reach; the next one is as large as ever. The
+// game adds 8 to a base of 30 where they stand.
 inline constexpr int   kMaxGrown = 3;   // more are not planned with
-inline constexpr float kGrowth = 8.f / 37.f;
-inline float GrownRadius(float radius, int derricks) {
-    return radius * (1.f + kGrowth * static_cast<float>((std::min)(derricks, kMaxGrown)));
+inline constexpr float kGrowth = 8.f / 30.f;
+inline float GrownRadius(const std::vector<Node>& nodes, float x, float y, float radius, float reach) {
+    const auto derricks = std::count_if(nodes.begin(), nodes.end(), [&](const Node& n) {
+        return n.Grows && std::hypot(n.X - x, n.Y - y) <= reach;
+    });
+    return radius * (1.f + kGrowth * static_cast<float>((std::min)(static_cast<int>(derricks), kMaxGrown)));
 }
 
 // What the explosives of a chain catch, one after the other.
@@ -145,10 +148,9 @@ struct Caught {
 inline std::vector<Caught> FollowChain(const std::vector<Node>& nodes, const std::vector<std::pair<float, float>>& placed, float radius) {
     std::vector<Caught> chain;
     std::vector<bool> hit(nodes.size());
-    int derricks = 0;
     for (const auto& [x, y] : placed) {
         Caught c;
-        c.Radius = GrownRadius(radius, derricks);
+        c.Radius = GrownRadius(nodes, x, y, radius, radius);
         const auto take = [&](float atX, float atY, float reach, bool exploding) {
             const size_t first = c.Rows.size();
             for (size_t i = 0; i < nodes.size(); ++i) {
@@ -162,7 +164,6 @@ inline std::vector<Caught> FollowChain(const std::vector<Node>& nodes, const std
         const size_t direct = c.Rows.size();
         for (size_t k = 0; k < direct; ++k) {
             const Node& n = nodes[c.Rows[k]];
-            derricks += n.Grows;
             if (n.Blast > 0.f) take(n.X, n.Y, n.Blast, false);   // they do not set each other off
         }
         chain.push_back(std::move(c));
@@ -294,8 +295,6 @@ public:
         if (m_in.Last >= static_cast<int>(m_in.Nodes.size()) || (m_in.Last >= 0 && start.Hit[m_in.Last])) m_in.Last = -1;
         FindHenges(start);
         BuildPoints(start);
-        m_wide.clear();
-        if (m_growers.any()) m_wide.resize(m_points.size() * kMaxGrown);
         LinkPoints();
         m_start = start;
         m_pass = 0;
@@ -359,14 +358,7 @@ private:
         int      Arena = -1;
         int      Point = -1;
         int      Choice = 0;
-        int      Grown = 0;   // Oil Derricks set off, which make the next explosive larger
         Cover    Hit;
-    };
-    struct Reach {
-        bool                  Known = false;
-        bool                  Barred = false;   // it would touch what no blast may
-        Cover                 Covers;
-        std::vector<uint16_t> Hits;
     };
     struct Link { int Point = -1; int Parent = -1; int Choice = 0; };
     // What each target brings a route, by how much the runes it passes on count in the choice of its
@@ -375,18 +367,12 @@ private:
     static constexpr size_t kChoices = std::size(kCarryCounts);
     struct Worth { float Gain = 0.f; uint64_t Carries = 0; };
 
-    // For the choice between routes: what a derrick set off early adds to each explosive after it, as a
-    // share of what one has brought so far.
-    static constexpr float kGrownWorth = 0.10f;
-
     // What each target that explodes itself catches.
     void FindBlasts() {
         m_blasts.clear();
-        m_growers.reset();
         Cover all;
         for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
             if (m_in.Nodes[i].Blast > 0.f) all.set(i);
-            if (m_in.Nodes[i].Grows) m_growers.set(i);
         }
         if (all.none()) return;
         for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
@@ -402,14 +388,11 @@ private:
                 s.Hit.set(i);
             }
         }
-        s.Grown = Grown(s.Hit);
     }
 
-    int Grown(const Cover& hit) const { return m_growers.none() ? 0 : (std::min)(kMaxGrown, static_cast<int>((hit & m_growers).count())); }
-
     // Placed a little off, or measured a little short, the blast must still miss some targets.
-    bool TouchesNever(float x, float y, float radius) const {
-        const float clear = radius + m_in.Margin;
+    bool TouchesNever(float x, float y) const {
+        const float clear = GrownRadius(m_in.Nodes, x, y, m_in.BlastRadius, m_in.BlastRadius + m_in.Margin) + m_in.Margin;
         const auto never = [&](const Cover& cover) {
             for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
                 if (cover[i] && m_in.Nodes[i].Never) return true;
@@ -424,28 +407,12 @@ private:
         });
     }
 
-    // What an explosive at a point catches after so many derricks. Worked out when first asked for.
-    const Reach& Wide(size_t point, int grown) {
-        Reach& r = m_wide[point * kMaxGrown + static_cast<size_t>(grown) - 1];
-        if (r.Known) return r;
-        const Point& p = m_points[point];
-        const float radius = GrownRadius(m_in.BlastRadius, grown);
-        r.Known = true;
-        r.Barred = TouchesNever(p.X, p.Y, radius);
-        r.Covers = CoverAt(p.X, p.Y, (std::max)(1.f, radius - m_in.Margin));
-        for (size_t i = 0; i < m_in.Nodes.size(); ++i) {
-            if (r.Covers[i]) r.Hits.push_back(static_cast<uint16_t>(i));
-        }
-        return r;
-    }
-    const Cover& CoversOf(size_t point, int grown) { return grown ? Wide(point, grown).Covers : m_points[point].Covers; }
-    const std::vector<uint16_t>& HitsOf(size_t point, int grown) { return grown ? Wide(point, grown).Hits : m_points[point].Hits; }
-
     float PlannedRadius() const { return (std::max)(1.f, m_in.BlastRadius - m_in.Margin); }
 
-    // With what the targets it sets off catch in turn.
-    Cover CoverAt(float x, float y, float radius) const {
-        Cover c = DirectCover(x, y, radius);
+    // What an explosive there catches, with what the targets it sets off catch in turn.
+    Cover CoverAt(float x, float y) const {
+        const float radius = GrownRadius(m_in.Nodes, x, y, m_in.BlastRadius, PlannedRadius());
+        Cover c = DirectCover(x, y, (std::max)(1.f, radius - m_in.Margin));
         const Cover direct = c;
         for (const OwnBlast& b : m_blasts) {
             if (direct[b.Row]) c |= b.Covers;
@@ -465,8 +432,8 @@ private:
 
     void AddPoint(float x, float y, std::unordered_map<uint64_t, std::vector<int>>& cells) {
         if (m_in.CanPlace && !m_in.CanPlace(x, y)) return;
-        const Cover covers = CoverAt(x, y, PlannedRadius());
-        if (TouchesNever(x, y, m_in.BlastRadius)) return;
+        const Cover covers = CoverAt(x, y);
+        if (TouchesNever(x, y)) return;
         // Nor may it catch the Henges' Remnant by accident, which would end the slots: with more room,
         // as explosives placed by hand land well beside their point.
         if (!m_henges.empty() && m_in.HengeRemnant >= 0 && !covers[m_in.HengeRemnant]) {
@@ -767,8 +734,7 @@ private:
             const float d2 = dx * dx + dy * dy;
             if (d2 > place * place || d2 < 1.f) continue;
             if (!links && m_in.CanLink && !m_in.CanLink(s.X, s.Y, p.X, p.Y)) continue;
-            if (s.Grown && Wide(i, s.Grown).Barred) continue;
-            const float gain = Gain(s, HitsOf(i, s.Grown), 0, nullptr);
+            const float gain = Gain(s, m_points[i].Hits, 0, nullptr);
             // An empty step is only worth a long way.
             if (gain <= 0.f && !henges && d2 < place * place * 0.36f) continue;
             m_moves.push_back({ gain, static_cast<int>(i) });
@@ -779,7 +745,7 @@ private:
             for (auto& move : m_moves) {
                 const Point& p = m_points[move.second];
                 move.first += kPulls[m_pass] * p.Around;
-                const Cover& covers = CoversOf(static_cast<size_t>(move.second), s.Grown);
+                const Cover& covers = p.Covers;
                 if (henges && (m_in.HengeRemnant < 0 || !covers[m_in.HengeRemnant])) {
                     move.first += HengesAheadOf(s.Hit | covers, move.second, stepsLeft);
                 }
@@ -794,7 +760,7 @@ private:
             uint64_t runes[kChoices];
             for (size_t choice = 0; choice < kChoices; ++choice) {
                 runes[choice] = s.Runes;
-                scores[choice] = s.Score + Gain(s, HitsOf(static_cast<size_t>(m_moves[k].second), s.Grown), choice, &runes[choice]);
+                scores[choice] = s.Score + Gain(s, p.Hits, choice, &runes[choice]);
                 // Not worth a route of its own when another choice gives as much of both.
                 bool same = false;
                 for (size_t c = 0; c < choice; ++c) same = same || (scores[c] >= scores[choice] && (runes[c] | runes[choice]) == runes[c]);
@@ -812,15 +778,10 @@ private:
         n.Y = p.Y;
         n.Point = point;
         n.Choice = choice;
-        n.Hit |= CoversOf(static_cast<size_t>(point), s.Grown);
-        n.Grown = Grown(n.Hit);
+        n.Hit |= p.Covers;
         // A hair for shorter routes among equals.
         n.Rank = n.Score + Pull(n, stepsLeft) - 0.0005f * std::hypot(p.X - s.X, p.Y - s.Y);
         if (HengesOpen(n)) n.Rank += HengesAheadOf(n.Hit, point, stepsLeft);
-        if (n.Grown && !m_picks) {
-            const float each = std::clamp(n.Score / static_cast<float>(m_depth + 1), 0.f, 150.f);
-            n.Rank += kGrownWorth * static_cast<float>(n.Grown * stepsLeft) * each;
-        }
         // With picks a route ends where no further one can be reached.
         if (m_picks) {
             const uint32_t open = ((1u << m_henges.size()) - 1u) & ~HengesIn(n.Hit);
@@ -889,11 +850,12 @@ private:
         TakePlaced(s);
         for (const Link& link : route) {
             const Point& p = m_points[link.Point];
-            const auto& hits = HitsOf(static_cast<size_t>(link.Point), s.Grown);
+            const auto& hits = p.Hits;
             Bomb b;
             b.X = p.X;
             b.Y = p.Y;
-            b.Radius = GrownRadius(m_in.BlastRadius, s.Grown);
+            b.Radius = GrownRadius(m_in.Nodes, p.X, p.Y, m_in.BlastRadius, m_in.BlastRadius);
+            b.HitsDerrick = b.Radius > m_in.BlastRadius;
             uint64_t runes = s.Runes;
             Weigh(s, CarriedWeight(s.Runes), static_cast<size_t>(link.Choice));
             b.Gain = Gain(s, hits, static_cast<size_t>(link.Choice), &runes);
@@ -907,7 +869,6 @@ private:
                 b.Hits.push_back(i);
                 if (n.Type == Kind::Remnant) b.HitsRemnant = true;
                 if (n.Type == Kind::Henge) b.HitsHenge = true;
-                if (n.Grows) b.HitsDerrick = true;
             }
             if (hits.empty()) {
                 for (const Node& n : m_in.Nodes) {
@@ -915,8 +876,7 @@ private:
                     if (d < nearest) { nearest = d; b.Z = n.Z; }
                 }
             }
-            s.Hit |= CoversOf(static_cast<size_t>(link.Point), s.Grown);
-            s.Grown = Grown(s.Hit);
+            s.Hit |= p.Covers;
             s.Runes = runes;
             m_result.Bombs.push_back(std::move(b));
         }
@@ -927,8 +887,6 @@ private:
     std::vector<Point> m_points;
     struct OwnBlast { size_t Row = 0; Cover Covers; Cover Widest; };   // planned with, and at the most
     std::vector<OwnBlast> m_blasts;
-    Cover                 m_growers;
-    std::vector<Reach>    m_wide;         // of each point, by the derricks set off before it; empty without any
     std::vector<Link>  m_arena;
     std::vector<State> m_beam;
     std::vector<State> m_next;

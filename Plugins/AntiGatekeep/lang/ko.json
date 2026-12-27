@@ -212,7 +212,7 @@
   "settings_exp_map_circles": "Blast circles",
   "sec_exp_ring_colors": "Ring colors",
   "legend_exp_henge": "룬의 헨지 (Moor of Fallen Skies)",
-  "legend_exp_derrick": "Oil Derrick: 폭파하면 이후 폭발물이 커짐",
+  "legend_exp_derrick": "Oil Derrick: 폭파하며 이 폭발물만 커짐",
   "legend_exp_golden": "Remnant with a new golden rune",
   "legend_exp_remnant": "Remnant without a new golden rune",
   "legend_exp_other": "Chests, monsters and other targets only"
