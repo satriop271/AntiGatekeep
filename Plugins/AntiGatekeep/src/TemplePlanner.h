@@ -1427,11 +1427,13 @@ private:
         if (plan.Protect.size() > static_cast<size_t>(medallions)) plan.Protect.resize(static_cast<size_t>(medallions));
     }
 
-    // The end of the way nearest to Atziri, if it hangs loose when a boss is killed.
+    // The end of the way nearest to Atziri, if it hangs loose once a boss is dead and the chamber gone.
     void ProtectEnd(Plan& plan) const {
+        Board b = m_board;
+        if (const int royal = FindRoom(b, Room::Royal); royal >= 0 && m_reachable[royal]) b[royal] = {};
         int end = -1;
-        for (int c = 0; c < kCells; ++c) {
-            if (m_reachable[c] && m_board[c].Kind == Room::Path && Loose(c) && (end < 0 || Distance(c, kDoor) < Distance(end, kDoor))) end = c;
+        for (const int c : LooseTiles(b)) {
+            if (Row(c) < 4 && m_reachable[c] && (c == kDoor || b[c].Kind == Room::Path) && (end < 0 || Distance(c, kDoor) < Distance(end, kDoor))) end = c;
         }
         if (end >= 0) plan.Protect.push_back(end);
     }
