@@ -86,8 +86,8 @@ struct ZonePathSettings {
     bool  AtlasDrag            = true;    // move the atlas when a clicked map is off the screen
     std::string AtlasWatch     = "Moor;Fallen Skies";   // parts of map names, ; between them
     float AtlasHudScale        = 1.0f;
-    float AtlasHudPosX         = 40.f;
-    float AtlasHudPosY         = 260.f;
+    float AtlasHudPosX         = 4.f;
+    float AtlasHudPosY         = 520.f;
     float TempleHudScale       = 1.0f;
     float TempleHudPosX        = 1290.f;
     float TempleHudPosY        = 90.f;

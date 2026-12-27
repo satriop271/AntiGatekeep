@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.0
+
+**New**
+- Atlas bookmarks: while the atlas is open, a list shows the maps you look for that you have not completed. Once seen, a map stays listed until you complete it, also when the atlas hides it. Each row shows how far away the map is, and maps on the screen get a numbered ring.
+- Click a row to bring the mouse to the map. If it is off the screen, the plugin holds the left mouse button and drags the atlas until the map is in view. Moving the mouse, Esc or the right button stops it.
+- An "Atlas" tab on the plugin's page: which maps to look for (type a part of the name, or pick from your atlas), dragging on or off, window size, and a button to forget all remembered maps. It starts with "Moor" and "Fallen Skies".
+
+**Good to know**
+- Bookmarks are kept for each character.
+
 ## 1.8.0
 
 **New**
