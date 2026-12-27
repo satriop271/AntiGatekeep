@@ -581,6 +581,7 @@ enum class Why : uint8_t {
     Sacrifice,      // the room to give up for the Sacrifice Room card
     KeepSacrifice,  // the second Sacrifice Room card, which has its own moment
     Later,          // a room of the snake whose turn comes after the line along the edge
+    AfterRoad,      // a piece of that line, which starts at the top once the road is there
 };
 
 struct Move {
@@ -659,6 +660,7 @@ struct Plan {
     int               Goal = -1;    // where he has to stand, -1: anywhere
     bool              Guide = true; // the guide's snake, not a layout of the user's
     bool              ArchitectReachable = false;
+    bool              OnRoad = false;   // the Architect stands on the road and there is no way past him
     std::vector<int>  OpenSpots;    // free spots of his besides F4, after the moves
     int               Chance = 0;   // percent, that he lands on his tile when he is killed after the moves
     std::vector<int>  MustFall;     // tiles that have to go before he can stand on F4, or before the snake fits
@@ -733,6 +735,7 @@ public:
             m_gain.fill(kNoWay);
             m_chanceNow = -1;
             m_lasting = m_moving && !m_layout.Rush ? Reachable(WithoutBlockers()) : m_reachable;
+            m_overPaths = OverPaths();
             FindGroups();
             m_toArchitect = m_architect < 0 ? 0 : Nearest(m_architect);
             FindDetour();
@@ -832,10 +835,11 @@ private:
         // Behind a tile that has to go it would keep that one there, since only loose ends fall.
         if (m_moving && !CanPlace(m_board, m_lasting, card, cell)) return 0;
         const bool loop = MakesLoop(card, cell);
+        const bool plain = room != Room::Path || OnPaths(card, cell);
 
         if (m_want[cell] != Room::Empty && SameRoom(room, m_want[cell]) && Leads(room, card.Open, m_order[cell]) && !(m_moving && KeepClear(cell))) {
             const int at = m_order[cell];
-            if (room != Room::Path && !InTurn(at)) return 0;
+            if (room != Room::Path && (!InTurn(at) || (OfLine(room) && !FromTop(at)))) return 0;
             why = Why::Chain;
             // Next to a piece of the chain that stands already, it makes that piece longer.
             const bool grows = ParentStands(at) || AnyChild(at, [&](int child) { return Stands(child); });
@@ -886,6 +890,7 @@ private:
             const int gain = ChanceGain(cell);
             if (gain >= 0) { why = Why::Bait; return gain >= 2 ? 1100 + 5 * gain : 250 + gain; }
         }
+        if (!plain) return 0;
         if (m_moving && !loop) {
             const int closes = Closes(cell);
             const bool rare = room == Room::Sacrificial || (room == Room::Spymaster);
@@ -964,6 +969,21 @@ private:
         }
     }
 
+    // Whether a path there joins one that leads to the entrance over paths alone. A spare one behind a room
+    // looks cut off beside the main way, which it doesn't join.
+    bool OnPaths(const Card& card, int cell) const {
+        for (const int n : Neighbours(cell)) {
+            if (m_overPaths[n] && (card.Open & SideTo(cell, n)) && (m_board[n].Open & SideTo(n, cell))) return true;
+        }
+        return false;
+    }
+
+    std::array<bool, kCells> OverPaths() const {
+        Board b = m_board;
+        for (auto& tile : b) if (tile.Kind != Room::Path) tile = {};
+        return Reachable(b);
+    }
+
     // Whether a card would join two tiles there that hang together already. Every room of a loop can fall,
     // since the rest stays joined the other way around, so a loop unlocks the snake.
     bool MakesLoop(const Card& card, int cell) const {
@@ -1000,6 +1020,10 @@ private:
         m_detourWhy = Why::Road;
         m_route.fill(false);
         if (m_layout.Rush) { FindRush(); return; }
+        if (BlocksRoad() && !m_reachable[m_architect]) {
+            if (DetourTo({ m_architect }, true, m_reachable)) m_detourWhy = Why::Reach;
+            return;
+        }
         if (FindWayAround()) { m_detourWhy = Why::Around; return; }
         if (m_layout.Guide && !(LineWaits() >= 0 && RoadBlocked())) return;       // the guide has its road
         for (int i = 0; i < static_cast<int>(m_chain.size()); ++i) {
@@ -1098,6 +1122,7 @@ private:
             for (int c = 0; c < kCells; ++c) if (m_reachable[c] && !lasting[c] && b[c].Kind != Room::Empty) beyond.push_back(c);
             if (beyond.size() < kPiece) return false;
         }
+        const bool held = beyond.size() == 1 && beyond.front() == m_architect;
         std::array<bool, kCells> seen{};
         for (const int c : beyond) seen[c] = true;
         for (size_t i = 0; i < beyond.size(); ++i) {
@@ -1107,7 +1132,13 @@ private:
                 beyond.push_back(n);
             }
         }
-        return DetourTo(beyond, true, Reachable(b));
+        if (!DetourTo(beyond, true, Reachable(b))) return false;
+        // A long way costs more than building that piece anew.
+        constexpr int kLongest = 6;
+        if (held || m_detourStart <= kLongest) return true;
+        m_detour.fill(kNoWay);
+        m_detourStart = kNoWay;
+        return false;
     }
 
     bool OnDetour(int cell, Sides open) const {
@@ -1204,6 +1235,13 @@ private:
         return { have, all };
     }
 
+    // The line grows from its far end at the top, once the road is up there: a piece further down would
+    // have to fall again before the road beside it can.
+    bool FromTop(int order) const {
+        const int end = LineEnd();
+        return order > end || order >= end - 1 || Stands(order + 1);
+    }
+
     // Whether it is this step's turn. The line along the edge comes first, with what leads to it: the rooms
     // further in would stand in the way of its road, and there is no way back to the edge later.
     bool InTurn(int order) const {
@@ -1256,6 +1294,16 @@ private:
     }
 
     // Where the Architect stands on a corner of the road, it goes on over the tile on the inner side of it.
+    // On a corner the road could go around him, but not over a tile that has to stay clear.
+    bool BlocksRoad() const {
+        if (!m_moving || !m_layout.Guide || m_architect < 0 || !m_road[m_architect]) return false;
+        const auto& road = Road();
+        const auto at = std::find(road.begin(), road.end(), m_architect);
+        if (at == road.begin() || at + 1 == road.end()) return false;
+        for (const int n : Neighbours(*(at - 1))) if (n != m_architect && !m_road[n] && !KeepClear(n) && Distance(n, *(at + 1)) == 1) return false;
+        return true;
+    }
+
     bool PassesArchitect(int cell, Sides open) const {
         if (!m_moving || m_architect < 0 || !m_road[m_architect] || m_road[cell]) return false;
         const auto& road = Road();
@@ -1366,6 +1414,7 @@ private:
             }
             return false;
         };
+        if (OfLine(room) && m_layout.Guide && Line().first < Line().second) return Why::AfterRoad;
         if (room != Room::Path && room != Room::Spymaster && waits()) return Why::Later;
         if (m_layout.Rush && room != Room::Path && SpareRooms() >= kEnoughRooms) return Why::Enough;
         if (room != Room::Spymaster) return Why::NoPlace;
@@ -1417,7 +1466,7 @@ private:
             if (InPlace(c)) plan.LooseSnake.push_back(c);
             else ++plan.LooseBait;
         }
-        if (plan.Now == Phase::KillArchitect || plan.Now == Phase::MoveArchitect) FindLocks(plan, medallions);
+        if ((plan.Now == Phase::KillArchitect || plan.Now == Phase::MoveArchitect) && !plan.OnRoad) FindLocks(plan, medallions);
         if ((plan.Now == Phase::TakeRoyal || plan.Now == Phase::KillAtziri) && medallions > 0) ProtectEnd(plan);
         if (plan.Now != Phase::BuildSnake) return;
         // The longer the piece of the snake behind it, the more there is to lose.
@@ -1513,11 +1562,12 @@ private:
         for (const int c : ArchitectSpots(m_board)) if (c != m_goal) plan.OpenSpots.push_back(c);
         const bool ready = plan.OpenSpots.empty() && plan.MustFall.empty();
         plan.Now = ready ? Phase::KillArchitect : Phase::MoveArchitect;
+        plan.OnRoad = BlocksRoad();
         plan.Held = IsHeld();
         plan.Chance = ChanceToLand(m_board, m_goal, m_calm, m_locked);
         plan.Locked = m_locked;
         FindDetour();
-        if (m_detourWhy == Why::Around) DescribeWayAround(plan);
+        if (m_detourWhy == Why::Around || m_detourWhy == Why::Reach) DescribeWayAround(plan);
     }
 
     Board                    m_board;
@@ -1530,6 +1580,7 @@ private:
     std::array<int, kCells>  m_order{};
     std::array<bool, kCells> m_road{};
     std::array<bool, kCells> m_reachable{};
+    std::array<bool, kCells> m_overPaths{};              // reachable over paths alone
     std::array<bool, kCells> m_lasting{};                // reachable once the tiles in the Architect's way are gone
     std::array<int, kCells>  m_detour{};
     int                      m_detourStart = kNoWay;
