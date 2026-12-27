@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.8.0
+
+**New**
+- A "Temple Plan" tab on the plugin's page: the temple you last saw at the console with its plan, and the finished layout to build towards.
+- Every room shows its tier. Tiles that are still empty show the room and tier to reach, and passages between joined rooms are drawn.
+- Rooms worth a medallion are marked: Quipolatl's to raise a tier, Juatalotli's to keep one from falling before a boss kill.
+
+**Changed**
+- Snake goals: the road and the line of Smithies and Golem Works on the edge come before the other rooms. The second sacrifice is kept for the snake's end at the Architect.
+- The Architect's chance to land on his tile now follows D1REST's guide: the four rows nearest to Atziri, all eight tiles around empty, and half the time he stays. So it never goes above 50%, and the box says when a kill is worth a try.
+- Spare rooms go where they help that chance most, and never behind a tile that has to fall. If a longer piece hangs behind such a tile, a way around it is shown first.
+- Goal "Atziri kills": up to 6 spare rooms, beside the far end of the way instead of near the entrance. The last tile to the Architect or to the Royal Access Chamber can be any room.
+
+**Fixed**
+- Placements that closed a loop in the snake are no longer suggested.
+- The road is laid again when the line on the edge needs it after it fell.
+
+**Good to know**
+- How the Architect moves and how many rooms fall come from guides: the game doesn't publish them.
+
 ## 1.7.0
 
 **New**
