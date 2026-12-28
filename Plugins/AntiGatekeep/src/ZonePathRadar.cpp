@@ -13,6 +13,7 @@
 
 #include "AtlasBookmarks.h"
 #include "AtlasMouse.h"
+#include "CableWays.h"
 #include "ExpeditionPlanner.h"
 #include "ExpeditionRecipes.h"
 #include "IconTexture.h"
@@ -5503,7 +5504,7 @@ private:
             AdviseExpedition();
             CountHenges();
         }
-        if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(1500))) {
+        if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(3000))) {
             const bool keep = m_expOnlyIfBetter && ExpPlan::KeepRoute(m_expBombs, m_expNodes, m_expScore, m_expSolver);
             m_expOnlyIfBetter = false;
             if (keep) return;
@@ -5566,46 +5567,29 @@ private:
                                          static_cast<int>(x), static_cast<int>(y));
     }
 
-    struct Line { int Cells = 0; int Blocked = 0; int First = 0; int Last = 0; };   // First, Last: where the blocked part is
-
-    // The ground under the cable between two explosives that is lower than `ground`. The detonator
-    // stands in the way of its own cable and does not count, nor does the patch of blocked ground that
-    // an explosive itself stands on: the game takes explosives there, on a rock for example.
-    Line LineOver(float ax, float ay, float bx, float by, int ground) const {
-        Line line;
-        const int steps = static_cast<int>(std::ceil(std::hypot(bx - ax, by - ay)));
-        const int skipA = GroundAt(ax, ay) < ground ? 10 : 0, skipB = GroundAt(bx, by) < ground ? 10 : 0;
-        for (int i = 1; i < steps; ++i) {
-            if (i <= skipA || i >= steps - skipB) continue;
-            const float x = ax + (bx - ax) * static_cast<float>(i) / static_cast<float>(steps);
-            const float y = ay + (by - ay) * static_cast<float>(i) / static_cast<float>(steps);
-            if (std::fabs(x - m_expStart.X) < 8.f && std::fabs(y - m_expStart.Y) < 8.f) continue;
-            ++line.Cells;
-            if (GroundAt(x, y) >= ground) continue;
-            if (line.Blocked++ == 0) line.First = i;
-            line.Last = i;
-        }
-        return line;
+    ExpPlan::CableWays CableWaysOver(int ground, float longest) const {
+        return { m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(), ground, longest };
     }
 
-    // An explosive just placed shows what the game allows. Where its cable crosses ground that the
-    // route keeps clear of, the rule is too strict, and the route may use such ground from now on.
+    // An explosive just placed shows what the game allows. Where the way of its cable around the walls
+    // is too long by our measure, the measure is too strict, and cables may cross more from now on.
     void LearnFromPlaced() {
         const size_t n = m_expPlaced.size();
         if (n == 0 || !m_walkable.Valid()) return;
         const ExpPoint& to = m_expPlaced.back();
         const ExpPoint& from = n > 1 ? m_expPlaced[n - 2] : m_expStart;
-        const float length = std::hypot(to.X - from.X, to.Y - from.Y);
-        if (from.Id == 0 || length > m_expEffPlaceDist * 1.1f) return;
-        const Line edge = LineOver(from.X, from.Y, to.X, to.Y, 2), wall = LineOver(from.X, from.Y, to.X, to.Y, 1);
-        char text[160];
-        std::snprintf(text, sizeof(text), "cable: explosive %d, %.0f cells, %d not walkable (%d to %d), %d of them wall, ground %d to %d",
-                      static_cast<int>(n), length, edge.Blocked, edge.First, edge.Last, wall.Blocked,
-                      GroundAt(from.X, from.Y), GroundAt(to.X, to.Y));
-        LogExpedition(text);
-        const int allowed = wall.Blocked >= 4 ? 0 : edge.Blocked >= 4 ? 1 : 2;   // a cell or two may be rounding
-        if (allowed >= m_expLineGround) return;
-        m_expLineGround = allowed;
+        const float limit = m_expEffPlaceDist * 1.03f;   // the places are rounded to whole cells
+        const float straight = std::hypot(to.X - from.X, to.Y - from.Y);
+        if (from.Id == 0 || straight > limit) return;
+        const auto way = [&](int ground) { return CableWaysOver(ground, m_expEffPlaceDist * 1.5f).Length(from.X, from.Y, to.X, to.Y); };
+        const auto text = [](float length) { return length == ExpPlan::CableWays::kNone ? std::string("none") : std::to_string(static_cast<int>(length + 0.5f)); };
+        const float walked = way(2), shot = way(1);
+        LogExpedition("cable: explosive " + std::to_string(n) + ", straight " + text(straight) + ", around walls " + text(walked) +
+                      ", over edges " + text(shot) + ", limit " + text(m_expEffPlaceDist) + ", ground " +
+                      std::to_string(GroundAt(from.X, from.Y)) + " to " + std::to_string(GroundAt(to.X, to.Y)));
+        const int allowed = walked <= limit ? 2 : shot <= limit ? 1 : 0;
+        if (allowed >= m_expCableGround) return;
+        m_expCableGround = allowed;
         m_expReplanNow = true;
         m_expReplanWhy = "the game allows such a cable";
     }
@@ -6047,10 +6031,11 @@ private:
                 return GroundAt(x, y) >= 2 && GroundAt(x - 2.f, y) >= 2 && GroundAt(x + 2.f, y) >= 2 &&
                        GroundAt(x, y - 2.f) >= 2 && GroundAt(x, y + 2.f) >= 2;
             };
-            // The game also refuses it when something stands between it and the one before.
-            if (m_expLineGround > 0) {
-                in.CanLink = [this](float ax, float ay, float bx, float by) {
-                    return LineOver(ax, ay, bx, by, m_expLineGround).Blocked == 0;
+            // The game measures the cable around walls, not the straight distance.
+            if (m_expCableGround > 0) {
+                const auto ways = std::make_shared<ExpPlan::CableWays>(CableWaysOver(m_expCableGround, in.PlaceDist * 0.98f));
+                in.CanLink = [this, ways, grid = m_walkable.Data()](float ax, float ay, float bx, float by) {
+                    return m_walkable.Data() == grid && ways->Length(ax, ay, bx, by) != ExpPlan::CableWays::kNone;
                 };
             }
         }
@@ -7585,12 +7570,12 @@ private:
     bool                                  m_expKept = false;           // the route shown is older than the last search
     float                                 m_expScore = 0.f;
     bool                                  m_expImportFailed = false;
-    int                                   m_expLineGround = 2;         // the least ground a cable may cross: see LearnFromPlaced
     std::string                           m_expWindowState;
     std::chrono::steady_clock::time_point m_expWindowSeen{};
     std::vector<ImVec2>                   m_expWindowBox;              // corners of the window as last drawn
     bool                                  m_expReplanNow = false;      // asked for in the settings, or by a pick
     std::string                           m_expReplanWhy = "asked for";
+    int                                   m_expCableGround = 2;        // the least ground a cable may lie on, 0 = any: see LearnFromPlaced
     std::unordered_set<uint64_t>          m_expPicks;                  // Remnants ticked in the list
     bool                                  m_expPicksOnly = false;      // the route goes to these alone
     std::string                           m_expStatus;
@@ -7649,6 +7634,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.3",
+    "1.9.4",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")

@@ -111,7 +111,7 @@ struct Input {
     std::vector<std::pair<float, float>> Placed;   // in order; the first is the first explosive
     float             Transfer[64] = {};           // weight of each rune on what comes after it
     std::function<bool(float, float)> CanPlace;    // empty = anywhere
-    // Whether the cable from one explosive (x, y) to the next has a clear way; empty = always.
+    // Whether the cable from one explosive (x, y) to the next is short enough around walls; empty = always.
     std::function<bool(float, float, float, float)> CanLink;
 };
 
