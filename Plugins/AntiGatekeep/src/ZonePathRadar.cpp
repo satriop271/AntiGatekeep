@@ -1539,14 +1539,17 @@ private:
         if (!m_s.ShowTemplePlanner) return;
         TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
         const TempleAtlas::Points before = points;
-        if (m_templeAtlas.Update(*ctx(), points) && points != before) {
+        bool pointsRead = false;
+        Timed("temple: atlas tree", [&] { pointsRead = m_templeAtlas.Update(*ctx(), points); });
+        if (pointsRead && points != before) {
             m_s.TemplePoints = points.Spent;
             m_s.TemplePointsTotal = points.Total;
             m_s.TempleCalm = points.Calm;
             m_s.Save(DirectoryPath());
             m_templePlanner.reset();     // plans with what the passives take off
         }
-        const TempleReader::State& temple = m_temple.Update(*ctx());
+        Timed("temple: console", [&] { m_temple.Update(*ctx()); });
+        const TempleReader::State& temple = m_temple.Now();
         if (!temple.Open) return;
         if (temple.Readable && (!m_templeSeen || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != temple.Held)) {
             m_templeLocked = m_templeSeen ? Temple::LockedNow(m_templeLocked, m_templePlan, m_templeBoard, temple.Tiles, m_templeHeld.Protect, temple.Held.Protect)
@@ -1559,7 +1562,7 @@ private:
             m_templePlanner.reset();
             std::ofstream(TempleSeenPath(), std::ios::trunc) << Temple::WriteSeen(m_templeBoard, m_templeCards, m_templeHeld);
         }
-        PlanTemple();
+        Timed("temple: plan", [&] { PlanTemple(); });
         LoadTemplePictures();
         const float now = static_cast<float>(ImGui::GetTime());
         if (temple.Readable && temple.Grid.Valid) {
@@ -7455,6 +7458,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.4",
+    "1.9.5",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
