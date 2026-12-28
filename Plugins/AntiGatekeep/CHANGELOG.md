@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.1
+
+**Fixed**
+- Expedition Logbooks (`ExpeditionLogBook_*`) no longer show junk `Boss`, `Entrance`, or scattered `Expedition` dots from prop rooms and `ExpeditionMarker` entities.
+- League-tileset zones (Expedition Logbooks, Abyssal Depths, Breach Tower) skip global `*boss*` / `*entrance*` room rules.
+
 ## 1.9.0
 
 **New**
