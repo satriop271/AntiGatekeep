@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.6
+## 1.9.7
 
 **Changed**
 - Temple planner: paths come first. Smithies and Golem Works are only suggested from the top corner on, once the paths are there.
