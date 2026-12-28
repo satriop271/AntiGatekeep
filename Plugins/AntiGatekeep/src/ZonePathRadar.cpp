@@ -3559,6 +3559,8 @@ private:
             m_runeshapeOffers.clear();
             m_runeshapePicks.clear();
             m_runeshapeListed.clear();
+            m_remnantsRecorded.clear();
+            m_remnantModsAt = {};
             m_listNamed.clear();
             m_pickCheck = {};
             m_toggledRuneshapes.clear();
@@ -3596,6 +3598,7 @@ private:
                   });
         for (size_t i = 0; i < m_runeshapes.size(); ++i) m_runeshapes[i].Number = static_cast<int>(i) + 1;
         LocateRuneshapes();
+        RecordRemnants();
     }
 
     // The reward chosen at a Remnant. By name, as the rows move with the prices.
@@ -3679,7 +3682,10 @@ private:
             change += " now:";
             for (const auto& reward : rewards) change += " " + RuneshapeLabel(reward) + ",";
             LogExpedition(change);
-            if (reroll) m_expRerolled = true;
+            if (reroll) {
+                m_expRerolled = true;
+                if (m_remnantsRecorded.count(device.entityId)) RecordRemnant(device, change);
+            }
             known.Rewards.clear();
             ++known.Version;
             m_runeshapePicks.erase(device.entityId);
@@ -4626,11 +4632,123 @@ private:
         }
     }
 
+    // The map's modifiers about Remnants, e.g. "+1 Verisium Remnant with at least 7 Rune slots".
+    // `promised`: one of them adds or promises a single Remnant of its own.
+    std::string RemnantMods(bool& promised) const {
+        std::string out;
+        promised = false;
+        for (const auto& m : ctx()->Game.GetAreaMods()) {
+            const std::string id = AsciiLower(m.statId), text = AsciiLower(m.text);
+            if (id.find("remnant") == std::string::npos && text.find("remnant") == std::string::npos) continue;
+            out += " [" + m.statId + "=" + std::to_string(m.value) + " " + m.text + "]";
+            if (id.find("at_least_1_expedition2_remnant") != std::string::npos ||
+                text.find("remnant with at least") != std::string::npos) promised = true;
+        }
+        return out;
+    }
+
+    // Nothing known in the game's data tells the Remnant that such a modifier made from one that
+    // merely has as many slots. So on these maps each Remnant is written down as first seen and again
+    // after each reroll, one per scan, to find what differs.
+    void RecordRemnants() {
+        if (m_runeshapes.empty() || m_remnantsRecorded.size() >= m_runeshapes.size()) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (now < m_remnantModsAt) return;
+        bool promised = false;
+        const std::string mods = RemnantMods(promised);
+        if (!promised) {
+            m_remnantModsAt = now + std::chrono::seconds(5);
+            return;
+        }
+        for (const auto& rs : m_runeshapes) {
+            if (!m_remnantsRecorded.insert(rs.Device.entityId).second) continue;
+            RecordRemnant(rs.Device, "first seen; map:" + mods);
+            return;
+        }
+    }
+
+    // One Remnant as the game holds it, into config/remnant_log.txt: its states, its stats and the
+    // start of each of its components.
+    void RecordRemnant(const PluginSDK::Runeshape& device, const std::string& why) const {
+        const std::filesystem::path file = DirectoryPath() / "config" / "remnant_log.txt";
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(file, ec);
+        if (!ec && size > 12 * 1024 * 1024) return;
+        std::ofstream out(file, std::ios::app);
+        if (!out) return;
+        char clock[32]{};
+        const std::time_t t = std::time(nullptr);
+        if (const std::tm* tm = std::localtime(&t)) std::strftime(clock, sizeof(clock), "%Y-%m-%d %H:%M:%S", tm);
+        out << "\n--- " << clock << " " << m_areaId << " id=" << device.entityId << " slots=" << device.holeCount
+            << " rune=" << device.anchorName << " place=" << device.anchorPos << " unique=" << device.isUnique
+            << " completed=" << device.completed << " " << why << "\n";
+        for (const auto type : { PluginSDK::EntityType::ExpeditionMarker, PluginSDK::EntityType::ExpeditionRemnant,
+                                 PluginSDK::EntityType::OtherImportant }) {
+            for (const auto& e : ctx()->Game.GetSnapshot(type).Entities) {
+                if (!e.IsValid || static_cast<uint64_t>(e.Id) != device.entityId) continue;
+                out << "grid=(" << e.GridPositionX << "," << e.GridPositionY << ") type=" << static_cast<int>(e.EntityType)
+                    << " subtype=" << static_cast<int>(e.EntitySubtype) << " state=" << static_cast<int>(e.EntityState)
+                    << " rarity=" << e.Rarity << "\nstates:";
+                for (const auto& [name, value] : ReadNamedStates(e)) out << " " << name << "=" << value;
+                out << "\nstats:";
+                if (e.Components.HasStats()) {
+                    for (const auto& st : ctx()->Components.EnumerateStats(e.Components.Stats)) out << " " << st.Key << "=" << st.Value;
+                }
+                out << "\n";
+                WriteMemory(out, "entity", e.Address, 0x100);
+                WriteComponents(out, e.Address);
+                return;
+            }
+        }
+        out << "not listed as an entity\n";
+    }
+
+    void WriteMemory(std::ostream& out, const std::string& name, uintptr_t at, size_t size) const {
+        std::vector<uint64_t> words(size / sizeof(uint64_t));
+        out << name << " @" << std::hex << at << ":";
+        if (at && ctx()->Memory.Read(at, words.data(), size)) {
+            for (const uint64_t w : words) out << " " << w;
+        } else {
+            out << " unreadable";
+        }
+        out << std::dec << "\n";
+    }
+
+    // An entity holds a list of its components at +0x10. Their names are in its type's lookup table:
+    // pairs of a name and a row in that list.
+    void WriteComponents(std::ostream& out, uintptr_t entity) const {
+        const auto& mem = ctx()->Memory;
+        uintptr_t list[2]{}, details = 0, lookup = 0, table[2]{};
+        if (!entity || !mem.Read(entity + 0x10, list, sizeof(list)) || list[1] <= list[0]) return;
+        const size_t count = (std::min)(static_cast<size_t>((list[1] - list[0]) / sizeof(uintptr_t)), size_t{32});
+        std::vector<std::string> names(count, "component");
+        if (mem.Read(entity + 0x8, &details, sizeof(details)) && details &&
+            mem.Read(details + 0x28, &lookup, sizeof(lookup)) && lookup &&
+            mem.Read(lookup + 0x28, table, sizeof(table)) && table[1] > table[0]) {
+            struct Named { uintptr_t Name; int64_t Row; };
+            const size_t rows = (std::min)(static_cast<size_t>((table[1] - table[0]) / sizeof(Named)), size_t{64});
+            for (size_t i = 0; i < rows; ++i) {
+                Named row{};
+                char text[33]{};
+                if (!mem.Read(table[0] + i * sizeof(Named), &row, sizeof(row))) break;
+                const auto at = static_cast<size_t>(static_cast<uint32_t>(row.Row));
+                if (at >= count || !row.Name || !mem.Read(row.Name, text, sizeof(text) - 1)) continue;
+                const std::string name(text);
+                if (!name.empty() && std::all_of(name.begin(), name.end(), [](char c) { return c > 0x20 && c < 0x7F; })) names[at] = name;
+            }
+        }
+        for (size_t i = 0; i < count; ++i) {
+            uintptr_t component = 0;
+            if (mem.Read(list[0] + i * sizeof(uintptr_t), &component, sizeof(component))) WriteMemory(out, names[i], component, 0x200);
+        }
+    }
+
     // Every rune device the host knows, with its place and what each reward's price and picture are.
     void DumpRuneshapes(std::ostream& out) {
         const auto devices = ctx()->Runeshape.Runeshapes();
         out << "\n=== RUNE DEVICES (" << devices.size() << ") ===\n";
         for (const auto& d : devices) {
+            RecordRemnant(d, "dump button");
             out << "id=" << d.entityId << " rune=" << d.anchorName << " runeIdx=" << d.anchorRuneIdx
                 << " holes=" << d.holeCount << " unique=" << d.isUnique << " completed=" << d.completed;
             const auto pos = m_runeshapePos.find(d.entityId);
@@ -7346,6 +7464,8 @@ private:
     std::string                           m_expHeldLabel;
     std::string                           m_expHeldRunes;
     bool                                  m_expRerolled = false;
+    std::unordered_set<uint64_t>          m_remnantsRecorded;
+    std::chrono::steady_clock::time_point m_remnantModsAt{};
     bool                                  m_expSettled = false;        // see ExpPlan::Change
     bool                                  m_expNewTargets = false;     // not in the route shown
     std::vector<std::string>              m_expReplans;                // when and why it was computed
