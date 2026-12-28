@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.9.3
+
+**New**
+- The Expedition route counts Oil Derricks and other objects that explode: what their own blast unearths is planned with. An explosive that reaches a derrick has an orange ring and a larger circle; the next one is back to the normal size.
+
+**Changed**
+- The Expedition window shows on maps only, no longer in towns or the hideout.
+- Grand Expeditions: the plugin no longer looks for Breach, Delirium, Ritual, Abyss or the temple window there.
+
+**Fixed**
+- Lines to Breach, Delirium and other markers on the large map are no longer worked out anew every frame, which could make PoeFixer switch the plugin off for being slow.
+- Ways to places that can't be reached, and reading the game's reward list, take far less time.
+
+**Good to know**
+- A part of the plugin that takes 20 ms or more is noted in `config/slow_log.txt`.
+
 ## 1.9.2
 
 **Fixed**
