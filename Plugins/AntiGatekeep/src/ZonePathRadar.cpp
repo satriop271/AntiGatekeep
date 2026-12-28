@@ -3889,7 +3889,8 @@ private:
     // whole window takes the mouse, so that the wheel scrolls them from any place on it.
     void DrawExpeditionWindow() {
         m_hoveredRuneshape = 0;
-        const bool route = m_s.ShowExpRuneWindow && m_s.ShowExpeditionPlanner && m_expStart.Id != 0 && !m_isTownOrHideout;
+        if (m_isTownOrHideout) return;
+        const bool route = m_s.ShowExpRuneWindow && m_s.ShowExpeditionPlanner && m_expStart.Id != 0;
         const bool lists = m_s.ShowRuneshapeHud;
         if (!route && !lists) return;
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
