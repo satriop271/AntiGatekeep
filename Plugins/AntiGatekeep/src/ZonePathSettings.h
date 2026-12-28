@@ -87,6 +87,7 @@ struct ZonePathSettings {
     std::string AtlasWatch     = "Moor;Fallen Skies";   // parts of map names, ; between them
     std::string AtlasContents  = "Grand Mirror";        // the same for what a map holds
     float AtlasHudScale        = 1.0f;
+    bool  AtlasHudMinimized    = false;
     float AtlasHudPosX         = 4.f;
     float AtlasHudPosY         = 520.f;
     float TempleHudScale       = 1.0f;
@@ -322,6 +323,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"TempleCalm\": "         << TempleCalm << ",\n";
     out << "  \"ShowAtlasBookmarks\": " << (ShowAtlasBookmarks ? "true" : "false") << ",\n";
     out << "  \"AtlasDrag\": "          << (AtlasDrag ? "true" : "false") << ",\n";
+    out << "  \"AtlasHudMinimized\": "  << (AtlasHudMinimized ? "true" : "false") << ",\n";
     out << "  \"AtlasHudScale\": "      << AtlasHudScale << ",\n";
     out << "  \"AtlasHudPosX\": "       << AtlasHudPosX << ",\n";
     out << "  \"AtlasHudPosY\": "       << AtlasHudPosY << ",\n";
@@ -513,6 +515,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowStrongboxHud   = readBool("ShowStrongboxHud", ShowStrongboxHud);
             ShowAtlasBookmarks = readBool("ShowAtlasBookmarks", ShowAtlasBookmarks);
             AtlasDrag          = readBool("AtlasDrag", AtlasDrag);
+            AtlasHudMinimized  = readBool("AtlasHudMinimized", AtlasHudMinimized);
             ShowTemplePlanner   = readBool("ShowTemplePlanner", ShowTemplePlanner);
             ShowTempleMap = readBool("ShowTempleMap", ShowTempleMap);
             TempleUseMedallions = readBool("TempleUseMedallions", TempleUseMedallions);

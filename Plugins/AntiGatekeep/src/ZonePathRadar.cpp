@@ -2067,13 +2067,21 @@ private:
                 m_s.AtlasHudPosY = pos.y;
             }
             ImGui::SetWindowFontScale(m_s.AtlasHudScale);
+            // A click on the title minimizes the window; the rings on the atlas stay.
+            const bool onTitle = !travelling && MouseIn(m_atlasTitle.Min, m_atlasTitle.Max);
+            DrawFoldButton(m_s.AtlasHudMinimized, onTitle);
             ImGui::TextColored(gold, "Atlas bookmarks (%d)", static_cast<int>(count[0] + count[1]));
-            EndTitle(m_atlasTitle, grabbed && MouseIn(m_atlasTitle.Min, m_atlasTitle.Max));
-            if (rows.empty()) ImGui::TextColored(grey, "No open map here is on your list.");
+            EndTitle(m_atlasTitle, grabbed && onTitle);
+            const size_t listed = m_s.AtlasHudMinimized ? 0 : shown;
+            if (clicked && onTitle) {
+                m_s.AtlasHudMinimized = !m_s.AtlasHudMinimized;
+                m_s.Save(DirectoryPath());
+            }
+            if (rows.empty() && !m_s.AtlasHudMinimized) ImGui::TextColored(grey, "No open map here is on your list.");
             const float font = ImGui::GetFontSize(), line = std::floor(font * 1.4f), gap = font * 0.6f;
             float names = 0.f, notes = 0.f;
             std::vector<std::string> texts;
-            for (size_t i = 0; i < shown; ++i) {
+            for (size_t i = 0; i < listed; ++i) {
                 const auto spot = m_atlasSpots.find(rows[i].At);
                 std::string text = spot == m_atlasSpots.end() ? "" : std::to_string(static_cast<int>(std::lround(spot->second.Away))) + " away";
                 if (rows[i].Ready) text += "  ready to run";
@@ -2085,7 +2093,7 @@ private:
             std::optional<Atlas::Grid> forget;
             const auto rest = [&](bool modifier) { if (more[modifier]) ImGui::TextColored(grey, "and %d more", static_cast<int>(more[modifier])); };
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, 2.f));
-            for (size_t i = 0; i < shown; ++i) {
+            for (size_t i = 0; i < listed; ++i) {
                 const Row& row = rows[i];
                 if (i == 0 || row.Modifier != rows[i - 1].Modifier) {
                     if (i > 0) {
@@ -2136,7 +2144,7 @@ private:
                     LogAtlas("clicked '" + row.Name + "' (" + std::to_string(row.At.first) + "," + std::to_string(row.At.second) + ")");
                 }
             }
-            if (!rows.empty()) rest(rows.back().Modifier);
+            if (listed > 0) rest(rows.back().Modifier);
             ImGui::PopStyleVar();
             if (forget) {
                 LogAtlas("forgotten (" + std::to_string(forget->first) + "," + std::to_string(forget->second) + ")");
