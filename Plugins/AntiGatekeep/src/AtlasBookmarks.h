@@ -1,4 +1,4 @@
-// Maps on the atlas worth coming back to: which ones are wanted by name, where they were seen, and
+// Maps on the atlas worth coming back to: which ones are wanted, by name or by what they hold, where they were seen, and
 // where they are on the screen while the game does not list them.
 #pragma once
 
@@ -53,44 +53,76 @@ inline bool Wanted(const std::string& map, const std::vector<std::string>& names
     return !map.empty() && std::any_of(names.begin(), names.end(), [&](const auto& n) { return low.find(Lower(n)) != std::string::npos; });
 }
 
-// The bookmarked maps of one character. A map leaves when it is seen completed or its name is no
-// longer wanted, not when the game stops listing it.
+// A bookmarked map: its name, and the wanted things it holds.
+struct Kept {
+    std::string Name;
+    std::vector<std::string> Contents;
+    bool operator==(const Kept&) const = default;
+
+    std::string Text() const {
+        std::string contents;
+        for (const auto& c : Contents) contents += (contents.empty() ? "" : ", ") + c;
+        if (Name.empty() || contents.empty()) return Name + contents;
+        return Name + " (" + contents + ")";
+    }
+};
+
+// What to look for: parts of map names, and of the names of what a map holds.
+struct Wishes { std::vector<std::string> Maps, Contents; };
+
+// The bookmarked maps of one character. A map leaves when it is seen completed or is no longer
+// wanted, not when the game stops listing it.
 class Book {
 public:
-    const std::map<Grid, std::string>& Maps() const { return m_maps; }
+    const std::map<Grid, Kept>& Maps() const { return m_maps; }
     void Clear() { m_maps.clear(); }
 
-    // What the atlas says about one map. True when the list changed.
-    bool See(const Grid& at, const std::string& name, bool completed, const std::vector<std::string>& names) {
+    // What the atlas says about one map; an empty name is not known yet. `all`: it holds nothing but
+    // `contents`. Without that, what was seen in it before still counts. True when the list changed.
+    bool See(const Grid& at, const std::string& name, bool completed, const std::vector<std::string>& contents, bool all, const Wishes& wishes) {
         if (completed) return m_maps.erase(at) > 0;
-        if (name.empty()) return false;       // not known yet: says nothing about the map kept here
-        if (!Wanted(name, names)) return m_maps.erase(at) > 0;
-        std::string& kept = m_maps[at];
-        if (kept == name) return false;
-        kept = name;
+        const auto old = m_maps.find(at);
+        Kept now{ name.empty() && old != m_maps.end() ? old->second.Name : name, {} };
+        if (!all && old != m_maps.end()) now.Contents = old->second.Contents;
+        for (const auto& c : contents) {
+            if (Wanted(c, wishes.Contents) && std::find(now.Contents.begin(), now.Contents.end(), c) == now.Contents.end()) now.Contents.push_back(c);
+        }
+        std::sort(now.Contents.begin(), now.Contents.end());
+        if (!Wanted(now.Name, wishes.Maps) && now.Contents.empty()) return m_maps.erase(at) > 0;
+        if (old != m_maps.end() && old->second == now) return false;
+        m_maps[at] = std::move(now);
         return true;
     }
 
-    bool KeepWanted(const std::vector<std::string>& names) {
-        return std::erase_if(m_maps, [&](const auto& m) { return !Wanted(m.second, names); }) > 0;
+    bool KeepWanted(const Wishes& wishes) {
+        size_t gone = 0;
+        for (auto& [at, map] : m_maps) gone += std::erase_if(map.Contents, [&](const auto& c) { return !Wanted(c, wishes.Contents); });
+        gone += std::erase_if(m_maps, [&](const auto& m) { return !Wanted(m.second.Name, wishes.Maps) && m.second.Contents.empty(); });
+        return gone > 0;
     }
 
+    // One map a line: x y name, then a tab and what it holds if that is why it is here.
     void Read(std::istream& in) {
         m_maps.clear();
         int x = 0, y = 0;
-        std::string name;
-        while (in >> x >> y && std::getline(in, name)) {
-            name = Trimmed(name);
-            if (!name.empty()) m_maps[{ x, y }] = name;
+        std::string line;
+        while (in >> x >> y && std::getline(in, line)) {
+            const size_t tab = line.find('\t');
+            Kept map{ Trimmed(line.substr(0, tab)), tab == std::string::npos ? std::vector<std::string>() : SplitNames(line.substr(tab + 1)) };
+            if (!map.Name.empty() || !map.Contents.empty()) m_maps[{ x, y }] = std::move(map);
         }
     }
 
     void Write(std::ostream& out) const {
-        for (const auto& [at, name] : m_maps) out << at.first << " " << at.second << " " << name << "\n";
+        for (const auto& [at, map] : m_maps) {
+            out << at.first << " " << at.second << " " << map.Name;
+            if (!map.Contents.empty()) out << "\t" << JoinNames(map.Contents);
+            out << "\n";
+        }
     }
 
 private:
-    std::map<Grid, std::string> m_maps;
+    std::map<Grid, Kept> m_maps;
 };
 
 // The atlas is a flat board seen at an angle, so what is far away shrinks towards a horizon, and the
