@@ -85,7 +85,9 @@ struct ZonePathSettings {
     bool  ShowAtlasBookmarks   = true;
     bool  AtlasDrag            = true;    // move the atlas when a clicked map is off the screen
     std::string AtlasWatch     = "Moor;Fallen Skies";   // parts of map names, ; between them
+    std::string AtlasContents  = "Grand Mirror";        // the same for what a map holds
     float AtlasHudScale        = 1.0f;
+    bool  AtlasHudMinimized    = false;
     float AtlasHudPosX         = 4.f;
     float AtlasHudPosY         = 520.f;
     float TempleHudScale       = 1.0f;
@@ -316,6 +318,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"TempleCalm\": "         << TempleCalm << ",\n";
     out << "  \"ShowAtlasBookmarks\": " << (ShowAtlasBookmarks ? "true" : "false") << ",\n";
     out << "  \"AtlasDrag\": "          << (AtlasDrag ? "true" : "false") << ",\n";
+    out << "  \"AtlasHudMinimized\": "  << (AtlasHudMinimized ? "true" : "false") << ",\n";
     out << "  \"AtlasHudScale\": "      << AtlasHudScale << ",\n";
     out << "  \"AtlasHudPosX\": "       << AtlasHudPosX << ",\n";
     out << "  \"AtlasHudPosY\": "       << AtlasHudPosY << ",\n";
@@ -422,6 +425,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
             << (comma ? ",\n" : "\n");
     };
     out << "  \"AtlasWatch\": \"" << escapeJson(AtlasWatch) << "\",\n";
+    out << "  \"AtlasContents\": \"" << escapeJson(AtlasContents) << "\",\n";
     out << "  \"TempleLink\": \"" << escapeJson(TempleLink) << "\",\n";
     out << "  \"VendorRegex\": \""      << escapeJson(VendorRegex) << "\",\n";
     out << "  \"GuideFile\": \""        << escapeJson(GuideFile) << "\",\n";
@@ -501,6 +505,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowStrongboxHud   = readBool("ShowStrongboxHud", ShowStrongboxHud);
             ShowAtlasBookmarks = readBool("ShowAtlasBookmarks", ShowAtlasBookmarks);
             AtlasDrag          = readBool("AtlasDrag", AtlasDrag);
+            AtlasHudMinimized  = readBool("AtlasHudMinimized", AtlasHudMinimized);
             ShowTemplePlanner   = readBool("ShowTemplePlanner", ShowTemplePlanner);
             ShowTempleMap = readBool("ShowTempleMap", ShowTempleMap);
             TempleUseMedallions = readBool("TempleUseMedallions", TempleUseMedallions);
@@ -558,6 +563,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readString("VendorRegex", VendorRegex);
             readString("TempleLink", TempleLink);
             readString("AtlasWatch", AtlasWatch);
+            readString("AtlasContents", AtlasContents);
             readString("GuideFile", GuideFile);
 
             auto readFloat = [&](const char* key, float lo, float hi, float& dst) {
