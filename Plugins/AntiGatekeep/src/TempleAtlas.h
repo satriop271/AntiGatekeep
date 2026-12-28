@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace TempleAtlas {
 
@@ -17,17 +18,26 @@ using Points = Temple::AtlasPoints;
 
 class Reader {
 public:
-    // Looks once a second. True when the tree is open and could be read.
+    // Looks for the tree a little on every frame, through the whole interface once a second at most.
+    // True when the tree is open and could be read.
     bool Update(const PluginSDK::Context& ctx, Points& out) {
         const auto now = std::chrono::steady_clock::now();
-        if (now < m_next) return false;
-        m_next = now + std::chrono::seconds(1);
-        for (const uintptr_t panel : ctx.Ui.GetChildren(ctx.Ui.GetGameUiRoot())) {
-            if (!panel || !ctx.Ui.IsVisible(panel)) continue;
-            for (const uintptr_t tree : ctx.Ui.GetChildren(panel)) {
-                if (tree && ctx.Ui.IsVisible(tree) && ReadTree(ctx, tree, out)) return true;
-            }
+        if (m_panels.empty() && m_trees.empty()) {
+            if (now < m_next) return false;
+            m_next = now + std::chrono::seconds(1);
+            m_panels = ctx.Ui.GetChildren(ctx.Ui.GetGameUiRoot());
         }
+        do {
+            if (!m_trees.empty()) {
+                const uintptr_t tree = m_trees.back();
+                m_trees.pop_back();
+                if (tree && IsTemple(ctx, tree) && ctx.Ui.IsVisible(tree) && ReadTree(ctx, tree, out)) return true;
+            } else if (!m_panels.empty()) {
+                const uintptr_t panel = m_panels.back();
+                m_panels.pop_back();
+                if (panel && ctx.Ui.IsVisible(panel)) m_trees = ctx.Ui.GetChildren(panel);
+            } else break;
+        } while (std::chrono::steady_clock::now() - now < std::chrono::microseconds(1000));
         return false;
     }
 
@@ -47,9 +57,13 @@ private:
         return TempleDump::TextOf(text.data(), text.size());
     }
 
+    static bool IsTemple(const PluginSDK::Context& ctx, uintptr_t tree) {
+        return TextAt(ctx, tree, kTreeId, 0, 0).starts_with("AtlasIncursion");
+    }
+
     static bool ReadTree(const PluginSDK::Context& ctx, uintptr_t tree, Points& out) {
         const auto parts = ctx.Ui.GetChildren(tree);
-        if (parts.size() < kFewestNodes || !TextAt(ctx, tree, kTreeId, 0, 0).starts_with("AtlasIncursion")) return false;
+        if (parts.size() < kFewestNodes) return false;
         Points seen;
         int taken = 0, calming = 0;
         for (const uintptr_t part : parts) {
@@ -81,6 +95,7 @@ private:
         return true;
     }
 
+    std::vector<uintptr_t> m_panels, m_trees;     // still to look at in this round
     std::chrono::steady_clock::time_point m_next{};
 };
 
