@@ -14,6 +14,7 @@
 #include "AtlasBookmarks.h"
 #include "AtlasContent.h"
 #include "AtlasMouse.h"
+#include "ExpeditionChests.h"
 #include "ExpeditionPlanner.h"
 #include "ExpeditionRecipes.h"
 #include "IconTexture.h"
@@ -226,6 +227,7 @@ public:
             Timed("Expedition plan", [&] { UpdateExpeditionPlan(); });
             if (ImDrawList* bgDl = ImGui::GetBackgroundDrawList()) {
                 if (m_s.ShowExpWorldRing) DrawExpeditionWorldRings(bgDl);
+                if (m_s.ShowExpChestsMinimap) DrawChestsOnMinimap(bgDl);
                 if (m_s.ShowExpMinimapNext) DrawExpeditionNextOnMinimap(bgDl);
                 Timed("game's reward list", [&] { WatchGameList(); });
                 DrawSuggestedReward(bgDl);
@@ -464,6 +466,9 @@ public:
         Timed("monsters", [&] { DrawMonsterRadar(dl, playerZ); });
         DrawStrongboxesOnMap(dl, playerZ);
         DrawWisps(dl, playerZ);
+        if (m_s.ShowExpeditionPlanner && m_s.ShowExpChestsOnMap) {
+            DrawChests(dl, 1.9f, [&](const ExpMark& m, float& x, float& y) { return ctx()->Render.GridToLargeMap(m.X, m.Y, m.Z - playerZ, x, y); });
+        }
         DrawExpeditionPlanOnMap(dl, playerZ);
         DrawRuneshapesOnMap(dl, playerZ);   // over the route, so that no reward is covered
     }
@@ -4052,7 +4057,7 @@ private:
         if (h.Known && !h.Remnant && !m_expSolver.Running() && !m_expBombs.empty()) ImGui::TextDisabled("the Remnant is not on the route");
     }
 
-    void DrawRouteLines() const {
+    void DrawRouteLines() {
         int remnants = 0, targets = 0;
         for (size_t i = m_expDone; i < m_expBombs.size(); ++i) {
             for (const size_t row : m_expBombs[i].Hits) {
@@ -4062,6 +4067,7 @@ private:
         }
         if (OnMoorOfFallenSkies()) DrawHengeLine();
         if (!m_expBombs.empty()) ImGui::Text("Ahead on the route: %d Remnants, %d other targets", remnants, targets);
+        if (m_s.ShowExpChestTotals) DrawChestTotals();
         if (const auto [own, carried] = PlannedRuneWeight(); m_s.RuneListTotal && own + carried > 0.f) {
             ImGui::TextColored(ImVec4(0.40f, 0.92f, 0.45f, 1.f), "Planned rune weight: %.0f", own + carried);
             ImGui::SameLine();
@@ -4867,6 +4873,9 @@ private:
         float         Z = 0.f;
         std::string   Model;   // the marker's model file, which tells its kind
         std::vector<std::string> Mods;   // of a relic
+        int           Chest = -1;    // row of ExpChests::kTypes
+        int           IconTries = 0;   // kChestIconTries once its icon is known
+        bool          Caught = false;    // by the route or an explosive placed
     };
 
     struct ExpPoint {
@@ -4914,6 +4923,8 @@ private:
         m_expPlacedBefore.clear();
         m_expRemnants.clear();
         m_expMarksBefore.clear();
+        m_expChestKinds.clear();
+        m_expChestTotals = {};
         m_expDetonators.clear();
         m_expDetonated.clear();
         m_expRemnantsNear = 0;
@@ -4945,11 +4956,44 @@ private:
         if (has("heathhenge")) return ExpPlan::Kind::Henge;
         if (has("strongbox")) return ExpPlan::Kind::Strongbox;
         if (has("logbook")) return ExpPlan::Kind::Logbook;
-        if (has("currency")) return has("rare") ? ExpPlan::Kind::ChestRare : ExpPlan::Kind::ChestCurrency;
-        if (has("chest") || has("waystone") || has("sealed")) return ExpPlan::Kind::Chest;
+        if (has("currency") || has("chest") || has("waystone") || has("sealed")) return ExpPlan::Kind::Chest;
         if (has("elite")) return ExpPlan::Kind::Elite;
         if (has("boss") || has("cave") || has("entrance")) return ExpPlan::Kind::Other;
         return ExpPlan::Kind::Monster;
+    }
+
+    // The name of an entity's minimap icon: the first thing in its row of the game's icon table.
+    std::string MinimapIconName(const PluginSDK::Entity& e) const {
+        if (!e.Components.HasMinimapIcon()) return {};
+        const auto icon = ctx()->Components.ReadMinimapIcon(e.Components.MinimapIcon);
+        uint64_t text = 0;
+        if (!icon.Valid || !ctx()->Memory.Read(icon.DatRowAddress, &text, sizeof(text)) || !TempleDump::PlausiblePointer(text)) return {};
+        std::string name;
+        for (const wchar_t c : ctx()->Memory.ReadWString(static_cast<uintptr_t>(text))) {
+            if (c < 32 || c > 126 || name.size() >= 64) return {};
+            name += static_cast<char>(c);
+        }
+        return name;
+    }
+
+    static constexpr int kChestIconTries = 5;
+
+    // The type of a chest, and one line in the log for each kind of icon and model in the area.
+    void ReadChestType(const PluginSDK::Entity& e, ExpMark& mark, const std::string& path, int& readsLeft) {
+        const std::string& model = mark.Model.empty() ? path : mark.Model;
+        if (mark.Chest < 0) mark.Chest = ExpChests::FromModel(model);
+        if (readsLeft <= 0) return;
+        --readsLeft;
+        ++mark.IconTries;
+        const std::string icon = MinimapIconName(e);
+        const int type = ExpChests::FromIcon(icon);
+        if (type >= 0) {
+            mark.Chest = type;
+            mark.IconTries = kChestIconTries;
+        }
+        if (m_expChestKinds.size() < 40 && m_expChestKinds.insert(icon + "|" + model).second) {
+            LogExpedition("chest: " + std::string(ExpChests::kTypes[mark.Chest].Id) + ", icon " + (icon.empty() ? "unknown" : icon) + ", model " + model);
+        }
     }
 
     // Moor of Fallen Skies: its Remnant starts without rune slots and gets one for each Runic Henge
@@ -5066,7 +5110,16 @@ private:
                     continue;
                 }
                 seen.insert(e.Id);
-                m_expMarks[e.Id] = { kind, e.GridPositionX, e.GridPositionY, e.TerrainHeight, std::move(model), std::move(mods) };
+                ExpMark mark{ kind, e.GridPositionX, e.GridPositionY, e.TerrainHeight, std::move(model), std::move(mods) };
+                if (kind == ExpPlan::Kind::Chest) {
+                    if (known != m_expMarks.end() && known->second.Chest >= 0) {
+                        mark.Chest = known->second.Chest;
+                        mark.IconTries = known->second.IconTries;
+                        mark.Caught = known->second.Caught;
+                    }
+                    if (mark.IconTries < kChestIconTries) ReadChestType(e, mark, path, modelReads);
+                }
+                m_expMarks[e.Id] = std::move(mark);
             }
         }
         if (player.IsValid) {
@@ -5498,6 +5551,7 @@ private:
             PrepareExpeditionPlan();
             AdviseExpedition();
             CountHenges();
+            CountChests();
         }
         if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(1500))) {
             const bool keep = m_expOnlyIfBetter && ExpPlan::KeepRoute(m_expBombs, m_expNodes, m_expScore, m_expSolver);
@@ -5512,6 +5566,7 @@ private:
             m_expStatus = m_expBombs.empty() ? "nothing in reach" : "";
             AdviseExpedition();
             CountHenges();
+            CountChests();
             LogRewards();
             LogHengeOrder();
             LogPicks();
@@ -5811,10 +5866,8 @@ private:
             n.Type = mark.Kind;
             n.EntityId = id;
             switch (mark.Kind) {
-                case ExpPlan::Kind::Chest:     n.Value = ExpTargetValue(m_s.ExpWeightChest); break;
+                case ExpPlan::Kind::Chest:     n.Value = ExpTargetValue(m_s.ExpChestTypes[(std::max)(0, mark.Chest)].Weight); break;
                 case ExpPlan::Kind::Strongbox: n.Value = ExpTargetValue(m_s.ExpWeightStrongbox); break;
-                case ExpPlan::Kind::ChestCurrency: n.Value = ExpTargetValue(m_s.ExpWeightChestCurrency); break;
-                case ExpPlan::Kind::ChestRare: n.Value = ExpTargetValue(m_s.ExpWeightChestRare); break;
                 case ExpPlan::Kind::Logbook:   n.Value = ExpTargetValue(m_s.ExpWeightLogbook); break;
                 case ExpPlan::Kind::Relic: {
                     n.Value = m_s.ExpWeightRelic;
@@ -5909,13 +5962,14 @@ private:
         }
         for (const float w : in.Transfer) mix(settings, number(w));
         for (const float w : m_s.ExpRuneWeights) mix(settings, number(w));
-        for (const float w : { m_s.ExpWeightRemnant, m_s.ExpWeightChest, m_s.ExpWeightChestCurrency, m_s.ExpWeightChestRare,
+        for (const float w : { m_s.ExpWeightRemnant,
                                m_s.ExpWeightLogbook, m_s.ExpWeightStrongbox, m_s.ExpWeightElite, m_s.ExpWeightMonster,
                                m_s.ExpWeightRelic, m_s.ExpWeightOther, m_s.ExpTargetRadius, m_s.ExpMinDivPriority * 10.f,
                                m_s.ExpPlaceRange * 8.f, m_s.ExpBlastSize * 8.f, m_s.ExpMapPlaceRange * 8.f, m_s.ExpMapBlastSize * 8.f, static_cast<float>(m_s.ExpCharges),
                                static_cast<float>(m_s.ExpGrandCharges) }) {
             mix(settings, number(w));
         }
+        for (const auto& chest : m_s.ExpChestTypes) mix(settings, number(chest.Weight));
         mix(settings, m_s.ExpAutoScaleMods);
         // What the game itself says of these wavers while it is being read: that counts as a target.
         for (const float w : { in.PlaceDist * 8.f, in.BlastRadius * 8.f, static_cast<float>(m_expEffCharges) }) {
@@ -6016,6 +6070,101 @@ private:
             boxes.push_back({ sx - half, sy + r, sx + half, sy + r + line + 8.f });
         }
         return boxes;
+    }
+
+    // `size` is the edge of the picture.
+    void DrawChestIcon(ImDrawList* dl, ImVec2 middle, float size, int type, float alpha) {
+        ID3D11ShaderResourceView* sheet = Icon("Plugins/AntiGatekeep/resources/expedition_chests.png");
+        const float half = size * 0.5f;
+        const ImU32 tint = IM_COL32(255, 255, 255, static_cast<int>(255.f * std::clamp(alpha, 0.f, 1.f)));
+        if (!sheet) {
+            dl->AddRectFilled(ImVec2(middle.x - half * 0.5f, middle.y - half * 0.5f), ImVec2(middle.x + half * 0.5f, middle.y + half * 0.5f),
+                              IM_COL32(222, 181, 102, tint >> IM_COL32_A_SHIFT), 2.f);
+            return;
+        }
+        constexpr int kColumns = 5, kRows = 2;
+        const int cell = ExpChests::kTypes[type].Cell;
+        const ImVec2 from(static_cast<float>(cell % kColumns) / kColumns, static_cast<float>(cell / kColumns) / kRows);
+        dl->AddImage(IconId(sheet), ImVec2(middle.x - half, middle.y - half), ImVec2(middle.x + half, middle.y + half),
+                     from, ImVec2(from.x + 1.f / kColumns, from.y + 1.f / kRows), tint);
+    }
+
+    // The chests on a map, `scale` text lines large, where `place` puts them. One that no explosive
+    // catches is dim, unless its type is highlighted: that has a bright ring in either case.
+    template <typename Place>
+    void DrawChests(ImDrawList* dl, float scale, const Place& place) {
+        const float size = ImGui::GetFontSize() * scale;
+        const float beat = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 4.f);
+        const bool route = m_expDone < m_expBombs.size() || !m_expPlaced.empty();
+        for (const bool highlighted : { false, true }) {   // those on top
+            for (const auto& [id, mark] : m_expMarks) {
+                if (mark.Chest < 0) continue;
+                const ExpChests::Setting& chest = m_s.ExpChestTypes[mark.Chest];
+                float x = 0.f, y = 0.f;
+                if (!chest.Show || chest.Highlight != highlighted || !place(mark, x, y)) continue;
+                if (highlighted) {
+                    const ImU32 ring = mark.Caught || !route ? IM_COL32(255, 210, 60, 255) : IM_COL32(255, 105, 80, 255);
+                    dl->AddCircleFilled(ImVec2(x, y), size * 0.66f, (ring & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 55), 28);
+                    dl->AddCircle(ImVec2(x, y), size * (0.66f + 0.10f * beat), ring, 28, 2.f);
+                }
+                DrawChestIcon(dl, ImVec2(x, y), size, mark.Chest, highlighted || mark.Caught || !route ? 1.f : 0.45f);
+            }
+        }
+    }
+
+    void DrawChestsOnMinimap(ImDrawList* dl) {
+        const PluginSDK::MapTransform t = ctx()->Render.GetMiniMapTransform();
+        if (!t.IsVisible || m_miniMapHalf.x <= 0.f || m_miniMapHalf.y <= 0.f || m_expMarks.empty()) return;
+        const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
+        if (!player.IsValid) return;
+        DrawChests(dl, 1.5f, [&](const ExpMark& m, float& x, float& y) {
+            return ctx()->Render.GridToMiniMap(m.X, m.Y, m.Z - player.TerrainHeight, x, y) &&
+                   std::abs(x - t.CenterX) <= m_miniMapHalf.x && std::abs(y - t.CenterY) <= m_miniMapHalf.y;
+        });
+    }
+
+    // Which chests the explosives catch, those placed and those ahead, and how many there are of each type.
+    void CountChests() {
+        m_expChestTotals = {};
+        std::vector<std::pair<float, float>> counted;
+        const auto caught = [&](const ExpMark& m) {
+            for (const auto& p : m_expPlaced) {
+                if (std::hypot(p.X - m.X, p.Y - m.Y) <= m_expEffBlastRadius) return true;
+            }
+            for (size_t i = m_expDone; i < m_expBombs.size(); ++i) {
+                if (std::hypot(m_expBombs[i].X - m.X, m_expBombs[i].Y - m.Y) <= m_expBombs[i].Radius) return true;
+            }
+            return false;
+        };
+        for (auto& [id, mark] : m_expMarks) {
+            if (mark.Chest < 0) continue;
+            mark.Caught = caught(mark);
+            // The same marker can be listed awake and asleep under two ids.
+            const std::pair<float, float> at(std::round(mark.X), std::round(mark.Y));
+            if (std::find(counted.begin(), counted.end(), at) != counted.end()) continue;
+            counted.push_back(at);
+            ++m_expChestTotals[mark.Chest].second;
+            m_expChestTotals[mark.Chest].first += mark.Caught;
+        }
+    }
+
+    // "2/3" beside the picture of each type shown on the maps: caught by the explosives, of all seen.
+    void DrawChestTotals() {
+        const float size = ImGui::GetFontSize() * 1.5f;
+        bool first = true;
+        for (int i = 0; i < ExpChests::kCount; ++i) {
+            const auto [caught, all] = m_expChestTotals[i];
+            if (!all || !m_s.ExpChestTypes[i].Show) continue;
+            if (!first) ImGui::SameLine(0.f, ImGui::GetFontSize() * 0.8f);
+            first = false;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            DrawChestIcon(ImGui::GetWindowDrawList(), ImVec2(at.x + size * 0.5f, at.y + size * 0.5f), size, i, 1.f);
+            const std::string text = std::to_string(caught) + "/" + std::to_string(all);
+            const ImU32 color = caught == all ? IM_COL32(102, 235, 115, 255) : m_s.ExpChestTypes[i].Highlight ? IM_COL32(255, 140, 90, 255) : IM_COL32(200, 205, 215, 255);
+            const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
+            ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + size + 3.f, at.y + (size - ts.y) * 0.5f), color, text.c_str());
+            ImGui::Dummy(ImVec2(size + 3.f + ts.x, size));
+        }
     }
 
     void DrawExpeditionPlanOnMap(ImDrawList* dl, float playerZ) const {
@@ -6860,9 +7009,11 @@ private:
         group(I18n::Key("sec_exp_large_map"), {
             { I18n::Key("settings_exp_map_route"), &m_s.ShowExpRouteOnMap, planner },
             { I18n::Key("settings_exp_map_circles"), &m_s.ShowExpMapCircles, planner && m_s.ShowExpRouteOnMap },
+            { I18n::Key("settings_exp_chests_map"), &m_s.ShowExpChestsOnMap, planner },
             { I18n::Key("settings_show_runeshape_map"), &m_s.ShowRuneshapeMapTags, true } });
         group(I18n::Key("sec_exp_minimap"), {
             { I18n::Key("settings_exp_minimap_next"), &m_s.ShowExpMinimapNext, planner },
+            { I18n::Key("settings_exp_chests_minimap"), &m_s.ShowExpChestsMinimap, planner },
             { I18n::Key("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap, true } });
         group(I18n::Key("sec_exp_ingame"), {
             { I18n::Key("settings_exp_world_ring"), &m_s.ShowExpWorldRing, planner },
@@ -6871,6 +7022,7 @@ private:
         const bool folded = m_s.RuneshapeListsFolded, window = lists || (planner && m_s.ShowExpRuneWindow);
         group(I18n::Key("sec_rune_window"), {
             { I18n::Key("settings_exp_rune_window"), &m_s.ShowExpRuneWindow, planner },
+            { I18n::Key("settings_exp_chest_totals"), &m_s.ShowExpChestTotals, planner && m_s.ShowExpRuneWindow },
             { I18n::Key("settings_show_runeshape_hud"), &m_s.ShowRuneshapeHud, true },
             { I18n::Key("settings_runeshape_minimized"), &m_s.RuneshapeHudMinimized, window },
             { I18n::Key("settings_runeshape_folded"), &m_s.RuneshapeListsFolded, lists },
@@ -7176,14 +7328,52 @@ private:
         ImGui::TextDisabled("%s", I18n::Tr("hint_exp_targets"));
         const auto weight = [](const char* label, float* value) { Ui::Slider(label, value, 0.f, 100.f, "%.0f"); };
         weight(I18n::TrId("settings_exp_w_remnant"),   &m_s.ExpWeightRemnant);
-        weight(I18n::TrId("settings_exp_w_chest"),     &m_s.ExpWeightChest);
-        weight(I18n::TrId("settings_exp_w_currency"),  &m_s.ExpWeightChestCurrency);
-        weight(I18n::TrId("settings_exp_w_rare"),      &m_s.ExpWeightChestRare);
         weight(I18n::TrId("settings_exp_w_logbook"),   &m_s.ExpWeightLogbook);
         weight(I18n::TrId("settings_exp_w_strongbox"), &m_s.ExpWeightStrongbox);
         weight(I18n::TrId("settings_exp_w_elite"),     &m_s.ExpWeightElite);
         weight(I18n::TrId("settings_exp_w_monster"),   &m_s.ExpWeightMonster);
         weight(I18n::TrId("settings_exp_w_other"),     &m_s.ExpWeightOther);
+        DrawExpeditionChestTypes();
+    }
+
+    // One row for each chest type: its picture, what the maps show of it and its weight.
+    void DrawExpeditionChestTypes() {
+        Ui::Section(I18n::Tr("sec_exp_chests"));
+        if (!ImGui::BeginTable("##exp_chests", 5, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) return;
+        ImGui::TableSetupColumn("##icon");
+        ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_chest"));
+        ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_show"));
+        ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_highlight"));
+        ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_weight"), ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+        const float size = ImGui::GetFrameHeight() * 1.3f, down = (size - ImGui::GetFrameHeight()) * 0.5f;
+        for (int i = 0; i < ExpChests::kCount; ++i) {
+            ExpChests::Setting& chest = m_s.ExpChestTypes[i];
+            const auto next = [&] {
+                ImGui::TableNextColumn();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + down);
+            };
+            ImGui::PushID(i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            DrawChestIcon(ImGui::GetWindowDrawList(), ImVec2(at.x + size * 0.5f, at.y + size * 0.5f), size, i, ImGui::GetStyle().Alpha);
+            ImGui::Dummy(ImVec2(size, size));
+            next();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(I18n::Tr(ExpChests::kTypes[i].NameKey));
+            next();
+            Ui::Switch("##show", &chest.Show);
+            next();
+            ImGui::BeginDisabled(!chest.Show);
+            Ui::Switch("##highlight", &chest.Highlight);
+            ImGui::EndDisabled();
+            next();
+            ImGui::SetNextItemWidth(-1.f);
+            Ui::Bar("##weight", &chest.Weight, 0.f, 100.f, "%.0f");
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
     }
 
     void DrawExpeditionRelicWeights() {
@@ -7466,6 +7656,8 @@ private:
     std::unordered_map<uint64_t, ExpPlan::Node> m_expRemnants;         // likewise
     std::vector<ExpPoint>                 m_expPlacedBefore;           // explosives and marks of the scan before
     std::unordered_map<uint32_t, ExpMark> m_expMarksBefore;
+    std::set<std::string>                 m_expChestKinds;             // icon and model of the chests seen in this area
+    std::array<std::pair<int, int>, ExpChests::kTypes.size()> m_expChestTotals{};   // caught by the explosives, seen
     std::unordered_map<uint64_t, ExpAdvice> m_expAdvice;               // by device, for the game's list
     uint64_t                              m_expFrameDevice = 0;        // whose list is open
     ExpAdvice                             m_expHeld;                   // shown while it is open

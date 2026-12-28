@@ -68,7 +68,7 @@ inline uint64_t RuneMask(std::string_view names) {
     return mask;
 }
 
-enum class Kind { Monster, Elite, Chest, ChestCurrency, ChestRare, Strongbox, Logbook, Relic, Henge, Remnant, Explodes, Other };
+enum class Kind { Monster, Elite, Chest, Strongbox, Logbook, Relic, Henge, Remnant, Explodes, Other };
 
 // One of the rewards a Remnant offers, and what taking it brings.
 struct Option {
