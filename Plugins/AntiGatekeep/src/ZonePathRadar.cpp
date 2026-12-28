@@ -1096,8 +1096,9 @@ private:
         const auto now = std::chrono::steady_clock::now();
         const int dx = playerX - way.FromX, dy = playerY - way.FromY;
         const int step = way.Path.empty() ? 40 : kRepathMoveCells;
+        const auto wait = std::chrono::milliseconds((std::max)(size_t{250}, m_markerWays.size() * 30));   // so that all get their turn
         const bool isNew = way.At == std::chrono::steady_clock::time_point{};
-        if (now >= until || (!isNew && (dx * dx + dy * dy < step * step || now - way.At < std::chrono::milliseconds(250)))) return way.Path;
+        if (now >= until || (!isNew && (dx * dx + dy * dy < step * step || now - way.At < wait))) return way.Path;
         way.FromX = playerX;
         way.FromY = playerY;
         way.At = now;
