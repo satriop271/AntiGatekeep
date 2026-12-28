@@ -489,6 +489,7 @@ private:
         StaticLeagueKind LeagueKind = StaticLeagueKind::None;
         std::vector<ZonePath::GridPt> Path;
         bool        Unreachable = false;    // no way was found, which takes the longest to find out
+        ZonePath::GridPt Short{ -1, -1 };   // or only one to this cell near it
     };
 
     static constexpr int    kStep            = 4;
@@ -885,8 +886,17 @@ private:
                 continue;
             }
             if (target.Unreachable && !m_pathRetry) continue;
-            target.Path = ZonePath::FindPath(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
-                                             playerX, playerY, target.GridX, target.GridY);
+            const auto way = [&](int x, int y, ZonePath::GridPt* stoppedAt) {
+                return ZonePath::FindPath(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
+                                          playerX, playerY, x, y, stoppedAt);
+            };
+            if (target.Short.x >= 0 && !m_pathRetry) {
+                target.Path = way(target.Short.x, target.Short.y, nullptr);
+                if (!target.Path.empty()) target.Path.push_back({ target.GridX, target.GridY });
+                continue;
+            }
+            target.Short = { -1, -1 };
+            target.Path = way(target.GridX, target.GridY, &target.Short);
             target.Unreachable = target.Path.empty();
         }
     }
