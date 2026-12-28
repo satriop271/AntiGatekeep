@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.5
+
+**New**
+- Atlas bookmarks also find maps by modifier, such as Grand Mirror, Corruption or Breach. The "Atlas" tab has a second list for them: type a part of the name, or pick from what your atlas has. It starts with "Grand Mirror".
+- The atlas window shows two lists, "By name" and "By modifier". A map in the second one says why it is there, as "Razed Fields (Grand Mirror)".
+- The x at the end of a row takes that map off the list for good. "Clear the list and start over" in the "Atlas" tab brings such maps back.
+- Click the title of the atlas window to minimize it, and again to open it. The rings on the atlas stay.
+
+**Good to know**
+- The game's own data is read for this, and a game patch can move it. If maps are missing from "By modifier", `config/atlas_log.txt` tells what was read.
+
 ## 1.9.4
 
 **New**
