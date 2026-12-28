@@ -87,16 +87,12 @@ struct State {
 
 class Reader {
 public:
-    // The console is looked for once a second and read five times a second while it is open.
+    // Looks for the console a little on every frame, and reads it five times a second while it is open.
     const State& Update(const PluginSDK::Context& ctx) {
         m_ctx = &ctx;
         const auto now = std::chrono::steady_clock::now();
         if (m_console && !ctx.Ui.IsVisible(m_console)) m_state.Open = false;
-        if (!m_state.Open) {
-            if (now - m_searched < std::chrono::seconds(1)) return m_state;
-            m_searched = now;
-            if (!Find()) return m_state;
-        }
+        if (!m_state.Open && !Reopened(now) && !Search(now)) return m_state;
         if (now - m_read >= std::chrono::milliseconds(200)) {
             m_read = now;
             ReadTiles();
@@ -105,6 +101,9 @@ public:
         ReadLattice();
         return m_state;
     }
+
+    // What the last Update found.
+    const State& Now() const { return m_state; }
 
     // The card in the game's own list that the point is on, or -1.
     int CardAt(const ImVec2& point) const {
@@ -133,11 +132,10 @@ private:
     static constexpr size_t kTilePlace    = 0x4FC;      // how far from the entrance, column, room, tier
     static constexpr size_t kCardPicture  = 0x238;
     static constexpr size_t kMedallion    = 0x528;
+    static constexpr int    kGridDepth    = 4;          // how far below the root the grid can lie
+    static constexpr size_t kMostElements = 20000;      // one search looks at no more than this
 
     // The tiles carry their place as a name: "(0, 4)" is the entrance, the first number counts away from it.
-    static std::string TileName(int cell) {
-        return "(" + std::to_string(Temple::kSize - 1 - Temple::Row(cell)) + ", " + std::to_string(Temple::Col(cell)) + ")";
-    }
     static int CellOfTile(const std::string& name) {
         if (name.size() != 6 || name[0] != '(' || name[2] != ',' || name[5] != ')') return -1;
         const int away = name[1] - '0', col = name[4] - '0';
@@ -145,24 +143,61 @@ private:
         return Temple::At(col, Temple::kSize - 1 - away);
     }
 
-    bool Find() {
-        m_state = {};
-        m_console = 0;
-        const auto found = m_ctx->Ui.FindElements(0, TileName(Temple::kEntrance), PluginSDK::UiMatchKind::ControlName, 5, true, 1);
-        if (found.empty()) return false;
-        const uintptr_t grid = m_ctx->Ui.Read(found[0]).ParentAddress;
-        const auto tiles = m_ctx->Ui.GetChildren(grid);
-        if (tiles.size() != static_cast<size_t>(Temple::kCells)) return false;
-        m_tiles.fill(0);
-        for (const uintptr_t tile : tiles) {
-            const int cell = CellOfTile(m_ctx->Ui.GetControlName(tile));
-            if (cell >= 0) m_tiles[static_cast<size_t>(cell)] = tile;
+    // The console seen before, open again: found without a search.
+    bool Reopened(std::chrono::steady_clock::time_point now) {
+        if (!m_console || now - m_checked < std::chrono::milliseconds(200)) return false;
+        m_checked = now;
+        for (const uintptr_t part : m_above) if (!m_ctx->Ui.IsVisible(part)) return false;
+        return Use(m_grid);
+    }
+
+    // Goes through the visible interface, the upper levels first, for the element that holds the 81 tiles.
+    // A whole search took up to 0.3 s with a big window open, and PoeFixer switches off a plugin that
+    // takes 50 ms. So each frame does a small piece of it, with a pause between two searches.
+    bool Search(std::chrono::steady_clock::time_point now) {
+        if (m_next >= m_queue.size()) {
+            if (now < m_pause) return false;
+            m_queue.assign(1, { m_ctx->Ui.GetGameUiRoot(), 0 });
+            m_next = 0;
         }
-        for (const uintptr_t tile : m_tiles) if (!tile) return false;
-        m_console = m_ctx->Ui.Read(grid).ParentAddress;
-        m_state.Open = m_console != 0;
+        do {
+            const Step step = m_queue[m_next++];
+            if (!step.Element || (step.Depth > 0 && !m_ctx->Ui.IsVisible(step.Element))) continue;
+            const auto parts = m_ctx->Ui.GetChildren(step.Element);
+            if (parts.size() == static_cast<size_t>(Temple::kCells) && Use(step.Element)) return true;
+            if (step.Depth < kGridDepth && m_queue.size() + parts.size() <= kMostElements) {
+                for (const uintptr_t part : parts) m_queue.push_back({ part, step.Depth + 1 });
+            }
+        } while (m_next < m_queue.size() && std::chrono::steady_clock::now() - now < std::chrono::microseconds(1500));
+        if (m_next >= m_queue.size()) m_pause = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        return false;
+    }
+
+    // Takes this element as the grid if its parts are the 81 tiles.
+    bool Use(uintptr_t grid) {
+        const auto parts = m_ctx->Ui.GetChildren(grid);
+        if (parts.size() != static_cast<size_t>(Temple::kCells)) return false;
+        std::array<uintptr_t, Temple::kCells> tiles{};
+        for (const uintptr_t part : parts) {
+            const int cell = CellOfTile(m_ctx->Ui.GetControlName(part));
+            if (cell < 0) return false;
+            tiles[static_cast<size_t>(cell)] = part;
+        }
+        for (const uintptr_t tile : tiles) if (!tile) return false;
+        const uintptr_t console = m_ctx->Ui.Read(grid).ParentAddress;
+        if (!console) return false;
+        m_state = {};
+        m_state.Open = true;
+        m_tiles = tiles;
+        m_grid = grid;
+        m_console = console;
+        m_above.clear();
+        const uintptr_t root = m_ctx->Ui.GetGameUiRoot();
+        for (uintptr_t at = grid; at && at != root && m_above.size() <= kGridDepth; at = m_ctx->Ui.Read(at).ParentAddress) m_above.push_back(at);
         m_read = {};
-        return m_state.Open;
+        m_queue.clear();
+        m_next = 0;
+        return true;
     }
 
     // The name of the picture a slot holds: slot > picture > name.
@@ -265,10 +300,14 @@ private:
 
     const PluginSDK::Context*                m_ctx = nullptr;
     std::array<uint64_t, Temple::kCells>     m_raw{};    // each tile's room, links and tier as they are, for the dump
-    uintptr_t                                m_console = 0;
+    struct Step { uintptr_t Element; int Depth; };
+    std::vector<Step>                        m_queue;    // the search: what is still to look at from m_next on
+    size_t                                   m_next = 0;
+    uintptr_t                                m_console = 0, m_grid = 0;
+    std::vector<uintptr_t>                   m_above;    // the grid and what it lies in, up to the root
     std::array<uintptr_t, Temple::kCells>    m_tiles{};
     State                                    m_state;
-    std::chrono::steady_clock::time_point    m_searched{}, m_read{};
+    std::chrono::steady_clock::time_point    m_pause{}, m_checked{}, m_read{};
 };
 
 } // namespace TempleReader

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.7
+
+**Changed**
+- Temple planner: paths come first. Smithies and Golem Works are only suggested from the top corner on, once the paths are there.
+- When the Architect stands where the paths have to go, the plan is to reach him and kill him once so that he moves away.
+
+**Fixed**
+- Working out the temple plan could hold up the game for up to 0.4 seconds, which could make PoeFixer switch the plugin off. It is faster now and runs beside the game, and the search for the temple window is spread over many frames.
+- No more suggested paths that only join a path behind a room, and no long detours along the edge.
+
 ## 1.9.6
 
 **New**

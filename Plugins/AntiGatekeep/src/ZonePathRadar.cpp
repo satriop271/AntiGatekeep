@@ -46,9 +46,11 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <sstream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -1524,16 +1526,35 @@ private:
         return Temple::ReadLink(m_s.TempleLink, own) ? Temple::LayoutOf(own) : Temple::GuideLayout(Temple::Goal::Lock);
     }
 
+    // A plan with the temple it is for.
+    struct TemplePlanned {
+        Temple::Board   Tiles;
+        Temple::Planner Maker;
+        Temple::Plan    Steps;
+        TemplePlanned(const Temple::Board& tiles, Temple::Layout layout) : Tiles(tiles), Maker(tiles, std::move(layout)) {}
+    };
+
+    // A plan can take longer than a frame may, so it is worked out beside the drawing. Until it is ready
+    // the one before stays. Only values go in and out: nothing there reads the game.
     void PlanTemple() {
         if (!m_templeSeen) return;
-        if (m_templePlanner && m_templeGoal == m_s.TempleGoal && m_templeLink == m_s.TempleLink && m_templeMedallions == m_s.TempleUseMedallions) return;
-        m_templeGoal = m_s.TempleGoal;
-        m_templeLink = m_s.TempleLink;
-        m_templeMedallions = m_s.TempleUseMedallions;
-        m_templePlanner.emplace(m_templeBoard, TempleLayout());
-        m_templePlanner->SetCalm(m_s.TempleCalm);
-        m_templePlanner->SetLocked(m_templeLocked);
-        m_templePlan = m_templePlanner->Run(m_templeCards, m_templeMedallions ? m_templeHeld : Temple::Medallions{});
+        if (m_templeGoal != m_s.TempleGoal || m_templeLink != m_s.TempleLink || m_templeMedallions != m_s.TempleUseMedallions) {
+            m_templeGoal = m_s.TempleGoal;
+            m_templeLink = m_s.TempleLink;
+            m_templeMedallions = m_s.TempleUseMedallions;
+            m_templeStale = true;
+        }
+        if (m_templeJob.valid() && m_templeJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) m_templePlanned = m_templeJob.get();
+        if (!m_templeStale || m_templeJob.valid()) return;
+        m_templeStale = false;
+        m_templeJob = std::async(std::launch::async, [tiles = m_templeBoard, layout = TempleLayout(), calm = m_s.TempleCalm, locked = m_templeLocked,
+                                                      cards = m_templeCards, held = m_templeMedallions ? m_templeHeld : Temple::Medallions{}] {
+            auto made = std::make_shared<TemplePlanned>(tiles, layout);
+            made->Maker.SetCalm(calm);
+            made->Maker.SetLocked(locked);
+            made->Steps = made->Maker.Run(cards, held);
+            return made;
+        });
     }
 
     void LoadTemplePictures() {
@@ -1547,35 +1568,39 @@ private:
         if (!m_s.ShowTemplePlanner) return;
         TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
         const TempleAtlas::Points before = points;
-        if (m_templeAtlas.Update(*ctx(), points) && points != before) {
+        bool pointsRead = false;
+        Timed("temple: atlas tree", [&] { pointsRead = m_templeAtlas.Update(*ctx(), points); });
+        if (pointsRead && points != before) {
             m_s.TemplePoints = points.Spent;
             m_s.TemplePointsTotal = points.Total;
             m_s.TempleCalm = points.Calm;
             m_s.Save(DirectoryPath());
-            m_templePlanner.reset();     // plans with what the passives take off
+            m_templeStale = true;        // plans with what the passives take off
         }
-        const TempleReader::State& temple = m_temple.Update(*ctx());
+        Timed("temple: console", [&] { m_temple.Update(*ctx()); });
+        const TempleReader::State& temple = m_temple.Now();
         if (!temple.Open) return;
         if (temple.Readable && (!m_templeSeen || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != temple.Held)) {
-            m_templeLocked = m_templeSeen ? Temple::LockedNow(m_templeLocked, m_templePlan, m_templeBoard, temple.Tiles, m_templeHeld.Protect, temple.Held.Protect)
+            m_templeLocked = m_templeSeen && m_templePlanned ? Temple::LockedNow(m_templeLocked, m_templePlanned->Steps, m_templeBoard, temple.Tiles, m_templeHeld.Protect, temple.Held.Protect)
                                           : std::vector<int>{};
             m_templeSeen = true;
             m_templeSeenTried = true;
             m_templeBoard = temple.Tiles;
             m_templeCards = temple.Cards;
             m_templeHeld = temple.Held;
-            m_templePlanner.reset();
+            m_templeStale = true;
             std::ofstream(TempleSeenPath(), std::ios::trunc) << Temple::WriteSeen(m_templeBoard, m_templeCards, m_templeHeld);
         }
-        PlanTemple();
+        Timed("temple: plan", [&] { PlanTemple(); });
+        if (!m_templePlanned) return;
         LoadTemplePictures();
         const float now = static_cast<float>(ImGui::GetTime());
         if (temple.Readable && temple.Grid.Valid) {
             // The same step lights up when the mouse is on the card in the game's list.
             const int card = m_templeFocus.empty() ? m_temple.CardAt(ImGui::GetIO().MousePos) : -1;
-            for (const auto& move : m_templePlan.Moves) if (card >= 0 && move.Card == card && move.Where >= 0) m_templeFocus = { move.Where };
+            for (const auto& move : m_templePlanned->Steps.Moves) if (card >= 0 && move.Card == card && move.Where >= 0) m_templeFocus = { move.Where };
             if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
-                TempleView::DrawOnGame(dl, temple.Grid, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleLoose);
+                TempleView::DrawOnGame(dl, temple.Grid, m_templePlanned->Steps, m_templePictures, m_templeFocus, now, m_s.ShowTempleLoose);
             }
         }
         if (!m_s.ShowTempleSteps) { m_templeFocus.clear(); return; }
@@ -1595,7 +1620,7 @@ private:
             ImGui::SetWindowFontScale(m_s.TempleHudScale);
             ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Atziri's Temple");
             EndTitle(m_templeTitle, onTitle);
-            if (temple.Readable) m_templeFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleMap, m_s.ShowTempleLoose, points);
+            if (temple.Readable) m_templeFocus = TempleView::DrawWindow(m_templePlanned->Tiles, m_templePlanned->Maker, m_templePlanned->Steps, m_templePictures, m_templeFocus, now, m_s.ShowTempleMap, m_s.ShowTempleLoose, points);
             else ImGui::TextUnformatted("The game changed: I can't read the rooms any more.");
             // Kept on the screen when it is wider than the room it was put in.
             const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), screen = ImGui::GetIO().DisplaySize;
@@ -6878,8 +6903,10 @@ private:
         std::vector<int> focus;
         if (m_templeSeen) {
             PlanTemple();
+        }
+        if (m_templeSeen && m_templePlanned) {
             const TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
-            focus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeTabFocus,
+            focus = TempleView::DrawWindow(m_templePlanned->Tiles, m_templePlanned->Maker, m_templePlanned->Steps, m_templePictures, m_templeTabFocus,
                                            static_cast<float>(ImGui::GetTime()), true, m_s.ShowTempleLoose, points, kZoom);
         }
 
@@ -7744,8 +7771,9 @@ private:
     TempleAtlas::Reader m_templeAtlas;
     TempleView::Pictures                  m_templePictures;
     bool                                  m_templePicturesTried = false;
-    std::optional<Temple::Planner>        m_templePlanner;
-    Temple::Plan                          m_templePlan;
+    std::shared_ptr<TemplePlanned>        m_templePlanned;   // the newest plan that is ready
+    std::future<std::shared_ptr<TemplePlanned>> m_templeJob; // the one being worked out
+    bool                                  m_templeStale = true;
     std::vector<int>                      m_templeFocus;     // the tiles of the step the mouse is on
     Temple::Board                         m_templeBoard{};   // what the plan was made for
     std::vector<Temple::Card>             m_templeCards;
@@ -7875,6 +7903,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.6",
+    "1.9.7",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
