@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.4
+
+**New**
+- Maps with "+1 Verisium Remnant with at least N Rune slots": the Expedition window and both maps mark the Remnant that comes from this modifier, so that you know which one to reroll. For N = 7: "7+ safe" (green) when only one Remnant fits, "7+ likely" (blue) for the best guess among several, "7+ ?" (amber) for the others. One that drops below 7 after a reroll loses its mark.
+
+**Good to know**
+- "Likely" is the Remnant with the lowest number in the map. That fitted all three maps it was checked on; the game does not say which one it is.
+- On these maps the plugin notes the game's data of each Remnant in `config/remnant_log.txt` (12 MB at most), to check that rule. The file can be deleted.
+
 ## 1.9.3
 
 **New**
