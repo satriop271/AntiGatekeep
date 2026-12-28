@@ -231,5 +231,15 @@
   "settings_exp_col_highlight": "Hervorheben",
   "settings_exp_chests_map": "Truhensymbole",
   "settings_exp_chests_minimap": "Truhensymbole",
-  "settings_exp_chest_totals": "Von der Route erfasste Truhen"
+  "settings_exp_chest_totals": "Von der Route erfasste Truhen",
+  "settings_exp_profile": "Profil",
+  "btn_exp_profile_new": "Neu",
+  "btn_exp_profile_rename": "Umbenennen",
+  "btn_exp_profile_delete": "Löschen",
+  "btn_exp_profile_reset": "Zurücksetzen",
+  "btn_exp_profile_cancel": "Abbrechen",
+  "hint_exp_profile": "Ein Profil enthält alle Gewichte, die Truhenschalter und die Prioritäten. Ein neues beginnt als Kopie des aktuellen, und Änderungen gelten für das hier gewählte Profil.",
+  "hint_exp_profile_name": "Profilname",
+  "ask_exp_profile_delete": "Dieses Profil löschen?",
+  "ask_exp_profile_reset": "Alle Gewichte auf die ursprünglichen zurücksetzen?"
 }

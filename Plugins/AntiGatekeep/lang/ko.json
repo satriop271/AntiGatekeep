@@ -231,5 +231,15 @@
   "settings_exp_col_highlight": "강조",
   "settings_exp_chests_map": "상자 아이콘",
   "settings_exp_chests_minimap": "상자 아이콘",
-  "settings_exp_chest_totals": "경로에 포함된 상자"
+  "settings_exp_chest_totals": "경로에 포함된 상자",
+  "settings_exp_profile": "프로필",
+  "btn_exp_profile_new": "새로 만들기",
+  "btn_exp_profile_rename": "이름 변경",
+  "btn_exp_profile_delete": "삭제",
+  "btn_exp_profile_reset": "초기화",
+  "btn_exp_profile_cancel": "취소",
+  "hint_exp_profile": "프로필에는 모든 가중치, 상자 설정, 우선순위가 저장됩니다. 새 프로필은 현재 프로필의 복사본으로 시작하며, 변경 사항은 여기서 선택한 프로필에 저장됩니다.",
+  "hint_exp_profile_name": "프로필 이름",
+  "ask_exp_profile_delete": "이 프로필을 삭제할까요?",
+  "ask_exp_profile_reset": "모든 가중치를 처음 값으로 되돌릴까요?"
 }

@@ -5,9 +5,9 @@
 
 #pragma once
 
-#include "ExpeditionChests.h"
 #include "ExpeditionPlanner.h"
 #include "ExpeditionProfile.h"
+#include "ExpeditionWeights.h"
 
 #include <array>
 #include <initializer_list>
@@ -31,7 +31,7 @@ struct TargetRule {
     std::string Category; // optional: "next", "main", "optional"
 };
 
-struct ZonePathSettings {
+struct ZonePathSettings : ExpeditionWeights {
     bool  DrawPathLines      = true;
     bool  DrawTargetLabels   = true;
     bool  UseAutoHeuristic   = true;
@@ -139,28 +139,13 @@ struct ZonePathSettings {
     float ExpMapPlaceRange       = 90.f;     // normal maps
     float ExpMapBlastSize        = 28.f;
     float ExpTargetRadius        = 350.f;    // normal maps only
-    float ExpMinDivPriority      = 0.5f;
-    bool  ExpPrioritizeExpensive = true;
-    bool  ExpBiggestLast         = false;
     bool  ShowExpRuneWindow      = true;
     bool  ShowExpGoldFrame       = true;
-    float ExpWeightRemnant       = 60.f;     // 0 ignores a target, 100 always goes for it
-    std::array<ExpChests::Setting, ExpChests::kTypes.size()> ExpChestTypes = ExpChests::Defaults();
     bool  ShowExpChestsOnMap     = true;     // the large map
     bool  ShowExpChestsMinimap   = true;
     bool  ShowExpChestTotals     = true;     // in the Expedition window
-    float ExpWeightLogbook       = 40.f;
-    float ExpWeightStrongbox     = 60.f;
-    float ExpWeightElite         = 15.f;
-    float ExpWeightMonster       = 5.f;
-    float ExpWeightRelic         = 20.f;     // below 0 is avoided
-    float ExpWeightOther         = 30.f;
-    std::array<float, ExpPlan::kRuneCount> ExpRuneWeights     = DefaultRuneWeights();
-    std::array<float, ExpPlan::kRuneCount> ExpTransferWeights = DefaultTransferWeights();  // -1 = as the rune weight
-
-    std::map<std::string, float> ExpRelicMods;   // by the game's modifier id; -100 = never blast such a relic
     bool        ExpWeightsKnown  = false;        // false until weights were saved or taken over once
-    std::string ExpProfileName;                  // PoeFixer's profile they came from
+    ExpeditionProfiles ExpProfiles;
 
     // Takes over the profile in use in PoeFixer's own Expedition planner.
     bool ImportExpeditionProfile(const std::filesystem::path& directory) {
@@ -192,23 +177,24 @@ struct ZonePathSettings {
         if (profile->PriceBoostMinDiv) ExpMinDivPriority = std::clamp(*profile->PriceBoostMinDiv, 0.f, 50.f);
         if (profile->FinaleBias) ExpBiggestLast = *profile->FinaleBias > 0.f;
         if (profile->NormalTargetRadius) ExpTargetRadius = std::clamp(*profile->NormalTargetRadius, 100.f, 1000.f);
-        ExpProfileName = profile->Name;
         ExpWeightsKnown = true;
         return true;
     }
 
-    static std::array<float, ExpPlan::kRuneCount> DefaultRuneWeights() {
-        std::array<float, ExpPlan::kRuneCount> w{};
-        w.fill(30.f);
-        return w;
-    }
-    // A golden rune is worth more than anything else it could catch, the rare ones the most.
-    static std::array<float, ExpPlan::kRuneCount> DefaultTransferWeights() {
-        std::array<float, ExpPlan::kRuneCount> w{};
-        w.fill(40.f);
-        for (int r = ExpPlan::kFirstRareRune; r <= ExpPlan::kLastRareRune; ++r) w[r] = 70.f;
-        w[ExpPlan::kOpulentRune] = 100.f;
-        return w;
+    // The same as a profile of its own, brought up to date when it is there already.
+    bool ImportAsProfile(const std::filesystem::path& directory) {
+        constexpr const char* kImported = "PoeFixer";
+        ZonePathSettings read = *this;
+        if (!read.ImportExpeditionProfile(directory)) return false;
+        if (!ExpProfiles.Add(kImported, *this)) {
+            const auto& all = ExpProfiles.All();
+            for (size_t i = 0; i < all.size(); ++i) {
+                if (all[i].Name == kImported) ExpProfiles.Select(i, *this);
+            }
+        }
+        static_cast<ExpeditionWeights&>(*this) = read;
+        ExpTargetRadius = read.ExpTargetRadius;
+        return true;
     }
 
     bool  ShowLevelingHud      = true;
@@ -370,39 +356,17 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     out << "  \"ExpGrandCharges\": "        << ExpGrandCharges << ",\n";
     for (const auto& [key, value] : std::initializer_list<std::pair<const char*, float>>{
              { "ExpPlaceRange", ExpPlaceRange }, { "ExpBlastSize", ExpBlastSize },
-             { "ExpMapPlaceRange", ExpMapPlaceRange }, { "ExpMapBlastSize", ExpMapBlastSize }, { "ExpTargetRadius", ExpTargetRadius },
-             { "ExpWeightRemnant", ExpWeightRemnant },
-             { "ExpWeightLogbook", ExpWeightLogbook }, { "ExpWeightStrongbox", ExpWeightStrongbox }, { "ExpWeightElite", ExpWeightElite },
-             { "ExpWeightMonster", ExpWeightMonster }, { "ExpWeightRelic", ExpWeightRelic },
-             { "ExpWeightOther", ExpWeightOther } }) {
+             { "ExpMapPlaceRange", ExpMapPlaceRange }, { "ExpMapBlastSize", ExpMapBlastSize }, { "ExpTargetRadius", ExpTargetRadius } }) {
         out << "  \"" << key << "\": " << value << ",\n";
     }
     for (const auto& [key, value] : std::initializer_list<std::pair<const char*, bool>>{
-             { "ExpPrioritizeExpensive", ExpPrioritizeExpensive }, { "ExpBiggestLast", ExpBiggestLast },
              { "ShowExpRouteOnMap", ShowExpRouteOnMap }, { "ShowExpMapCircles", ShowExpMapCircles },
              { "ShowExpRuneWindow", ShowExpRuneWindow }, { "ShowExpGoldFrame", ShowExpGoldFrame },
              { "ShowExpChestsOnMap", ShowExpChestsOnMap }, { "ShowExpChestsMinimap", ShowExpChestsMinimap },
              { "ShowExpChestTotals", ShowExpChestTotals } }) {
         out << "  \"" << key << "\": " << (value ? "true" : "false") << ",\n";
     }
-    for (int i = 0; i < ExpChests::kCount; ++i) {
-        const std::string key = std::string("  \"ExpChest") + ExpChests::kTypes[i].Id;
-        out << key << "Weight\": " << ExpChestTypes[i].Weight << ",\n";
-        out << key << "Show\": " << (ExpChestTypes[i].Show ? "true" : "false") << ",\n";
-        out << key << "Highlight\": " << (ExpChestTypes[i].Highlight ? "true" : "false") << ",\n";
-    }
-    out << "  \"ExpRelicMods\": {";
-    for (auto it = ExpRelicMods.begin(); it != ExpRelicMods.end(); ++it) {
-        out << (it == ExpRelicMods.begin() ? "" : ", ") << "\"" << it->first << "\": " << it->second;
-    }
-    out << "},\n";
-    for (const auto& [key, list] : { std::pair{ "ExpRuneWeights", &ExpRuneWeights },
-                                     std::pair{ "ExpTransferWeights", &ExpTransferWeights } }) {
-        out << "  \"" << key << "\": [";
-        for (size_t i = 0; i < list->size(); ++i) out << (i ? ", " : "") << (*list)[i];
-        out << "],\n";
-    }
-    out << "  \"ExpMinDivPriority\": "      << ExpMinDivPriority << ",\n";
+    ExpeditionWeights::Write(out);
     out << "  \"ShowMechanic\": "       << (ShowMechanic     ? "true" : "false") << ",\n";
     out << "  \"DrawMechanicLine\": "   << (DrawMechanicLine ? "true" : "false") << ",\n";
     out << "  \"MechanicR\": " << MechanicColor.x << ",\n";
@@ -475,6 +439,9 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     writeColor("TransitionColor",   TransitionColor,   true);
     writeColor("WalkableColor",     WalkableColor,     false);
     out << "}\n";
+
+    std::ofstream profiles(directory / "config" / "expedition_profiles.json");
+    if (profiles.is_open()) ExpProfiles.Write(profiles, *this);
 }
 
 inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
@@ -550,8 +517,6 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowExpWorldRing       = readBool("ShowExpWorldRing", ShowExpWorldRing);
             ShowExpMinimapNext     = readBool("ShowExpMinimapNext", ShowExpMinimapNext);
             ExpAutoScaleMods       = readBool("ExpAutoScaleMods", ExpAutoScaleMods);
-            ExpPrioritizeExpensive = readBool("ExpPrioritizeExpensive", ExpPrioritizeExpensive);
-            ExpBiggestLast         = readBool("ExpBiggestLast", ExpBiggestLast);
             ShowExpRouteOnMap      = readBool("ShowExpRouteOnMap", ShowExpRouteOnMap);
             ShowExpMapCircles      = readBool("ShowExpMapCircles", ShowExpMapCircles);
             ShowExpRuneWindow      = readBool("ShowExpRuneWindow", ShowExpRuneWindow);
@@ -659,41 +624,8 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("ExpMapPlaceRange", 40.0f, 260.0f, ExpMapPlaceRange);
             readFloat("ExpMapBlastSize", 10.0f, 120.0f, ExpMapBlastSize);
             readFloat("ExpTargetRadius", 100.0f, 1000.0f, ExpTargetRadius);
-            readFloat("ExpWeightRemnant", 0.0f, 100.0f, ExpWeightRemnant);
-            readFloat("ExpWeightStrongbox", 0.0f, 100.0f, ExpWeightStrongbox);
-            // Up to 1.9.5 there was one weight for all but currency chests, and the one for rare currency had no effect.
-            readFloat("ExpWeightChestCurrency", 0.0f, 100.0f, ExpChestTypes[ExpChests::kCurrency].Weight);
-            for (int i = 0; i < ExpChests::kCount; ++i) {
-                const std::string key = std::string("ExpChest") + ExpChests::kTypes[i].Id;
-                ExpChests::Setting& chest = ExpChestTypes[i];
-                readFloat((key + "Weight").c_str(), 0.0f, 100.0f, chest.Weight);
-                chest.Show = readBool((key + "Show").c_str(), chest.Show);
-                chest.Highlight = readBool((key + "Highlight").c_str(), chest.Highlight);
-            }
-            readFloat("ExpWeightLogbook", 0.0f, 100.0f, ExpWeightLogbook);
-            if (const auto mods = ExpProfile::Value(content, "ExpRelicMods"); !mods.empty()) ExpRelicMods = ExpProfile::Numbers(mods);
+            ExpeditionWeights::Read(content);
             ExpWeightsKnown = content.find("\"ExpRuneWeights\"") != std::string::npos;
-            readFloat("ExpWeightElite", 0.0f, 100.0f, ExpWeightElite);
-            readFloat("ExpWeightMonster", 0.0f, 100.0f, ExpWeightMonster);
-            readFloat("ExpWeightRelic", -100.0f, 100.0f, ExpWeightRelic);
-            readFloat("ExpWeightOther", 0.0f, 100.0f, ExpWeightOther);
-            auto readRunes = [&](const char* key, std::array<float, ExpPlan::kRuneCount>& dst) {
-                const size_t pos = content.find(std::string("\"") + key + "\"");
-                const size_t br = pos == std::string::npos ? pos : content.find('[', pos);
-                if (br == std::string::npos) return;
-                const char* p = content.c_str() + br + 1;
-                for (float& weight : dst) {
-                    char* end = nullptr;
-                    const float v = std::strtof(p, &end);
-                    if (end == p) return;
-                    weight = std::clamp(v, -1.f, 100.f);
-                    p = end;
-                    while (*p == ' ' || *p == ',') ++p;
-                }
-            };
-            readRunes("ExpRuneWeights", ExpRuneWeights);
-            readRunes("ExpTransferWeights", ExpTransferWeights);
-            readFloat("ExpMinDivPriority", 0.0f, 50.0f, ExpMinDivPriority);
             readFloat("MonsterDotRadius", 2.0f, 14.0f, MonsterDotRadius);
             readFloat("WispIconSize", 3.0f, 16.0f, WispIconSize);
             readFloat("StrongboxHudScale", 0.6f, 2.5f, StrongboxHudScale);
@@ -767,6 +699,10 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
         }
     }
     LoadRules(directory);
+
+    std::ifstream profiles(directory / "config" / "expedition_profiles.json");
+    const std::string list((std::istreambuf_iterator<char>(profiles)), std::istreambuf_iterator<char>());
+    ExpProfiles.Read(list, *this);
 }
 
 inline void ZonePathSettings::WriteDefaultRules(const std::filesystem::path& path) const {
