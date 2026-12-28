@@ -37,13 +37,12 @@ inline constexpr int kCount = static_cast<int>(kTypes.size());
 
 struct Setting {
     float Weight = 0.f;
-    bool  Show = true;         // its icon on the maps
-    bool  Highlight = false;   // a ring around it
+    bool  Highlight = false;   // a ring around its icon on the maps
 };
 
 inline std::array<Setting, kTypes.size()> Defaults() {
     std::array<Setting, kTypes.size()> all;
-    for (size_t i = 0; i < all.size(); ++i) all[i] = { kTypes[i].Weight, true, kTypes[i].Highlight };
+    for (size_t i = 0; i < all.size(); ++i) all[i] = { kTypes[i].Weight, kTypes[i].Highlight };
     return all;
 }
 

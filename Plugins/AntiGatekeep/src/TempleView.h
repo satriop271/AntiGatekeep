@@ -128,6 +128,7 @@ inline const char* WhyText(Why why) {
         case Why::SpyDone:  return "leave: your Spymaster is tier 3";
         case Why::KeepSacrifice: return "leave: save it to change the snake's end at the Architect";
         case Why::Later:    return "leave: the line on the edge comes first";
+        case Why::AfterRoad: return "leave: starts at the top, once the paths are there";
         case Why::NoPlace:  return "leave: no good tile";
         case Why::Sacrifice: return "sacrifice the room there";
     }
@@ -169,7 +170,7 @@ inline void Dashed(ImDrawList* dl, const std::array<ImVec2, 4>& p, const ImVec4&
 inline std::string PhaseText(const Plan& plan) {
     switch (plan.Now) {
         case Phase::FindArchitect: return "I can't see the Architect on the grid";
-        case Phase::MoveArchitect: return "Step 1: move the Architect to the purple tile";
+        case Phase::MoveArchitect: return plan.OnRoad ? "Step 1: get the Architect off the road" : "Step 1: move the Architect to the purple tile";
         case Phase::KillArchitect: return "Step 1: the purple tile is his only free spot";
         case Phase::BuildSnake:    return plan.Guide ? "Step 2: build the snake to the Architect" : "Build your layout";
         case Phase::SnakeDone:     return plan.Guide ? "Snake finished: don't kill the Architect" : "Your layout is finished";
@@ -189,6 +190,10 @@ inline constexpr int kWorthATry = 15;
 inline constexpr int kLikely = 25;
 
 inline std::string AdviceText(const Plan& plan) {
+    if (plan.OnRoad) {
+        return plan.ArchitectReachable ? "He stands where the paths to the top have to go. Kill him once, so that he moves away. He needn't land on purple this time."
+                                       : "He stands where the paths to the top have to go. Put paths on the dashed orange tiles to reach him, then kill him once, so that he moves away.";
+    }
     if (plan.LockChance > 0) return "Don't kill him yet. Lock the room marked Protect with Juatalotli's Medallion first, then kill him.";
     switch (plan.Now) {
         case Phase::KillArchitect:
@@ -571,7 +576,7 @@ inline std::vector<int> DrawWindow(const Board& board, const Temple::Planner& pl
         else if (kills == 0) ImGui::TextColored(WhyColor(Why::Chain), "Temple points %d/%d: full. You can go back to a snake", points.Spent, points.Total);
         else                 ImGui::TextColored(WhyColor(Why::Chain), "Temple points %d/%d: %d more Atziri kill%s", points.Spent, points.Total, kills, kills == 1 ? "" : "s");
     }
-    if (plan.LineDone < plan.LineSize) ImGui::TextColored(kMedal, "First: Smithies and Golem Works on the edge, %d of %d stand", plan.LineDone, plan.LineSize);
+    if (plan.LineDone < plan.LineSize) ImGui::TextColored(kMedal, "First paths, then Smithies and Golem Works from the top: %d of %d stand", plan.LineDone, plan.LineSize);
     if (!plan.Rush) ImGui::TextColored(grey, plan.Guide ? "Snake %d/%d" : "Rooms %d/%d", plan.ChainDone, plan.ChainSize);
     if (markLoose) {
         ImGui::TextColored(grey, "Falls when you close: about %d, with the Architect or Atziri killed about %d", plan.LostOnClosing, plan.LostWithBoss);

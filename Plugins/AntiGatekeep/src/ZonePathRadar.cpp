@@ -46,9 +46,11 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <sstream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -468,7 +470,7 @@ public:
         DrawStrongboxesOnMap(dl, playerZ);
         DrawWisps(dl, playerZ);
         if (m_s.ShowExpeditionPlanner && m_s.ShowExpChestsOnMap) {
-            DrawChests(dl, 1.9f, [&](const ExpMark& m, float& x, float& y) { return ctx()->Render.GridToLargeMap(m.X, m.Y, m.Z - playerZ, x, y); });
+            DrawChestRings(dl, 2.5f, [&](const ExpMark& m, float& x, float& y) { return ctx()->Render.GridToLargeMap(m.X, m.Y, m.Z - playerZ, x, y); });
         }
         DrawExpeditionPlanOnMap(dl, playerZ);
         DrawRuneshapesOnMap(dl, playerZ);   // over the route, so that no reward is covered
@@ -1524,16 +1526,35 @@ private:
         return Temple::ReadLink(m_s.TempleLink, own) ? Temple::LayoutOf(own) : Temple::GuideLayout(Temple::Goal::Lock);
     }
 
+    // A plan with the temple it is for.
+    struct TemplePlanned {
+        Temple::Board   Tiles;
+        Temple::Planner Maker;
+        Temple::Plan    Steps;
+        TemplePlanned(const Temple::Board& tiles, Temple::Layout layout) : Tiles(tiles), Maker(tiles, std::move(layout)) {}
+    };
+
+    // A plan can take longer than a frame may, so it is worked out beside the drawing. Until it is ready
+    // the one before stays. Only values go in and out: nothing there reads the game.
     void PlanTemple() {
         if (!m_templeSeen) return;
-        if (m_templePlanner && m_templeGoal == m_s.TempleGoal && m_templeLink == m_s.TempleLink && m_templeMedallions == m_s.TempleUseMedallions) return;
-        m_templeGoal = m_s.TempleGoal;
-        m_templeLink = m_s.TempleLink;
-        m_templeMedallions = m_s.TempleUseMedallions;
-        m_templePlanner.emplace(m_templeBoard, TempleLayout());
-        m_templePlanner->SetCalm(m_s.TempleCalm);
-        m_templePlanner->SetLocked(m_templeLocked);
-        m_templePlan = m_templePlanner->Run(m_templeCards, m_templeMedallions ? m_templeHeld : Temple::Medallions{});
+        if (m_templeGoal != m_s.TempleGoal || m_templeLink != m_s.TempleLink || m_templeMedallions != m_s.TempleUseMedallions) {
+            m_templeGoal = m_s.TempleGoal;
+            m_templeLink = m_s.TempleLink;
+            m_templeMedallions = m_s.TempleUseMedallions;
+            m_templeStale = true;
+        }
+        if (m_templeJob.valid() && m_templeJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) m_templePlanned = m_templeJob.get();
+        if (!m_templeStale || m_templeJob.valid()) return;
+        m_templeStale = false;
+        m_templeJob = std::async(std::launch::async, [tiles = m_templeBoard, layout = TempleLayout(), calm = m_s.TempleCalm, locked = m_templeLocked,
+                                                      cards = m_templeCards, held = m_templeMedallions ? m_templeHeld : Temple::Medallions{}] {
+            auto made = std::make_shared<TemplePlanned>(tiles, layout);
+            made->Maker.SetCalm(calm);
+            made->Maker.SetLocked(locked);
+            made->Steps = made->Maker.Run(cards, held);
+            return made;
+        });
     }
 
     void LoadTemplePictures() {
@@ -1547,35 +1568,39 @@ private:
         if (!m_s.ShowTemplePlanner) return;
         TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
         const TempleAtlas::Points before = points;
-        if (m_templeAtlas.Update(*ctx(), points) && points != before) {
+        bool pointsRead = false;
+        Timed("temple: atlas tree", [&] { pointsRead = m_templeAtlas.Update(*ctx(), points); });
+        if (pointsRead && points != before) {
             m_s.TemplePoints = points.Spent;
             m_s.TemplePointsTotal = points.Total;
             m_s.TempleCalm = points.Calm;
             m_s.Save(DirectoryPath());
-            m_templePlanner.reset();     // plans with what the passives take off
+            m_templeStale = true;        // plans with what the passives take off
         }
-        const TempleReader::State& temple = m_temple.Update(*ctx());
+        Timed("temple: console", [&] { m_temple.Update(*ctx()); });
+        const TempleReader::State& temple = m_temple.Now();
         if (!temple.Open) return;
         if (temple.Readable && (!m_templeSeen || m_templeBoard != temple.Tiles || m_templeCards != temple.Cards || m_templeHeld != temple.Held)) {
-            m_templeLocked = m_templeSeen ? Temple::LockedNow(m_templeLocked, m_templePlan, m_templeBoard, temple.Tiles, m_templeHeld.Protect, temple.Held.Protect)
+            m_templeLocked = m_templeSeen && m_templePlanned ? Temple::LockedNow(m_templeLocked, m_templePlanned->Steps, m_templeBoard, temple.Tiles, m_templeHeld.Protect, temple.Held.Protect)
                                           : std::vector<int>{};
             m_templeSeen = true;
             m_templeSeenTried = true;
             m_templeBoard = temple.Tiles;
             m_templeCards = temple.Cards;
             m_templeHeld = temple.Held;
-            m_templePlanner.reset();
+            m_templeStale = true;
             std::ofstream(TempleSeenPath(), std::ios::trunc) << Temple::WriteSeen(m_templeBoard, m_templeCards, m_templeHeld);
         }
-        PlanTemple();
+        Timed("temple: plan", [&] { PlanTemple(); });
+        if (!m_templePlanned) return;
         LoadTemplePictures();
         const float now = static_cast<float>(ImGui::GetTime());
         if (temple.Readable && temple.Grid.Valid) {
             // The same step lights up when the mouse is on the card in the game's list.
             const int card = m_templeFocus.empty() ? m_temple.CardAt(ImGui::GetIO().MousePos) : -1;
-            for (const auto& move : m_templePlan.Moves) if (card >= 0 && move.Card == card && move.Where >= 0) m_templeFocus = { move.Where };
+            for (const auto& move : m_templePlanned->Steps.Moves) if (card >= 0 && move.Card == card && move.Where >= 0) m_templeFocus = { move.Where };
             if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
-                TempleView::DrawOnGame(dl, temple.Grid, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleLoose);
+                TempleView::DrawOnGame(dl, temple.Grid, m_templePlanned->Steps, m_templePictures, m_templeFocus, now, m_s.ShowTempleLoose);
             }
         }
         if (!m_s.ShowTempleSteps) { m_templeFocus.clear(); return; }
@@ -1595,7 +1620,7 @@ private:
             ImGui::SetWindowFontScale(m_s.TempleHudScale);
             ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.45f, 1.f), "Atziri's Temple");
             EndTitle(m_templeTitle, onTitle);
-            if (temple.Readable) m_templeFocus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeFocus, now, m_s.ShowTempleMap, m_s.ShowTempleLoose, points);
+            if (temple.Readable) m_templeFocus = TempleView::DrawWindow(m_templePlanned->Tiles, m_templePlanned->Maker, m_templePlanned->Steps, m_templePictures, m_templeFocus, now, m_s.ShowTempleMap, m_s.ShowTempleLoose, points);
             else ImGui::TextUnformatted("The game changed: I can't read the rooms any more.");
             // Kept on the screen when it is wider than the room it was put in.
             const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), screen = ImGui::GetIO().DisplaySize;
@@ -6134,26 +6159,17 @@ private:
                      from, ImVec2(from.x + 1.f / kColumns, from.y + 1.f / kRows), tint);
     }
 
-    // The chests on a map, `scale` text lines large, where `place` puts them. One that no explosive
-    // catches is dim, unless its type is highlighted: that has a bright ring in either case.
+    // A ring around each chest of a highlighted type, `scale` text lines wide, where `place` puts it:
+    // gold when the explosives catch it, red when not. The icon inside is the map's own.
     template <typename Place>
-    void DrawChests(ImDrawList* dl, float scale, const Place& place) {
-        const float size = ImGui::GetFontSize() * scale;
-        const float beat = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 4.f);
+    void DrawChestRings(ImDrawList* dl, float scale, const Place& place) const {
+        const float radius = ImGui::GetFontSize() * scale * 0.5f;
         const bool route = m_expDone < m_expBombs.size() || !m_expPlaced.empty();
-        for (const bool highlighted : { false, true }) {   // those on top
-            for (const auto& [id, mark] : m_expMarks) {
-                if (mark.Chest < 0) continue;
-                const ExpChests::Setting& chest = m_s.ExpChestTypes[mark.Chest];
-                float x = 0.f, y = 0.f;
-                if (!chest.Show || chest.Highlight != highlighted || !place(mark, x, y)) continue;
-                if (highlighted) {
-                    const ImU32 ring = mark.Caught || !route ? IM_COL32(255, 210, 60, 255) : IM_COL32(255, 105, 80, 255);
-                    dl->AddCircleFilled(ImVec2(x, y), size * 0.66f, (ring & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 55), 28);
-                    dl->AddCircle(ImVec2(x, y), size * (0.66f + 0.10f * beat), ring, 28, 2.f);
-                }
-                DrawChestIcon(dl, ImVec2(x, y), size, mark.Chest, highlighted || mark.Caught || !route ? 1.f : 0.45f);
-            }
+        for (const auto& [id, mark] : m_expMarks) {
+            float x = 0.f, y = 0.f;
+            if (mark.Chest < 0 || !m_s.ExpChestTypes[mark.Chest].Highlight || !place(mark, x, y)) continue;
+            dl->AddCircle(ImVec2(x, y), radius + 1.5f, IM_COL32(0, 0, 0, 170), 28, 4.f);
+            dl->AddCircle(ImVec2(x, y), radius + 1.5f, mark.Caught || !route ? IM_COL32(255, 210, 60, 255) : IM_COL32(255, 105, 80, 255), 28, 2.f);
         }
     }
 
@@ -6162,7 +6178,7 @@ private:
         if (!t.IsVisible || m_miniMapHalf.x <= 0.f || m_miniMapHalf.y <= 0.f || m_expMarks.empty()) return;
         const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
         if (!player.IsValid) return;
-        DrawChests(dl, 1.5f, [&](const ExpMark& m, float& x, float& y) {
+        DrawChestRings(dl, 2.f, [&](const ExpMark& m, float& x, float& y) {
             return ctx()->Render.GridToMiniMap(m.X, m.Y, m.Z - player.TerrainHeight, x, y) &&
                    std::abs(x - t.CenterX) <= m_miniMapHalf.x && std::abs(y - t.CenterY) <= m_miniMapHalf.y;
         });
@@ -6193,13 +6209,13 @@ private:
         }
     }
 
-    // "2/3" beside the picture of each type shown on the maps: caught by the explosives, of all seen.
+    // "2/3" beside the picture of each type with a weight or a highlight: caught by the explosives, of all seen.
     void DrawChestTotals() {
         const float size = ImGui::GetFontSize() * 1.5f;
         bool first = true;
         for (int i = 0; i < ExpChests::kCount; ++i) {
             const auto [caught, all] = m_expChestTotals[i];
-            if (!all || !m_s.ExpChestTypes[i].Show) continue;
+            if (!all || (m_s.ExpChestTypes[i].Weight <= 0.f && !m_s.ExpChestTypes[i].Highlight)) continue;
             if (!first) ImGui::SameLine(0.f, ImGui::GetFontSize() * 0.8f);
             first = false;
             const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -6879,8 +6895,10 @@ private:
         std::vector<int> focus;
         if (m_templeSeen) {
             PlanTemple();
+        }
+        if (m_templeSeen && m_templePlanned) {
             const TempleAtlas::Points points{ m_s.TemplePoints, m_s.TemplePointsTotal, m_s.TempleCalm };
-            focus = TempleView::DrawWindow(m_templeBoard, *m_templePlanner, m_templePlan, m_templePictures, m_templeTabFocus,
+            focus = TempleView::DrawWindow(m_templePlanned->Tiles, m_templePlanned->Maker, m_templePlanned->Steps, m_templePictures, m_templeTabFocus,
                                            static_cast<float>(ImGui::GetTime()), true, m_s.ShowTempleLoose, points, kZoom);
         }
 
@@ -7455,13 +7473,12 @@ private:
         DrawExpeditionChestTypes();
     }
 
-    // One row for each chest type: its picture, what the maps show of it and its weight.
+    // One row for each chest type: its picture, whether the maps highlight it and its weight.
     void DrawExpeditionChestTypes() {
         Ui::Section(I18n::Tr("sec_exp_chests"));
-        if (!ImGui::BeginTable("##exp_chests", 5, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) return;
+        if (!ImGui::BeginTable("##exp_chests", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) return;
         ImGui::TableSetupColumn("##icon");
         ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_chest"));
-        ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_show"));
         ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_highlight"));
         ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_weight"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
@@ -7482,11 +7499,7 @@ private:
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(I18n::Tr(ExpChests::kTypes[i].NameKey));
             next();
-            Ui::Switch("##show", &chest.Show);
-            next();
-            ImGui::BeginDisabled(!chest.Show);
             Ui::Switch("##highlight", &chest.Highlight);
-            ImGui::EndDisabled();
             next();
             ImGui::SetNextItemWidth(-1.f);
             Ui::Bar("##weight", &chest.Weight, 0.f, 100.f, "%.0f");
@@ -7745,8 +7758,9 @@ private:
     TempleAtlas::Reader m_templeAtlas;
     TempleView::Pictures                  m_templePictures;
     bool                                  m_templePicturesTried = false;
-    std::optional<Temple::Planner>        m_templePlanner;
-    Temple::Plan                          m_templePlan;
+    std::shared_ptr<TemplePlanned>        m_templePlanned;   // the newest plan that is ready
+    std::future<std::shared_ptr<TemplePlanned>> m_templeJob; // the one being worked out
+    bool                                  m_templeStale = true;
     std::vector<int>                      m_templeFocus;     // the tiles of the step the mouse is on
     Temple::Board                         m_templeBoard{};   // what the plan was made for
     std::vector<Temple::Card>             m_templeCards;
@@ -7876,6 +7890,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.6",
+    "1.9.7",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
