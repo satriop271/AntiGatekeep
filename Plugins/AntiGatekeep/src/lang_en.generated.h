@@ -7,6 +7,8 @@
 #endif
 
 inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
+    { "ask_exp_profile_delete", "Delete this profile?" },
+    { "ask_exp_profile_reset", "Set all weights back to the original ones?" },
     { "atlas_pick_content", "Choose a modifier" },
     { "atlas_pick_none", "Open the atlas first" },
     { "atlas_pick_some", "Choose a map" },
@@ -14,6 +16,11 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "btn_atlas_forget", "Clear the list and start over" },
     { "btn_atlas_remove", "Remove" },
     { "btn_dump_zone", "Dump Zone Rooms & TGTs" },
+    { "btn_exp_profile_cancel", "Cancel" },
+    { "btn_exp_profile_delete", "Delete" },
+    { "btn_exp_profile_new", "New" },
+    { "btn_exp_profile_rename", "Rename" },
+    { "btn_exp_profile_reset", "Reset" },
     { "btn_exp_replan", "Recompute route" },
     { "btn_next_step", "Next >" },
     { "btn_prev_step", "< Prev" },
@@ -60,6 +67,8 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "hint_atlas_forget", "To take off a single map, click the x at the end of its row in the atlas window. This button brings those back too: all maps that fit your lists are found again." },
     { "hint_exp_auto_mods", "Adds the map's own bonuses to the explosive count, placement distance and blast radius below." },
     { "hint_exp_biggest_last", "The route ends on the Remnant with the most rune slots, so it receives every golden rune collected before it." },
+    { "hint_exp_profile", "A profile holds all weights, the chest switches and the priorities. A new one starts as a copy of the current one, and changes go into the profile chosen here." },
+    { "hint_exp_profile_name", "Profile name" },
     { "hint_exp_replan", "The route holds still while you walk. Newly found targets are added when you place the next explosive, or when you press this." },
     { "hint_exp_targets", "0 ignores a target, 100 always goes for it." },
     { "hint_show_atlas", "Maps you have not completed whose name, or something in them, is on the lists below. Once seen, a map stays listed until you complete it, also when the atlas hides it. Click it to bring the mouse there." },
@@ -143,6 +152,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "settings_exp_minimap_next", "Next explosive" },
     { "settings_exp_place_dist", "Placement distance (grid)" },
     { "settings_exp_planner_enable", "Enable Expedition route planner" },
+    { "settings_exp_profile", "Profile" },
     { "settings_exp_relic_down", "Downside (-)" },
     { "settings_exp_relic_hint", "Above 0 pulls the route to a relic, below 0 pushes it away, -100 never blasts it. The weights of all modifiers on a relic are added up." },
     { "settings_exp_relic_up", "Upside (+)" },

@@ -226,5 +226,15 @@
   "settings_exp_col_highlight": "Выделять",
   "settings_exp_chests_map": "Значки сундуков",
   "settings_exp_chests_minimap": "Значки сундуков",
-  "settings_exp_chest_totals": "Сундуки на маршруте"
+  "settings_exp_chest_totals": "Сундуки на маршруте",
+  "settings_exp_profile": "Профиль",
+  "btn_exp_profile_new": "Новый",
+  "btn_exp_profile_rename": "Переименовать",
+  "btn_exp_profile_delete": "Удалить",
+  "btn_exp_profile_reset": "Сбросить",
+  "btn_exp_profile_cancel": "Отмена",
+  "hint_exp_profile": "Профиль хранит все веса, переключатели сундуков и приоритеты. Новый начинается как копия текущего, а изменения сохраняются в выбранный здесь профиль.",
+  "hint_exp_profile_name": "Имя профиля",
+  "ask_exp_profile_delete": "Удалить этот профиль?",
+  "ask_exp_profile_reset": "Вернуть все веса к исходным?"
 }

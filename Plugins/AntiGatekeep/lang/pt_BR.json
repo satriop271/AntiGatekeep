@@ -226,5 +226,15 @@
   "settings_exp_col_highlight": "Destacar",
   "settings_exp_chests_map": "Ícones de baús",
   "settings_exp_chests_minimap": "Ícones de baús",
-  "settings_exp_chest_totals": "Baús alcançados pela rota"
+  "settings_exp_chest_totals": "Baús alcançados pela rota",
+  "settings_exp_profile": "Perfil",
+  "btn_exp_profile_new": "Novo",
+  "btn_exp_profile_rename": "Renomear",
+  "btn_exp_profile_delete": "Excluir",
+  "btn_exp_profile_reset": "Redefinir",
+  "btn_exp_profile_cancel": "Cancelar",
+  "hint_exp_profile": "Um perfil guarda todos os pesos, as opções de baús e as prioridades. Um novo começa como cópia do atual, e as mudanças vão para o perfil escolhido aqui.",
+  "hint_exp_profile_name": "Nome do perfil",
+  "ask_exp_profile_delete": "Excluir este perfil?",
+  "ask_exp_profile_reset": "Voltar todos os pesos aos originais?"
 }

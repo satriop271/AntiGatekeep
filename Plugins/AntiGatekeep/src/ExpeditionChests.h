@@ -28,10 +28,10 @@ inline constexpr std::array<Type, 9> kTypes = { {
     { "Unique",       "exp_chest_unique",        "unique",   2, 60.f, true },
     { "Maps",         "exp_chest_maps",          "map",      4, 30.f, false },
     { "Trinkets",     "exp_chest_trinkets",      "trinket",  3, 25.f, false },
-    { "Generic",      "exp_chest_other",         nullptr,    9, 15.f, false },
-    { "Gems",         "exp_chest_gems",          "gem",      5, 10.f, false },
-    { "Weapons",      "exp_chest_weapons",       "weapon",   6, 5.f,  false },
-    { "Armour",       "exp_chest_armour",        "armour",   7, 5.f,  false },
+    { "Generic",      "exp_chest_other",         nullptr,    9, 0.f,  false },
+    { "Gems",         "exp_chest_gems",          "gem",      5, 0.f,  false },
+    { "Weapons",      "exp_chest_weapons",       "weapon",   6, 40.f, false },
+    { "Armour",       "exp_chest_armour",        "armour",   7, 0.f,  false },
 } };
 inline constexpr int kCount = static_cast<int>(kTypes.size());
 

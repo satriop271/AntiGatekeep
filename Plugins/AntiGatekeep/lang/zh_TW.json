@@ -226,5 +226,15 @@
   "settings_exp_col_highlight": "突顯",
   "settings_exp_chests_map": "寶箱圖示",
   "settings_exp_chests_minimap": "寶箱圖示",
-  "settings_exp_chest_totals": "路線可取得的寶箱"
+  "settings_exp_chest_totals": "路線可取得的寶箱",
+  "settings_exp_profile": "設定檔",
+  "btn_exp_profile_new": "新增",
+  "btn_exp_profile_rename": "重新命名",
+  "btn_exp_profile_delete": "刪除",
+  "btn_exp_profile_reset": "重設",
+  "btn_exp_profile_cancel": "取消",
+  "hint_exp_profile": "設定檔包含所有權重、寶箱開關與優先順序。新的設定檔以目前內容的副本開始，變更會存入此處選擇的設定檔。",
+  "hint_exp_profile_name": "設定檔名稱",
+  "ask_exp_profile_delete": "要刪除此設定檔嗎？",
+  "ask_exp_profile_reset": "要將所有權重恢復為原始值嗎？"
 }

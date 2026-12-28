@@ -226,5 +226,15 @@
   "settings_exp_col_highlight": "Resaltar",
   "settings_exp_chests_map": "Iconos de cofres",
   "settings_exp_chests_minimap": "Iconos de cofres",
-  "settings_exp_chest_totals": "Cofres que alcanza la ruta"
+  "settings_exp_chest_totals": "Cofres que alcanza la ruta",
+  "settings_exp_profile": "Perfil",
+  "btn_exp_profile_new": "Nuevo",
+  "btn_exp_profile_rename": "Renombrar",
+  "btn_exp_profile_delete": "Eliminar",
+  "btn_exp_profile_reset": "Restablecer",
+  "btn_exp_profile_cancel": "Cancelar",
+  "hint_exp_profile": "Un perfil guarda todos los pesos, los interruptores de cofres y las prioridades. Uno nuevo empieza como copia del actual, y los cambios van al perfil elegido aquí.",
+  "hint_exp_profile_name": "Nombre del perfil",
+  "ask_exp_profile_delete": "¿Eliminar este perfil?",
+  "ask_exp_profile_reset": "¿Restablecer todos los pesos originales?"
 }

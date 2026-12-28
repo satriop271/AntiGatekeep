@@ -226,5 +226,15 @@
   "settings_exp_col_highlight": "Highlight",
   "settings_exp_chests_map": "Chest icons",
   "settings_exp_chests_minimap": "Chest icons",
-  "settings_exp_chest_totals": "Chests caught by the route"
+  "settings_exp_chest_totals": "Chests caught by the route",
+  "settings_exp_profile": "Profile",
+  "btn_exp_profile_new": "New",
+  "btn_exp_profile_rename": "Rename",
+  "btn_exp_profile_delete": "Delete",
+  "btn_exp_profile_reset": "Reset",
+  "btn_exp_profile_cancel": "Cancel",
+  "hint_exp_profile": "A profile holds all weights, the chest switches and the priorities. A new one starts as a copy of the current one, and changes go into the profile chosen here.",
+  "hint_exp_profile_name": "Profile name",
+  "ask_exp_profile_delete": "Delete this profile?",
+  "ask_exp_profile_reset": "Set all weights back to the original ones?"
 }

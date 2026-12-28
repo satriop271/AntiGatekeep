@@ -226,5 +226,15 @@
   "settings_exp_col_highlight": "強調",
   "settings_exp_chests_map": "チェストのアイコン",
   "settings_exp_chests_minimap": "チェストのアイコン",
-  "settings_exp_chest_totals": "ルートに入るチェスト"
+  "settings_exp_chest_totals": "ルートに入るチェスト",
+  "settings_exp_profile": "プロファイル",
+  "btn_exp_profile_new": "新規",
+  "btn_exp_profile_rename": "名前変更",
+  "btn_exp_profile_delete": "削除",
+  "btn_exp_profile_reset": "リセット",
+  "btn_exp_profile_cancel": "キャンセル",
+  "hint_exp_profile": "プロファイルにはすべての重み、チェストの設定、優先順位が入ります。新規作成は現在の内容のコピーで始まり、変更はここで選んだプロファイルに保存されます。",
+  "hint_exp_profile_name": "プロファイル名",
+  "ask_exp_profile_delete": "このプロファイルを削除しますか？",
+  "ask_exp_profile_reset": "すべての重みを初期値に戻しますか？"
 }

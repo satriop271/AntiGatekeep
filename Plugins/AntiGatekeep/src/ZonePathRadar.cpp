@@ -6959,7 +6959,83 @@ private:
         ImGui::EndDisabled();
     }
 
+    void ProfileChanged() {
+        m_expReplanNow = true;
+        m_s.Save(DirectoryPath());
+    }
+
+    // The profile that all weights and priorities below belong to. A new name, and a yes to losing one,
+    // are asked for in a row of their own.
+    void DrawExpeditionProfiles() {
+        ExpeditionProfiles& profiles = m_s.ExpProfiles;
+        const bool isDefault = profiles.Active() == 0;
+        Ui::Row(I18n::Tr("settings_exp_profile"));
+        if (ImGui::BeginCombo("##exp_profile", profiles.Name().c_str())) {
+            for (size_t i = 0; i < profiles.All().size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::Selectable(profiles.All()[i].Name.c_str(), i == profiles.Active()) && i != profiles.Active()) {
+                    profiles.Select(i, m_s);
+                    m_expProfileAsk = ProfileAsk::None;
+                    ProfileChanged();
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        } else {
+            Ui::Hint(I18n::Tr("hint_exp_profile"));
+        }
+        const auto ask = [&](const char* label, ProfileAsk what, const std::string& name) {
+            if (!ImGui::Button(I18n::TrId(label))) return;
+            m_expProfileAsk = m_expProfileAsk == what ? ProfileAsk::None : what;
+            m_expProfileName = name;
+        };
+        ask(I18n::Key("btn_exp_profile_new"), ProfileAsk::Add, "");
+        ImGui::SameLine();
+        if (isDefault) {
+            ask(I18n::Key("btn_exp_profile_reset"), ProfileAsk::Reset, "");
+        } else {
+            ask(I18n::Key("btn_exp_profile_rename"), ProfileAsk::Rename, profiles.Name());
+            ImGui::SameLine();
+            ask(I18n::Key("btn_exp_profile_delete"), ProfileAsk::Remove, "");
+        }
+        if (m_expProfileAsk == ProfileAsk::None) return;
+
+        const bool naming = m_expProfileAsk == ProfileAsk::Add || m_expProfileAsk == ProfileAsk::Rename;
+        bool yes = false;
+        if (naming) {
+            char typed[ExpeditionProfiles::kNameLength + 1] = {};
+            m_expProfileName.copy(typed, sizeof(typed) - 1);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.f);
+            yes = ImGui::InputTextWithHint("##exp_profile_name", I18n::Tr("hint_exp_profile_name"), typed, sizeof(typed), ImGuiInputTextFlags_EnterReturnsTrue);
+            m_expProfileName = typed;
+        } else {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(I18n::Tr(m_expProfileAsk == ProfileAsk::Remove ? I18n::Key("ask_exp_profile_delete") : I18n::Key("ask_exp_profile_reset")));
+        }
+        const std::string name = ExpeditionProfiles::Clean(m_expProfileName);
+        const bool usable = !naming || (!name.empty() && !profiles.Has(name));
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!usable);
+        yes |= ImGui::Button("OK##exp_profile");
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button(I18n::TrId("btn_exp_profile_cancel"))) m_expProfileAsk = ProfileAsk::None;
+        if (!yes || !usable) return;
+        switch (m_expProfileAsk) {
+            case ProfileAsk::Add:    profiles.Add(name, m_s); break;
+            case ProfileAsk::Rename: profiles.Rename(name); break;
+            case ProfileAsk::Remove: profiles.Remove(m_s); break;
+            case ProfileAsk::Reset:  static_cast<ExpeditionWeights&>(m_s) = {}; break;
+            case ProfileAsk::None:   break;
+        }
+        m_expProfileAsk = ProfileAsk::None;
+        ProfileChanged();
+    }
+
     void DrawExpeditionTab() {
+        ImGui::Spacing();
+        DrawExpeditionProfiles();
+        ImGui::Spacing();
         if (!ImGui::BeginTabBar("##expedition_tabs")) return;
         if (ImGui::BeginTabItem(I18n::TrId("sec_exp_show"))) {
             DrawExpeditionDisplay();
@@ -7293,13 +7369,11 @@ private:
         Ui::Hint(I18n::Tr("hint_exp_replan"));
         ImGui::SameLine();
         if (ImGui::Button(I18n::TrId("settings_exp_import"))) {
-            m_expImportFailed = !m_s.ImportExpeditionProfile(DirectoryPath());
+            m_expImportFailed = !m_s.ImportAsProfile(DirectoryPath());
+            if (!m_expImportFailed) ProfileChanged();
         }
         if (m_expImportFailed) {
             ImGui::TextDisabled("Configs/radar/expedition.json could not be read");
-        } else if (!m_s.ExpProfileName.empty()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", m_s.ExpProfileName.c_str());
         }
 
         Ui::Section(I18n::Tr("sec_exp_limits"));
@@ -7693,6 +7767,9 @@ private:
     bool                                  m_expKept = false;           // the route shown is older than the last search
     float                                 m_expScore = 0.f;
     bool                                  m_expImportFailed = false;
+    enum class ProfileAsk { None, Add, Rename, Remove, Reset };
+    ProfileAsk                            m_expProfileAsk = ProfileAsk::None;
+    std::string                           m_expProfileName;            // as typed
     bool                                  m_expReplanNow = false;      // asked for in the settings, or by a pick
     std::string                           m_expReplanWhy = "asked for";
     std::unordered_set<uint64_t>          m_expPicks;                  // Remnants ticked in the list

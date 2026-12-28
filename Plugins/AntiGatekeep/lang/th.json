@@ -226,5 +226,15 @@
   "settings_exp_col_highlight": "เน้น",
   "settings_exp_chests_map": "ไอคอนหีบ",
   "settings_exp_chests_minimap": "ไอคอนหีบ",
-  "settings_exp_chest_totals": "หีบที่เส้นทางเก็บได้"
+  "settings_exp_chest_totals": "หีบที่เส้นทางเก็บได้",
+  "settings_exp_profile": "โปรไฟล์",
+  "btn_exp_profile_new": "ใหม่",
+  "btn_exp_profile_rename": "เปลี่ยนชื่อ",
+  "btn_exp_profile_delete": "ลบ",
+  "btn_exp_profile_reset": "รีเซ็ต",
+  "btn_exp_profile_cancel": "ยกเลิก",
+  "hint_exp_profile": "โปรไฟล์เก็บค่าน้ำหนักทั้งหมด ตัวเลือกหีบ และลำดับความสำคัญ โปรไฟล์ใหม่เริ่มจากสำเนาของโปรไฟล์ปัจจุบัน และการเปลี่ยนแปลงจะบันทึกลงโปรไฟล์ที่เลือกไว้ที่นี่",
+  "hint_exp_profile_name": "ชื่อโปรไฟล์",
+  "ask_exp_profile_delete": "ลบโปรไฟล์นี้หรือไม่?",
+  "ask_exp_profile_reset": "คืนค่าน้ำหนักทั้งหมดเป็นค่าเดิมหรือไม่?"
 }

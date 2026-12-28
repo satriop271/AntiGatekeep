@@ -226,5 +226,15 @@
   "settings_exp_col_highlight": "Mettre en évidence",
   "settings_exp_chests_map": "Icônes des coffres",
   "settings_exp_chests_minimap": "Icônes des coffres",
-  "settings_exp_chest_totals": "Coffres atteints par la route"
+  "settings_exp_chest_totals": "Coffres atteints par la route",
+  "settings_exp_profile": "Profil",
+  "btn_exp_profile_new": "Nouveau",
+  "btn_exp_profile_rename": "Renommer",
+  "btn_exp_profile_delete": "Supprimer",
+  "btn_exp_profile_reset": "Réinitialiser",
+  "btn_exp_profile_cancel": "Annuler",
+  "hint_exp_profile": "Un profil contient tous les poids, les réglages des coffres et les priorités. Un nouveau commence comme copie de l'actuel, et les changements vont dans le profil choisi ici.",
+  "hint_exp_profile_name": "Nom du profil",
+  "ask_exp_profile_delete": "Supprimer ce profil ?",
+  "ask_exp_profile_reset": "Remettre tous les poids d'origine ?"
 }
