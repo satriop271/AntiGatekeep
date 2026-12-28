@@ -255,6 +255,7 @@ public:
         m_expeditions.clear();
         {
             const bool inAbyssDepths = ZonePath::WildcardMatch(m_areaId, "*Abyss*");
+            const bool inExpeditionLogbook = ZonePath::WildcardMatch(m_areaId, "*ExpeditionLogBook*");
             std::vector<PluginSDK::Entity> rawAbyss;
             std::vector<PluginSDK::Entity> rawExpedition;
             auto isExpeditionNpcPath = [](const std::wstring& p) {
@@ -297,7 +298,7 @@ public:
                                 ((p.find(L"Delirium") != std::wstring::npos || p.find(L"Affliction") != std::wstring::npos) &&
                                  p.find(L"Initiator") != std::wstring::npos))) {
                         addDedup(m_breaches, std::move(e));
-                    } else if ((m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) &&
+                    } else if (!inExpeditionLogbook && (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) &&
                                (et == PluginSDK::EntityType::ExpeditionMarker ||
                                 (et == PluginSDK::EntityType::NPC && isExpeditionNpcPath(p)) ||
                                 p.find(L"Expedition") != std::wstring::npos)) {
@@ -309,12 +310,12 @@ public:
             const bool wantLeagues = m_s.ShowRitualDot || m_s.ShowRitualLine ||
                                      (!inAbyssDepths && (m_s.ShowAbyssDot || m_s.ShowAbyssLine)) ||
                                      m_s.ShowBreachDot || m_s.ShowBreachLine ||
-                                     m_s.ShowExpeditionDot || m_s.ShowExpeditionLine;
+                                     (!inExpeditionLogbook && (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine));
             if (wantLeagues) {
                 scanType(PluginSDK::EntityType::Shrine);
                 scanType(PluginSDK::EntityType::Renderable);
             }
-            if (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine) {
+            if (!inExpeditionLogbook && (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine)) {
                 scanType(PluginSDK::EntityType::NPC);
                 scanType(PluginSDK::EntityType::ExpeditionMarker);
             }
@@ -753,9 +754,9 @@ private:
                 }
             }
 
-            // Pass B: global room rules only when no area-specific rules exist for this zone
-            // (so curated zones never get extra global *entrance* junk).
-            if (specificRoomRules.empty()) {
+            // Pass B: global room rules only when no area-specific rules exist and this is not
+            // a league-tileset zone (e.g. Expedition Logbooks, Abyssal Depths, Breach Tower).
+            if (specificRoomRules.empty() && !isLeagueTilesetZone) {
                 for (const auto& room : m_rooms.Rooms) {
                     if (IsFillerRoom(room.Name)) continue;
                     const std::string fname = ShortName(room.Name);
@@ -775,7 +776,8 @@ private:
 
             // Pass C: allowlist-only auto-detection (POI keywords or campaign-guide
             // step match) so new biomes never spam generic cave/terrain rooms.
-            if (specificRoomRules.empty() && m_s.UseAutoHeuristic) {
+            // Skip in league-tileset zones (Expedition Logbooks, Abyssal Depths, Breach Tower).
+            if (specificRoomRules.empty() && !isLeagueTilesetZone && m_s.UseAutoHeuristic) {
                 for (const auto& room : m_rooms.Rooms) {
                     if (IsFillerRoom(room.Name)) continue;
                     const std::string nice = PrettyRoomLabel(room.Name);
@@ -7297,6 +7299,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.0",
+    "1.9.2",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
