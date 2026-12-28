@@ -7,7 +7,7 @@
 - When the Architect stands where the paths have to go, the plan is to reach him and kill him once so that he moves away.
 
 **Fixed**
-- Looking for the temple window could hold up the game for up to 0.3 seconds with a big window open, which could make PoeFixer switch the plugin off. The search is now spread over many frames.
+- Working out the temple plan could hold up the game for up to 0.4 seconds, which could make PoeFixer switch the plugin off. It is faster now and runs beside the game, and the search for the temple window is spread over many frames.
 - No more suggested paths that only join a path behind a room, and no long detours along the edge.
 
 ## 1.9.6

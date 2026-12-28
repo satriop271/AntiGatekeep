@@ -81,13 +81,18 @@ inline constexpr int kEntrance = Cell("E9");
 inline constexpr int kGoal     = Cell("F4");   // where the Architect has to stand in the guide's snakes
 inline constexpr int kDoor     = Cell("E1");   // Atziri's chamber is behind this one, outside the grid
 
-inline std::vector<int> Neighbours(int cell) {
-    std::vector<int> out;
-    if (Row(cell) > 0)         out.push_back(cell - kSize);
-    if (Col(cell) < kSize - 1) out.push_back(cell + 1);
-    if (Row(cell) < kSize - 1) out.push_back(cell + kSize);
-    if (Col(cell) > 0)         out.push_back(cell - 1);
-    return out;
+inline const std::vector<int>& Neighbours(int cell) {
+    static const auto kAll = [] {
+        std::array<std::vector<int>, kCells> all;
+        for (int c = 0; c < kCells; ++c) {
+            if (Row(c) > 0)         all[c].push_back(c - kSize);
+            if (Col(c) < kSize - 1) all[c].push_back(c + 1);
+            if (Row(c) < kSize - 1) all[c].push_back(c + kSize);
+            if (Col(c) > 0)         all[c].push_back(c - 1);
+        }
+        return all;
+    }();
+    return kAll[static_cast<size_t>(cell)];
 }
 
 // The same tile, or one of the eight around it.
@@ -489,15 +494,28 @@ inline std::vector<int> ArchitectSpots(const Board& board) {
     return out;
 }
 
+// Which tiles are joined to which. Taking tiles away doesn't change the links between the others.
+struct Links {
+    std::array<std::array<int, 4>, kCells> To{};
+    std::array<int, kCells>                Count{};
+
+    explicit Links(const Board& board) {
+        for (int c = 0; c < kCells; ++c)
+            for (const int n : Neighbours(c)) if (Joined(board, c, n)) To[c][static_cast<size_t>(Count[c]++)] = n;
+    }
+};
+
 // The tiles that can go without cutting another off from the entrance, and those cut off already.
-inline std::vector<int> LooseTiles(const Board& board) {
+// `links`: of this board, or of the one it was before tiles were taken away.
+inline std::vector<int> LooseTiles(const Board& board, const Links& links) {
     std::array<int, kCells> seen{}, low{};
     std::array<bool, kCells> holds{};
     int time = 0;
     const auto visit = [&](const auto& self, int cell, int parent) -> void {
         seen[cell] = low[cell] = ++time;
-        for (const int n : Neighbours(cell)) {
-            if (n == parent || !Joined(board, cell, n)) continue;
+        for (int i = 0; i < links.Count[cell]; ++i) {
+            const int n = links.To[cell][static_cast<size_t>(i)];
+            if (n == parent || board[n].Kind == Room::Empty) continue;
             if (seen[n]) { low[cell] = (std::min)(low[cell], seen[n]); continue; }
             self(self, n, cell);
             low[cell] = (std::min)(low[cell], low[n]);
@@ -513,6 +531,8 @@ inline std::vector<int> LooseTiles(const Board& board) {
     }
     return out;
 }
+
+inline std::vector<int> LooseTiles(const Board& board) { return LooseTiles(board, Links(board)); }
 
 inline constexpr int kPointsPerKill = 3;       // for killing Atziri, since 1.0
 inline constexpr int kAtlasPoints  = 36;
@@ -548,11 +568,12 @@ inline int ChanceToLand(const Board& board, int goal, int calm = 0, const std::v
     const int lose = RoomsLost(RoomCount(board), kLostWithBoss, calm);
     uint32_t seed = 2463534242u;                         // the same temple gives the same answer
     const auto pick = [&](size_t count) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return static_cast<size_t>(seed % count); };
+    const Links links(board);
     double sum = 0;
     for (int t = 0; t < tries; ++t) {
         Board b = board;
         for (int lost = lose; lost > 0; --lost) {
-            auto loose = LooseTiles(b);
+            auto loose = LooseTiles(b, links);
             std::erase_if(loose, [&](int c) { return std::find(kept.begin(), kept.end(), c) != kept.end(); });
             if (loose.empty()) break;
             b[loose[pick(loose.size())]] = {};
