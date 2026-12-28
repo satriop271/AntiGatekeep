@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.10.0
+## 1.9.3
 
 **New**
 - The Expedition route counts Oil Derricks and other objects that explode: what their own blast unearths is planned with. An explosive that reaches a derrick has an orange ring and a larger circle; the next one is back to the normal size.
