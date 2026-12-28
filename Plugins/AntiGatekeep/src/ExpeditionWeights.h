@@ -64,7 +64,6 @@ struct ExpeditionWeights {
         for (int i = 0; i < ExpChests::kCount; ++i) {
             const std::string key = std::string("ExpChest") + ExpChests::kTypes[i].Id;
             number(key + "Weight", ExpChestTypes[i].Weight);
-            flag(key + "Show", ExpChestTypes[i].Show);
             flag(key + "Highlight", ExpChestTypes[i].Highlight);
         }
         out << "  \"ExpRelicMods\": {";
@@ -104,7 +103,6 @@ struct ExpeditionWeights {
         for (int i = 0; i < ExpChests::kCount; ++i) {
             const std::string key = std::string("ExpChest") + ExpChests::kTypes[i].Id;
             number(key + "Weight", 0.f, 100.f, ExpChestTypes[i].Weight);
-            flag(key + "Show", ExpChestTypes[i].Show);
             flag(key + "Highlight", ExpChestTypes[i].Highlight);
         }
         if (const auto mods = ExpProfile::Value(object, "ExpRelicMods"); !mods.empty()) ExpRelicMods = ExpProfile::Numbers(mods);

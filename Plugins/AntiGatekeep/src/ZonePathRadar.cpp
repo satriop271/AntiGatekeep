@@ -476,7 +476,7 @@ public:
         DrawStrongboxesOnMap(dl, playerZ);
         DrawWisps(dl, playerZ);
         if (m_s.ShowExpeditionPlanner && m_s.ShowExpChestsOnMap) {
-            DrawChests(dl, 1.9f, [&](const ExpMark& m, float& x, float& y) { return ctx()->Render.GridToLargeMap(m.X, m.Y, m.Z - playerZ, x, y); });
+            DrawChestRings(dl, 2.5f, [&](const ExpMark& m, float& x, float& y) { return ctx()->Render.GridToLargeMap(m.X, m.Y, m.Z - playerZ, x, y); });
         }
         DrawExpeditionPlanOnMap(dl, playerZ);
         DrawRuneshapesOnMap(dl, playerZ);   // over the route, so that no reward is covered
@@ -6276,25 +6276,17 @@ private:
                      from, ImVec2(from.x + 1.f / kColumns, from.y + 1.f / kRows), tint);
     }
 
-    // The chests on a map, `scale` text lines large, where `place` puts them. One that no explosive
-    // catches is dim, unless its type is highlighted: that has a bright ring in either case.
+    // A ring around each chest of a highlighted type, `scale` text lines wide, where `place` puts it:
+    // gold when the explosives catch it, red when not. The icon inside is the map's own.
     template <typename Place>
-    void DrawChests(ImDrawList* dl, float scale, const Place& place) {
-        const float size = ImGui::GetFontSize() * scale;
+    void DrawChestRings(ImDrawList* dl, float scale, const Place& place) const {
+        const float radius = ImGui::GetFontSize() * scale * 0.5f;
         const bool route = m_expDone < m_expBombs.size() || !m_expPlaced.empty();
-        for (const bool highlighted : { false, true }) {   // those on top
-            for (const auto& [id, mark] : m_expMarks) {
-                if (mark.Chest < 0) continue;
-                const ExpChests::Setting& chest = m_s.ExpChestTypes[mark.Chest];
-                float x = 0.f, y = 0.f;
-                if (!chest.Show || chest.Highlight != highlighted || !place(mark, x, y)) continue;
-                if (highlighted) {
-                    const ImU32 ring = mark.Caught || !route ? IM_COL32(255, 210, 60, 255) : IM_COL32(255, 105, 80, 255);
-                    dl->AddCircleFilled(ImVec2(x, y), size * 0.66f, (ring & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 55), 28);
-                    dl->AddCircle(ImVec2(x, y), size * 0.66f, ring, 28, 2.f);
-                }
-                DrawChestIcon(dl, ImVec2(x, y), size, mark.Chest, highlighted || mark.Caught || !route ? 1.f : 0.45f);
-            }
+        for (const auto& [id, mark] : m_expMarks) {
+            float x = 0.f, y = 0.f;
+            if (mark.Chest < 0 || !m_s.ExpChestTypes[mark.Chest].Highlight || !place(mark, x, y)) continue;
+            dl->AddCircle(ImVec2(x, y), radius + 1.5f, IM_COL32(0, 0, 0, 170), 28, 4.f);
+            dl->AddCircle(ImVec2(x, y), radius + 1.5f, mark.Caught || !route ? IM_COL32(255, 210, 60, 255) : IM_COL32(255, 105, 80, 255), 28, 2.f);
         }
     }
 
@@ -6303,7 +6295,7 @@ private:
         if (!t.IsVisible || m_miniMapHalf.x <= 0.f || m_miniMapHalf.y <= 0.f || m_expMarks.empty()) return;
         const PluginSDK::Entity player = ctx()->Entities.GetPlayer();
         if (!player.IsValid) return;
-        DrawChests(dl, 1.5f, [&](const ExpMark& m, float& x, float& y) {
+        DrawChestRings(dl, 2.f, [&](const ExpMark& m, float& x, float& y) {
             return ctx()->Render.GridToMiniMap(m.X, m.Y, m.Z - player.TerrainHeight, x, y) &&
                    std::abs(x - t.CenterX) <= m_miniMapHalf.x && std::abs(y - t.CenterY) <= m_miniMapHalf.y;
         });
@@ -6334,13 +6326,13 @@ private:
         }
     }
 
-    // "2/3" beside the picture of each type shown on the maps: caught by the explosives, of all seen.
+    // "2/3" beside the picture of each type with a weight or a highlight: caught by the explosives, of all seen.
     void DrawChestTotals() {
         const float size = ImGui::GetFontSize() * 1.5f;
         bool first = true;
         for (int i = 0; i < ExpChests::kCount; ++i) {
             const auto [caught, all] = m_expChestTotals[i];
-            if (!all || !m_s.ExpChestTypes[i].Show) continue;
+            if (!all || (m_s.ExpChestTypes[i].Weight <= 0.f && !m_s.ExpChestTypes[i].Highlight)) continue;
             if (!first) ImGui::SameLine(0.f, ImGui::GetFontSize() * 0.8f);
             first = false;
             const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -7606,13 +7598,12 @@ private:
         DrawExpeditionChestTypes();
     }
 
-    // One row for each chest type: its picture, what the maps show of it and its weight.
+    // One row for each chest type: its picture, whether the maps highlight it and its weight.
     void DrawExpeditionChestTypes() {
         Ui::Section(I18n::Tr("sec_exp_chests"));
-        if (!ImGui::BeginTable("##exp_chests", 5, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) return;
+        if (!ImGui::BeginTable("##exp_chests", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) return;
         ImGui::TableSetupColumn("##icon");
         ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_chest"));
-        ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_show"));
         ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_highlight"));
         ImGui::TableSetupColumn(I18n::Tr("settings_exp_col_weight"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
@@ -7633,11 +7624,7 @@ private:
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(I18n::Tr(ExpChests::kTypes[i].NameKey));
             next();
-            Ui::Switch("##show", &chest.Show);
-            next();
-            ImGui::BeginDisabled(!chest.Show);
             Ui::Switch("##highlight", &chest.Highlight);
-            ImGui::EndDisabled();
             next();
             ImGui::SetNextItemWidth(-1.f);
             Ui::Bar("##weight", &chest.Weight, 0.f, 100.f, "%.0f");
