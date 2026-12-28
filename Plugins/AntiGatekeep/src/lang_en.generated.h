@@ -7,6 +7,7 @@
 #endif
 
 inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
+    { "atlas_pick_content", "Choose a modifier" },
     { "atlas_pick_none", "Open the atlas first" },
     { "atlas_pick_some", "Choose a map" },
     { "btn_atlas_add", "Add" },
@@ -45,6 +46,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "color_wisp_vivid", "Vivid wisp" },
     { "color_wisp_wild", "Wild wisp" },
     { "header_no_area", "No area loaded" },
+    { "hint_atlas_contents", "What a map holds, such as Grand Mirror, Corruption or Breach. Maps with one of these are listed whatever their name is." },
     { "hint_atlas_drag", "Holds the left mouse button and drags the atlas until the map is in view. Move the mouse, or press Esc or the right button, to stop it." },
     { "hint_atlas_forget", "For a new league: maps that are on your atlas now are found again." },
     { "hint_exp_auto_mods", "Adds the map's own bonuses to the explosive count, placement distance and blast radius below." },
@@ -52,7 +54,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "hint_exp_replan", "The route holds still while you walk. Newly found targets are added when you place the next explosive, or when you press this." },
     { "hint_exp_targets", "0 ignores a target, 100 always goes for it." },
     { "hint_mana_window", "Counts from the moment your mana falls to Low Mana (35 percent or less). The game sends no duration, so the length is set here. Drag the number while this menu is open." },
-    { "hint_show_atlas", "Maps you have not completed whose name is on the list below. Once seen, a map stays listed until you complete it, also when the atlas hides it. Click it to bring the mouse there." },
+    { "hint_show_atlas", "Maps you have not completed whose name, or something in them, is on the lists below. Once seen, a map stays listed until you complete it, also when the atlas hides it. Click it to bring the mouse there." },
     { "hint_show_temple", "While the Temple Console is open: first moves the Architect to the right tile, then builds the snake to him. Point at a step or a card to see its tile." },
     { "hint_temple_final", "What to build. The number on a room is the tier it reaches there. A golden diamond marks a room whose last tier takes Quipolatl's Medallion. Point at a room for its name." },
     { "hint_temple_final_none", "This goal has no finished layout. Pick one of the snakes to see it here." },
@@ -66,6 +68,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "legend_exp_henge", "Runic Henge (Moor of Fallen Skies)" },
     { "legend_exp_other", "Chests, monsters and other targets only" },
     { "legend_exp_remnant", "Remnant without a new golden rune" },
+    { "sec_atlas_contents", "Modifiers to look for" },
     { "sec_atlas_names", "Maps to look for" },
     { "sec_campaign", "Leveling guide (Acts 1-4)" },
     { "sec_diagnostics", "Diagnostics" },
