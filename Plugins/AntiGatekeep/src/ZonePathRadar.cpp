@@ -51,6 +51,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -2031,11 +2032,16 @@ private:
             return;
         }
         const auto now = std::chrono::steady_clock::now();
-        struct Row { Atlas::Grid At; std::string Name; bool Ready; };
+        struct Row { Atlas::Grid At; std::string Name; bool Ready, Modifier; };
         std::vector<Row> rows;
-        for (const auto& [at, map] : m_atlasBook.Maps()) rows.push_back({ at, map.Text(), m_atlasReady.count(at) > 0 });
-        std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.Ready != b.Ready ? a.Ready : a.Name < b.Name; });
-        const size_t shown = (std::min)(rows.size(), static_cast<size_t>(25));
+        for (const auto& [at, map] : m_atlasBook.Maps()) rows.push_back({ at, map.Text(), m_atlasReady.count(at) > 0, !map.Contents.empty() });
+        std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+            return std::make_tuple(a.Modifier, !a.Ready, a.Name) < std::make_tuple(b.Modifier, !b.Ready, b.Name);
+        });
+        // Two lists, by name and by modifier, each no longer than this.
+        size_t more[2]{}, count[2]{};
+        std::erase_if(rows, [&](const Row& row) { return ++count[row.Modifier] > 15 && ++more[row.Modifier]; });
+        const size_t shown = rows.size();
         const ImVec2 size = ImGui::GetIO().DisplaySize;
         const ImVec4 gold(1.00f, 0.84f, 0.45f, 1.f), green(0.45f, 0.95f, 0.58f, 1.f), grey(0.62f, 0.64f, 0.68f, 1.f), white(0.95f, 0.95f, 0.98f, 1.f);
 
@@ -2058,7 +2064,7 @@ private:
                 m_s.AtlasHudPosY = pos.y;
             }
             ImGui::SetWindowFontScale(m_s.AtlasHudScale);
-            ImGui::TextColored(gold, "Atlas bookmarks (%d)", static_cast<int>(rows.size()));
+            ImGui::TextColored(gold, "Atlas bookmarks (%d)", static_cast<int>(count[0] + count[1]));
             EndTitle(m_atlasTitle, grabbed && MouseIn(m_atlasTitle.Min, m_atlasTitle.Max));
             if (rows.empty()) ImGui::TextColored(grey, "No open map here is on your list.");
             const float font = ImGui::GetFontSize(), line = std::floor(font * 1.4f), gap = font * 0.6f;
@@ -2072,10 +2078,19 @@ private:
                 names = (std::max)(names, ImGui::CalcTextSize(rows[i].Name.c_str()).x);
                 notes = (std::max)(notes, ImGui::CalcTextSize(text.c_str()).x);
             }
-            const float width = line * 2.2f + names + gap + notes + gap;
+            const float width = line * 2.2f + names + gap + notes + gap + line;
+            std::optional<Atlas::Grid> forget;
+            const auto rest = [&](bool modifier) { if (more[modifier]) ImGui::TextColored(grey, "and %d more", static_cast<int>(more[modifier])); };
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, 2.f));
             for (size_t i = 0; i < shown; ++i) {
                 const Row& row = rows[i];
+                if (i == 0 || row.Modifier != rows[i - 1].Modifier) {
+                    if (i > 0) {
+                        rest(false);
+                        ImGui::Dummy(ImVec2(width, font * 0.3f));
+                    }
+                    ImGui::TextColored(gold, row.Modifier ? "By modifier" : "By name");
+                }
                 const ImVec2 at = ImGui::GetCursorScreenPos(), to(at.x + width, at.y + line);
                 ImGui::Dummy(ImVec2(width, line));
                 m_atlasTitle.Parts.push_back({ at, to });
@@ -2101,7 +2116,16 @@ private:
                 }
                 dl->AddText(ImVec2(at.x + line * 2.2f, y), ImGui::ColorConvertFloat4ToU32(white), row.Name.c_str());
                 dl->AddText(ImVec2(at.x + line * 2.2f + names + gap, y), ImGui::ColorConvertFloat4ToU32(row.Ready ? green : grey), texts[i].c_str());
-                if (clicked && over) {
+                // The x at the end takes the map off the list.
+                const bool overX = over && MouseIn(ImVec2(to.x - line, at.y), to);
+                const ImVec2 x(to.x - line * 0.5f, at.y + line * 0.5f);
+                const float arm = line * 0.17f;
+                const ImU32 ink = overX ? IM_COL32(255, 120, 110, 255) : IM_COL32(170, 175, 185, 220);
+                dl->AddLine(ImVec2(x.x - arm, x.y - arm), ImVec2(x.x + arm, x.y + arm), ink, 1.8f);
+                dl->AddLine(ImVec2(x.x - arm, x.y + arm), ImVec2(x.x + arm, x.y - arm), ink, 1.8f);
+                if (clicked && overX) {
+                    forget = row.At;
+                } else if (clicked && over) {
                     m_atlasTrip = AtlasTrip{};
                     m_atlasTrip->To = row.At;
                     m_atlasTrip->Began = m_atlasTrip->Still = now;
@@ -2109,8 +2133,13 @@ private:
                     LogAtlas("clicked '" + row.Name + "' (" + std::to_string(row.At.first) + "," + std::to_string(row.At.second) + ")");
                 }
             }
+            if (!rows.empty()) rest(rows.back().Modifier);
             ImGui::PopStyleVar();
-            if (shown < rows.size()) ImGui::TextColored(grey, "and %d more", static_cast<int>(rows.size() - shown));
+            if (forget) {
+                LogAtlas("forgotten (" + std::to_string(forget->first) + "," + std::to_string(forget->second) + ")");
+                m_atlasBook.Forget(*forget);
+                SaveAtlasBook();
+            }
             if (!m_atlasNote.empty() && now < m_atlasNoteUntil) ImGui::TextColored(gold, "%s", m_atlasNote.c_str());
             const ImVec2 pos = ImGui::GetWindowPos(), box = ImGui::GetWindowSize();
             m_atlasBox = { { pos.x, pos.y }, { pos.x + box.x, pos.y + box.y } };
