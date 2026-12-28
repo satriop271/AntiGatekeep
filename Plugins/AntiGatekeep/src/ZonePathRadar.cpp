@@ -4825,6 +4825,7 @@ private:
         m_expNewTargets = false;
         m_expReplans.clear();
         m_expStart = {};
+        m_expCableGround = 2;
         m_expSolver.Cancel();
         m_expBombs.clear();
         m_expNodes.clear();
