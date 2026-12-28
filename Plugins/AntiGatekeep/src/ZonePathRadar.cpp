@@ -3895,7 +3895,7 @@ private:
         if (!route && !lists) return;
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
         if (m_runeshapes.empty() && !route && !interactive) {
-            if (!m_isTownOrHideout) NoteWindow("no Remnants to list");
+            NoteWindow("no Remnants to list");
             return;
         }
         ToggleRuneshapesOnHotkey();
