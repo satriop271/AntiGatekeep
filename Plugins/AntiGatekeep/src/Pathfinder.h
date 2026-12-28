@@ -90,7 +90,7 @@ inline bool SnapToWalkable(const uint8_t* grid, int w, int h, size_t sizeBytes,
 // `stoppedAt` gets that cell: the next time it can be the goal itself.
 inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t sizeBytes,
                                     int startX, int startY, int goalX, int goalY,
-                                    GridPt* stoppedAt = nullptr, int maxExpansions = 250000) {
+                                    int maxExpansions = 250000, GridPt* stoppedAt = nullptr) {
     std::vector<GridPt> result;
     if (!grid || w <= 0 || h <= 0 || sizeBytes == 0) return result;
 

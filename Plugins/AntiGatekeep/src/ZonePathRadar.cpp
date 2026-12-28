@@ -452,9 +452,10 @@ public:
             DrawTransitions(dl, playerZ);
         }
         DrawWaypoints(dl, playerZ);
-        DrawEndgameLeagueMarkers(dl, t, static_cast<int>(player.GridPositionX),
-                                 static_cast<int>(player.GridPositionY), playerZ, k);
-        DrawMonsterRadar(dl, playerZ);
+        Timed("league markers", [&] {
+            DrawEndgameLeagueMarkers(dl, t, static_cast<int>(player.GridPositionX), static_cast<int>(player.GridPositionY), playerZ, k);
+        });
+        Timed("monsters", [&] { DrawMonsterRadar(dl, playerZ); });
         DrawStrongboxesOnMap(dl, playerZ);
         DrawWisps(dl, playerZ);
         DrawExpeditionPlanOnMap(dl, playerZ);
@@ -689,6 +690,7 @@ private:
 
     void ScanAreaTargets() {
         m_targets.clear();
+        m_markerWays.clear();
         m_lastPathPlayerX = -99999;
         m_lastPathPlayerY = -99999;
 
@@ -888,7 +890,7 @@ private:
             if (target.Unreachable && !m_pathRetry) continue;
             const auto way = [&](int x, int y, ZonePath::GridPt* stoppedAt) {
                 return ZonePath::FindPath(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
-                                          playerX, playerY, x, y, stoppedAt);
+                                          playerX, playerY, x, y, 250000, stoppedAt);
             };
             if (target.Short.x >= 0 && !m_pathRetry) {
                 target.Path = way(target.Short.x, target.Short.y, nullptr);
@@ -1074,9 +1076,34 @@ private:
         }
     }
 
+    struct MarkerWay {
+        std::vector<ZonePath::GridPt>         Path;
+        int                                   FromX = 0;
+        int                                   FromY = 0;
+        std::chrono::steady_clock::time_point At{};
+    };
+
+    // The way to a marker, looked for again once the player has moved, a few each frame. A map can have
+    // dozens of them, and each takes milliseconds.
+    const std::vector<ZonePath::GridPt>& WayTo(int x, int y, int playerX, int playerY, std::chrono::steady_clock::time_point until) {
+        MarkerWay& way = m_markerWays[{ x, y }];
+        const auto now = std::chrono::steady_clock::now();
+        const int dx = playerX - way.FromX, dy = playerY - way.FromY;
+        const int step = way.Path.empty() ? 40 : kRepathMoveCells;
+        const bool isNew = way.At == std::chrono::steady_clock::time_point{};
+        if (now >= until || (!isNew && (dx * dx + dy * dy < step * step || now - way.At < std::chrono::milliseconds(250)))) return way.Path;
+        way.FromX = playerX;
+        way.FromY = playerY;
+        way.At = now;
+        way.Path = ZonePath::FindPath(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
+                                      playerX, playerY, x, y, 60000);
+        return way.Path;
+    }
+
     void DrawEndgameLeagueMarkers(ImDrawList* dl, const PluginSDK::MapTransform& t,
                                   int playerX, int playerY, float playerZ, float k) {
         const ImU32 bgCol = IM_COL32(0, 0, 0, 220);
+        const auto budget = std::chrono::steady_clock::now() + std::chrono::milliseconds(4);
         auto drawGroup = [&](const std::vector<PluginSDK::Entity>& list,
                              bool showDot, bool showLine,
                              const ImVec4& color, const char* defaultLabel,
@@ -1098,9 +1125,7 @@ private:
                     else if (e.Path.find(L"Initiator") != std::wstring::npos) label = "Deli Mirror";
                 }
                 if (showLine && m_s.DrawPathLines && m_walkable.Valid()) {
-                    const auto path = ZonePath::FindPath(
-                        m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
-                        playerX, playerY, static_cast<int>(e.GridPositionX), static_cast<int>(e.GridPositionY), 60000);
+                    const auto& path = WayTo(static_cast<int>(e.GridPositionX), static_cast<int>(e.GridPositionY), playerX, playerY, budget);
                     if (path.size() >= 2) {
                         screenPts.clear();
                         screenPts.reserve(path.size());
@@ -7107,6 +7132,7 @@ private:
     struct SlowPart { int Times = 0; float Worst = 0.f; std::chrono::steady_clock::time_point Logged{}; };
     std::map<std::string, SlowPart>       m_slow;
     int                                   m_slowLines = 0;
+    std::map<std::pair<int, int>, MarkerWay> m_markerWays;            // by the marker's place
     size_t                                m_pathNext = 0;          // the target whose way is looked for next
     bool                                  m_pathRetry = true;      // also those out of reach the last time
     int                                   m_pathRetryX = 0;
