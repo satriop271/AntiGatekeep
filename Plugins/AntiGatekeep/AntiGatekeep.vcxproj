@@ -89,6 +89,8 @@
     <ClCompile Include="..\..\POEFixer\imgui\imgui_widgets.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\AtlasBookmarks.h" />
+    <ClInclude Include="src\AtlasMouse.h" />
     <ClInclude Include="src\ExpeditionRecipes.h" />
     <ClInclude Include="src\LevelingGuide.h" />
     <ClInclude Include="src\Pathfinder.h" />

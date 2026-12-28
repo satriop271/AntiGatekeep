@@ -86,10 +86,11 @@ inline bool SnapToWalkable(const uint8_t* grid, int w, int h, size_t sizeBytes,
 
 // 8-directional weighted A* on a 2x downsampled grid.
 // Falls back to the closest reachable cell if the goal center sits behind
-// an unwalkable doorway or on a disconnected decorative pocket.
+// an unwalkable doorway or on a disconnected decorative pocket. That takes a search of all there is, so
+// `stoppedAt` gets that cell: the next time it can be the goal itself.
 inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t sizeBytes,
                                     int startX, int startY, int goalX, int goalY,
-                                    int maxExpansions = 250000) {
+                                    int maxExpansions = 250000, GridPt* stoppedAt = nullptr) {
     std::vector<GridPt> result;
     if (!grid || w <= 0 || h <= 0 || sizeBytes == 0) return result;
 
@@ -218,6 +219,7 @@ inline std::vector<GridPt> FindPath(const uint8_t* grid, int w, int h, size_t si
         const int remDx = ex - goalX;
         const int remDy = ey - goalY;
         if (remDx * remDx + remDy * remDy > 140 * 140) return result;
+        if (stoppedAt) *stoppedAt = { ex, ey };
     }
 
     // Reconstruct path from endIdx to start, then reverse.

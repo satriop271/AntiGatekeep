@@ -87,13 +87,13 @@ struct State {
 
 class Reader {
 public:
-    // The console is looked for twice a second and read five times a second while it is open.
+    // The console is looked for once a second and read five times a second while it is open.
     const State& Update(const PluginSDK::Context& ctx) {
         m_ctx = &ctx;
         const auto now = std::chrono::steady_clock::now();
         if (m_console && !ctx.Ui.IsVisible(m_console)) m_state.Open = false;
         if (!m_state.Open) {
-            if (now - m_searched < std::chrono::milliseconds(500)) return m_state;
+            if (now - m_searched < std::chrono::seconds(1)) return m_state;
             m_searched = now;
             if (!Find()) return m_state;
         }

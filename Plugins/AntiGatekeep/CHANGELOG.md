@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.9.4
+
+**New**
+- Maps with "+1 Verisium Remnant with at least N Rune slots": the Expedition window and both maps mark the Remnant that comes from this modifier, so that you know which one to reroll. For N = 7: "7+ safe" (green) when only one Remnant fits, "7+ likely" (blue) for the best guess among several, "7+ ?" (amber) for the others. One that drops below 7 after a reroll loses its mark.
+
+**Good to know**
+- "Likely" is the Remnant with the lowest number in the map. That fitted all three maps it was checked on; the game does not say which one it is.
+- On these maps the plugin notes the game's data of each Remnant in `config/remnant_log.txt` (12 MB at most), to check that rule. The file can be deleted.
+
+## 1.9.3
+
+**New**
+- The Expedition route counts Oil Derricks and other objects that explode: what their own blast unearths is planned with. An explosive that reaches a derrick has an orange ring and a larger circle; the next one is back to the normal size.
+
+**Changed**
+- The Expedition window shows on maps only, no longer in towns or the hideout.
+- Grand Expeditions: the plugin no longer looks for Breach, Delirium, Ritual, Abyss or the temple window there.
+
+**Fixed**
+- Lines to Breach, Delirium and other markers on the large map are no longer worked out anew every frame, which could make PoeFixer switch the plugin off for being slow.
+- Ways to places that can't be reached, and reading the game's reward list, take far less time.
+
+**Good to know**
+- A part of the plugin that takes 20 ms or more is noted in `config/slow_log.txt`.
+
+## 1.9.2
+
+**Fixed**
+- Also skip Pass C auto-detection (`IsLikelyPoiRoom`) in league-tileset zones so `BossEggs_*.arm` and `entrance_*.arm` no longer get lines/dots in Expedition Logbooks.
+
+## 1.9.1
+
+**Fixed**
+- Expedition Logbooks (`ExpeditionLogBook_*`) no longer show junk `Boss`, `Entrance`, or scattered `Expedition` dots from prop rooms and `ExpeditionMarker` entities.
+- League-tileset zones (Expedition Logbooks, Abyssal Depths, Breach Tower) skip global `*boss*` / `*entrance*` room rules.
+
+## 1.9.0
+
+**New**
+- Atlas bookmarks: while the atlas is open, a list shows the maps you look for that you have not completed. Once seen, a map stays listed until you complete it, also when the atlas hides it. Each row shows how far away the map is, and maps on the screen get a numbered ring.
+- Click a row to bring the mouse to the map. If it is off the screen, the plugin holds the left mouse button and drags the atlas until the map is in view. Moving the mouse, Esc or the right button stops it.
+- An "Atlas" tab on the plugin's page: which maps to look for (type a part of the name, or pick from your atlas), dragging on or off, window size, and a button to forget all remembered maps. It starts with "Moor" and "Fallen Skies".
+
+**Good to know**
+- Bookmarks are kept for each character.
+
 ## 1.8.0
 
 **New**
