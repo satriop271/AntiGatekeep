@@ -3469,6 +3469,9 @@ private:
             m_runeshapeOffers.clear();
             m_runeshapePicks.clear();
             m_runeshapeListed.clear();
+            m_remnantsRecorded.clear();
+            m_remnantModsAt = {};
+            m_promisedSlots = 0;
             m_listNamed.clear();
             m_pickCheck = {};
             m_toggledRuneshapes.clear();
@@ -3506,6 +3509,7 @@ private:
                   });
         for (size_t i = 0; i < m_runeshapes.size(); ++i) m_runeshapes[i].Number = static_cast<int>(i) + 1;
         LocateRuneshapes();
+        RecordRemnants();
     }
 
     // The reward chosen at a Remnant. By name, as the rows move with the prices.
@@ -3542,6 +3546,7 @@ private:
 
     struct RuneshapeOffer {
         int  Holes = 0;
+        int  LeastHoles = 0;     // the fewest it was ever seen with
         int  Anchor = -1;
         int  AnchorPos = 0;
         int  Version = 0;        // counts the times it changed
@@ -3589,7 +3594,10 @@ private:
             change += " now:";
             for (const auto& reward : rewards) change += " " + RuneshapeLabel(reward) + ",";
             LogExpedition(change);
-            if (reroll) m_expRerolled = true;
+            if (reroll) {
+                m_expRerolled = true;
+                if (m_remnantsRecorded.count(device.entityId)) RecordRemnant(device, change);
+            }
             known.Rewards.clear();
             ++known.Version;
             m_runeshapePicks.erase(device.entityId);
@@ -3597,6 +3605,7 @@ private:
         }
         known.Changing = false;
         known.Holes = device.holeCount;
+        if (device.holeCount > 0) known.LeastHoles = known.LeastHoles > 0 ? (std::min)(known.LeastHoles, device.holeCount) : device.holeCount;
         known.Anchor = device.anchorRuneIdx;
         known.AnchorPos = device.anchorPos;
         // The gold border can go away once a reward is chosen: its rune is still the one that carries.
@@ -4060,10 +4069,12 @@ private:
         const RowKind none = static_cast<RowKind>(-1);
         RowKind before = none;
         const float numbers = width("#00");
+        float promises = 0.f;   // "7+ safe", on maps that promise such a Remnant
         const float tick = boxes ? line * 1.05f : 0.f;   // the box to pick a Remnant with
         for (RewardGroup& g : groups) {
             const RuneshapeEntry& rs = *g.Rs;
             g.Folded = ListFolded(rs);
+            if (const float w = width(PromiseText(SlotPromiseOf(rs))); w > 0.f) promises = (std::max)(promises, w + gap);
             const int shown = ShownReward(rs);
             if (shown >= 0) {
                 if (m_s.RuneListRewardName) headName = (std::max)(headName, width(RewardText(rs.Rewards[shown])) + gap);
@@ -4090,7 +4101,7 @@ private:
                                           (std::max)(width("  you picked this"), advice && advice->Reward == static_cast<int>(i) ? width(ReachText(*advice)) : 0.f));
             }
         }
-        const float heading = tick + line * 4.9f + numbers + (std::max)(headNone, headName + headPrice + headTotal + headRunes + headGolden + width(m_expPicksOnly ? "out of reach" : "suggested") + gap * 5.f) + gap;
+        const float heading = tick + line * 4.9f + numbers + promises + (std::max)(headNone, headName + headPrice + headTotal + headRunes + headGolden + width(m_expPicksOnly ? "out of reach" : "suggested") + gap * 5.f) + gap;
         const float content = (std::max)(heading, line * 1.4f + names + prices + totals + runes + gap * 4.f);
         const float room = (std::max)(step * 6.f, ImGui::GetIO().DisplaySize.y - ImGui::GetCursorScreenPos().y - 24.f);
         const bool scrolls = height > room;
@@ -4168,6 +4179,8 @@ private:
             x += line;
             if (g.Stop) text(x, at.y, tint(KindColor(g.Kind)), "#" + std::to_string(g.Stop));
             x += numbers + gap;
+            if (const SlotPromise promise = SlotPromiseOf(rs); promise != SlotPromise::None) text(x, at.y, tint(PromiseColor(promise)), PromiseText(promise));
+            x += promises;
             const int picked = PickedReward(rs), shown = ShownReward(rs);
             const ExpAdvice* advice = AdviceFor(rs);
             const ImVec4 green(0.45f, 0.95f, 0.58f, 1.f), gold(1.00f, 0.84f, 0.30f, 1.f);
@@ -4429,7 +4442,7 @@ private:
         const float minChaos = RuneshapeMinChaos(rates);
         for (const auto& rs : m_runeshapes) {
             const bool hovered = rs.Device.entityId == m_hoveredRuneshape;
-            if (!hovered && (rs.Device.completed || (rs.BestChaos < minChaos && !rs.Device.isUnique))) continue;
+            if (!hovered && (rs.Device.completed || (rs.BestChaos < minChaos && !rs.Device.isUnique && SlotPromiseOf(rs) == SlotPromise::None))) continue;
             const auto it = m_runeshapePos.find(rs.Device.entityId);
             if (it != m_runeshapePos.end()) out.emplace_back(&rs, it->second);
         }
@@ -4464,10 +4477,13 @@ private:
             const float r = (hovered ? 13.f : 10.f) * m_s.RuneshapeHudScale;
             if (hovered) PointAtRuneshape(dl, ImVec2(sx, sy), r, col);
             DrawRuneshapeBadge(dl, ImVec2(sx, sy), r, rs->Number, color);
+            const SlotPromise promise = SlotPromiseOf(*rs);
+            DrawPromiseRing(dl, ImVec2(sx, sy), r, promise);
 
-            if (!hovered && rs->BestChaos <= 0.f) continue;
+            if (!hovered && rs->BestChaos <= 0.f && promise == SlotPromise::None) continue;
             std::string text = FormatRuneshapePrice(ShownChaos(*rs), rates);
             if (hovered) text = RuneshapeRowName(*rs) + "  " + text;
+            if (promise != SlotPromise::None) text += "  " + PromiseText(promise);
             const int shown = ShownReward(*rs);
             ID3D11ShaderResourceView* icon = shown < 0 ? nullptr : RewardIcon(rs->Rewards[shown]);
             const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
@@ -4511,6 +4527,8 @@ private:
             const ImU32 col = ImGui::ColorConvertFloat4ToU32(color);
             if (hovered && !largeMapOpen) PointAtRuneshape(dl, ImVec2(sx, sy), r, col);
             DrawRuneshapeBadge(dl, ImVec2(sx, sy), r, rs->Number, color);
+            const SlotPromise promise = SlotPromiseOf(*rs);
+            DrawPromiseRing(dl, ImVec2(sx, sy), r, promise);
             if (rs->BestChaos <= 0.f) continue;
             const std::string price = FormatRuneshapePrice(ShownChaos(*rs), rates);
             const float size = ImGui::GetFontSize() * 0.8f * scale;
@@ -4522,11 +4540,209 @@ private:
         }
     }
 
+    // The map's modifiers about Remnants, e.g. "+1 Verisium Remnant with at least 7 Rune slots".
+    // `promised`: one of them adds or promises a single Remnant of its own.
+    std::string RemnantMods(bool& promised) {
+        std::string out;
+        promised = false;
+        for (const auto& m : ctx()->Game.GetAreaMods()) {
+            const std::string id = AsciiLower(m.statId), text = AsciiLower(m.text);
+            if (id.find("remnant") == std::string::npos && text.find("remnant") == std::string::npos) continue;
+            if (id.find("at_least_1_expedition2_remnant_with_at_least_x_slots") != std::string::npos) m_promisedSlots = static_cast<int>(m.value);
+            out += " [" + m.statId + "=" + std::to_string(m.value) + " " + m.text + "]";
+            if (id.find("at_least_1_expedition2_remnant") != std::string::npos ||
+                text.find("remnant with at least") != std::string::npos) promised = true;
+        }
+        return out;
+    }
+
+    // The Remnant that "+1 with at least N slots" made keeps N slots or more through every reroll.
+    // So it is among those never seen with fewer: when a single one is left, that is it. With several
+    // it is likely the one with the lowest id of all Remnants, as on the maps recorded so far (two on
+    // Dec 28); nothing in the game's data says so.
+    enum class SlotPromise { None, Maybe, Likely, Sure };
+    SlotPromise SlotPromiseOf(const RuneshapeEntry& rs) const {
+        const auto fits = [&](const RuneshapeEntry& r) {
+            const auto it = m_runeshapeOffers.find(r.Device.entityId);
+            return it != m_runeshapeOffers.end() && it->second.LeastHoles >= m_promisedSlots;
+        };
+        if (m_promisedSlots <= 0 || rs.Device.completed || !fits(rs)) return SlotPromise::None;
+        bool single = true, lowest = true;
+        for (const auto& other : m_runeshapes) {
+            if (&other == &rs) continue;
+            if (other.Device.holeCount <= 0 || fits(other)) single = false;   // not read yet, or fits as well
+            if (other.Device.entityId < rs.Device.entityId) lowest = false;
+        }
+        return single ? SlotPromise::Sure : lowest ? SlotPromise::Likely : SlotPromise::Maybe;
+    }
+
+    std::string PromiseText(SlotPromise promise) const {
+        if (promise == SlotPromise::None) return "";
+        return std::to_string(m_promisedSlots) + (promise == SlotPromise::Sure ? "+ safe" : promise == SlotPromise::Likely ? "+ likely" : "+ ?");
+    }
+
+    static ImVec4 PromiseColor(SlotPromise promise) {
+        return promise == SlotPromise::Sure   ? ImVec4(0.45f, 0.95f, 0.58f, 1.f)
+             : promise == SlotPromise::Likely ? ImVec4(0.40f, 0.85f, 1.00f, 1.f) : ImVec4(1.00f, 0.72f, 0.25f, 1.f);
+    }
+
+    // Around the badge on a map.
+    static void DrawPromiseRing(ImDrawList* dl, const ImVec2& at, float r, SlotPromise promise) {
+        if (promise == SlotPromise::None) return;
+        dl->AddCircle(at, r + 3.f, IM_COL32(0, 0, 0, 200), 32, 4.f);
+        dl->AddCircle(at, r + 3.f, ImGui::ColorConvertFloat4ToU32(PromiseColor(promise)), 32, 2.f);
+    }
+
+    // Nothing known in the game's data tells the Remnant that such a modifier made from one that
+    // merely has as many slots. So on these maps each Remnant is written down as first seen and again
+    // after each reroll, one per scan, to find what differs.
+    void RecordRemnants() {
+        if (m_runeshapes.empty() || m_remnantsRecorded.size() >= m_runeshapes.size()) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (now < m_remnantModsAt) return;
+        bool promised = false;
+        const std::string mods = RemnantMods(promised);
+        if (!promised) {
+            m_remnantModsAt = now + std::chrono::seconds(5);
+            return;
+        }
+        for (const auto& rs : m_runeshapes) {
+            if (!m_remnantsRecorded.insert(rs.Device.entityId).second) continue;
+            RecordRemnant(rs.Device, "first seen; map:" + mods);
+            if (m_promisedSlots > 0 && m_remnantsRecorded.size() >= m_runeshapes.size()) LogSlotPromise();
+            return;
+        }
+    }
+
+    // Which Remnants fit, and whether the one with the lowest id is among them: when it is not, the
+    // guess in SlotPromiseOf is wrong.
+    void LogSlotPromise() const {
+        uint64_t lowest = UINT64_MAX;
+        bool fits = false;
+        std::string ids;
+        for (const auto& rs : m_runeshapes) {
+            const SlotPromise promise = SlotPromiseOf(rs);
+            if (promise != SlotPromise::None) ids += " " + std::to_string(rs.Device.entityId) + " (" + PromiseText(promise) + ")";
+            if (rs.Device.entityId > lowest) continue;
+            lowest = rs.Device.entityId;
+            fits = promise != SlotPromise::None;
+        }
+        LogExpedition("promised slots: fitting" + (ids.empty() ? std::string(" none") : ids) + "; lowest id " +
+                      std::to_string(lowest) + (fits ? " fits" : " does NOT fit"));
+    }
+
+    // One Remnant as the game holds it, into config/remnant_log.txt: its states, its stats and the
+    // start of each of its components.
+    void RecordRemnant(const PluginSDK::Runeshape& device, const std::string& why) const {
+        const std::filesystem::path file = DirectoryPath() / "config" / "remnant_log.txt";
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(file, ec);
+        if (!ec && size > 12 * 1024 * 1024) return;
+        std::ofstream out(file, std::ios::app);
+        if (!out) return;
+        char clock[32]{};
+        const std::time_t t = std::time(nullptr);
+        if (const std::tm* tm = std::localtime(&t)) std::strftime(clock, sizeof(clock), "%Y-%m-%d %H:%M:%S", tm);
+        out << "\n--- " << clock << " " << m_areaId << " id=" << device.entityId << " slots=" << device.holeCount
+            << " rune=" << device.anchorName << " place=" << device.anchorPos << " unique=" << device.isUnique
+            << " completed=" << device.completed << " " << why << "\n";
+        for (const auto type : { PluginSDK::EntityType::ExpeditionMarker, PluginSDK::EntityType::ExpeditionRemnant,
+                                 PluginSDK::EntityType::OtherImportant }) {
+            for (const auto& e : ctx()->Game.GetSnapshot(type).Entities) {
+                if (!e.IsValid || static_cast<uint64_t>(e.Id) != device.entityId) continue;
+                out << "grid=(" << e.GridPositionX << "," << e.GridPositionY << ") type=" << static_cast<int>(e.EntityType)
+                    << " subtype=" << static_cast<int>(e.EntitySubtype) << " state=" << static_cast<int>(e.EntityState)
+                    << " rarity=" << e.Rarity << "\nstates:";
+                for (const auto& [name, value] : ReadNamedStates(e)) out << " " << name << "=" << value;
+                out << "\nstats:";
+                if (e.Components.HasStats()) {
+                    for (const auto& st : ctx()->Components.EnumerateStats(e.Components.Stats)) out << " " << st.Key << "=" << st.Value;
+                }
+                out << "\n";
+                WriteMemory(out, "entity", e.Address, 0x100);
+                WriteComponents(out, e.Address);
+                WriteStations(out, e.Address, e.Components.StateMachine);
+                return;
+            }
+        }
+        out << "not listed as an entity\n";
+    }
+
+    void WriteMemory(std::ostream& out, const std::string& name, uintptr_t at, size_t size) const {
+        std::vector<uint64_t> words(size / sizeof(uint64_t));
+        out << name << " @" << std::hex << at << ":";
+        if (at && ctx()->Memory.Read(at, words.data(), size)) {
+            for (const uint64_t w : words) out << " " << w;
+        } else {
+            out << " unreadable";
+        }
+        out << std::dec << "\n";
+    }
+
+    // The slots are not in the entity: they are in an object that listens to its StateMachine, whose
+    // list of listeners is at +0x20. Each entry leads to a listener, a part of that object, 0xA0 into it, and the object
+    // points back at the entity from +0x10. What it points to is written down too.
+    void WriteStations(std::ostream& out, uintptr_t entity, uintptr_t machine) const {
+        const auto& mem = ctx()->Memory;
+        uintptr_t list[2]{};
+        if (!machine || !mem.Read(machine + 0x20, list, sizeof(list)) || list[1] <= list[0]) return;
+        const size_t count = (std::min)(static_cast<size_t>((list[1] - list[0]) / sizeof(uintptr_t)), size_t{32});
+        for (size_t i = 0; i < count; ++i) {
+            uintptr_t entry = 0, listener = 0, owner = 0;
+            if (!mem.Read(list[0] + i * sizeof(uintptr_t), &entry, sizeof(entry)) || entry < 0x10000) continue;
+            if (!mem.Read(entry, &listener, sizeof(listener)) || listener < 0x10000) continue;
+            const uintptr_t station = listener - 0xA0;
+            if (!mem.Read(station + 0x10, &owner, sizeof(owner)) || owner != entity) {
+                WriteMemory(out, "listener", listener, 0x80);
+                continue;
+            }
+            WriteMemory(out, "station", station, 0x200);
+            uintptr_t fields[0x140 / sizeof(uintptr_t)]{};
+            if (!mem.Read(station, fields, sizeof(fields))) continue;
+            for (size_t f = 1; f < std::size(fields); ++f) {
+                if (fields[f] < 0x10000000 || fields[f] >= 0x7FF000000000 || (fields[f] & 7) || fields[f] == entity) continue;
+                char name[24]{};
+                std::snprintf(name, sizeof(name), "station+%zx", f * sizeof(uintptr_t));
+                WriteMemory(out, name, fields[f], 0x80);
+            }
+        }
+    }
+
+    // An entity holds a list of its components at +0x10. Their names are in its type's lookup table:
+    // pairs of a name and a row in that list.
+    void WriteComponents(std::ostream& out, uintptr_t entity) const {
+        const auto& mem = ctx()->Memory;
+        uintptr_t list[2]{}, details = 0, lookup = 0, table[2]{};
+        if (!entity || !mem.Read(entity + 0x10, list, sizeof(list)) || list[1] <= list[0]) return;
+        const size_t count = (std::min)(static_cast<size_t>((list[1] - list[0]) / sizeof(uintptr_t)), size_t{32});
+        std::vector<std::string> names(count, "component");
+        if (mem.Read(entity + 0x8, &details, sizeof(details)) && details &&
+            mem.Read(details + 0x28, &lookup, sizeof(lookup)) && lookup &&
+            mem.Read(lookup + 0x28, table, sizeof(table)) && table[1] > table[0]) {
+            struct Named { uintptr_t Name; int64_t Row; };
+            const size_t rows = (std::min)(static_cast<size_t>((table[1] - table[0]) / sizeof(Named)), size_t{64});
+            for (size_t i = 0; i < rows; ++i) {
+                Named row{};
+                char text[33]{};
+                if (!mem.Read(table[0] + i * sizeof(Named), &row, sizeof(row))) break;
+                const auto at = static_cast<size_t>(static_cast<uint32_t>(row.Row));
+                if (at >= count || !row.Name || !mem.Read(row.Name, text, sizeof(text) - 1)) continue;
+                const std::string name(text);
+                if (!name.empty() && std::all_of(name.begin(), name.end(), [](char c) { return c > 0x20 && c < 0x7F; })) names[at] = name;
+            }
+        }
+        for (size_t i = 0; i < count; ++i) {
+            uintptr_t component = 0;
+            if (mem.Read(list[0] + i * sizeof(uintptr_t), &component, sizeof(component))) WriteMemory(out, names[i], component, 0x200);
+        }
+    }
+
     // Every rune device the host knows, with its place and what each reward's price and picture are.
     void DumpRuneshapes(std::ostream& out) {
         const auto devices = ctx()->Runeshape.Runeshapes();
         out << "\n=== RUNE DEVICES (" << devices.size() << ") ===\n";
         for (const auto& d : devices) {
+            RecordRemnant(d, "dump button");
             out << "id=" << d.entityId << " rune=" << d.anchorName << " runeIdx=" << d.anchorRuneIdx
                 << " holes=" << d.holeCount << " unique=" << d.isUnique << " completed=" << d.completed;
             const auto pos = m_runeshapePos.find(d.entityId);
@@ -7156,6 +7372,9 @@ private:
     std::string                           m_expHeldLabel;
     std::string                           m_expHeldRunes;
     bool                                  m_expRerolled = false;
+    std::unordered_set<uint64_t>          m_remnantsRecorded;
+    std::chrono::steady_clock::time_point m_remnantModsAt{};
+    int                                   m_promisedSlots = 0;   // N of "+1 Verisium Remnant with at least N Rune slots"
     bool                                  m_expSettled = false;        // see ExpPlan::Change
     bool                                  m_expNewTargets = false;     // not in the route shown
     std::vector<std::string>              m_expReplans;                // when and why it was computed
@@ -7236,6 +7455,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.3",
+    "1.9.4",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
