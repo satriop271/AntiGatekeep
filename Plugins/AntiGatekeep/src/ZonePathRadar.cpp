@@ -13,6 +13,7 @@
 
 #include "AtlasBookmarks.h"
 #include "AtlasMouse.h"
+#include "CableWays.h"
 #include "ExpeditionPlanner.h"
 #include "ExpeditionRecipes.h"
 #include "IconTexture.h"
@@ -5018,9 +5019,11 @@ private:
                           std::to_string(placedSeen.size()) + " total=" + std::to_string(m_expEffCharges) +
                           (m_expCounter.Trusted() ? " (game)" : " (estimate)") + " taken back=" + std::to_string(m_expUndone.size()));
         }
+        const bool more = placed.size() == m_expPlacedBefore.size() + 1;
         m_expPlacedBefore = placed;
         m_expMarksBefore = m_expMarks;
         m_expPlaced = std::move(placed);
+        if (more) LearnFromPlaced();
     }
 
     void ForgetExplosivesLeft() {
@@ -5397,7 +5400,7 @@ private:
             AdviseExpedition();
             CountHenges();
         }
-        if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(1500))) {
+        if (m_expSolver.Running() && m_expSolver.Step(std::chrono::microseconds(3000))) {
             const bool keep = m_expOnlyIfBetter && ExpPlan::KeepRoute(m_expBombs, m_expNodes, m_expScore, m_expSolver);
             m_expOnlyIfBetter = false;
             if (keep) return;
@@ -5452,6 +5455,39 @@ private:
             }
         }
         LogExpedition(line);
+    }
+
+    // The ground at a grid position: 0 wall, 1 an edge that can only be shot over, 2 and up walkable.
+    int GroundAt(float x, float y) const {
+        return ZonePath::GetWalkableCell(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
+                                         static_cast<int>(x), static_cast<int>(y));
+    }
+
+    ExpPlan::CableWays CableWaysOver(int ground, float longest) const {
+        return { m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(), ground, longest };
+    }
+
+    // An explosive just placed shows what the game allows. Where the way of its cable around the walls
+    // is too long by our measure, the measure is too strict, and cables may cross more from now on.
+    void LearnFromPlaced() {
+        const size_t n = m_expPlaced.size();
+        if (n == 0 || !m_walkable.Valid()) return;
+        const ExpPoint& to = m_expPlaced.back();
+        const ExpPoint& from = n > 1 ? m_expPlaced[n - 2] : m_expStart;
+        const float limit = m_expEffPlaceDist * 1.03f;   // the places are rounded to whole cells
+        const float straight = std::hypot(to.X - from.X, to.Y - from.Y);
+        if (from.Id == 0 || straight > limit) return;
+        const auto way = [&](int ground) { return CableWaysOver(ground, m_expEffPlaceDist * 1.5f).Length(from.X, from.Y, to.X, to.Y); };
+        const auto text = [](float length) { return length == ExpPlan::CableWays::kNone ? std::string("none") : std::to_string(static_cast<int>(length + 0.5f)); };
+        const float walked = way(2), shot = way(1);
+        LogExpedition("cable: explosive " + std::to_string(n) + ", straight " + text(straight) + ", around walls " + text(walked) +
+                      ", over edges " + text(shot) + ", limit " + text(m_expEffPlaceDist) + ", ground " +
+                      std::to_string(GroundAt(from.X, from.Y)) + " to " + std::to_string(GroundAt(to.X, to.Y)));
+        const int allowed = walked <= limit ? 2 : shot <= limit ? 1 : 0;
+        if (allowed >= m_expCableGround) return;
+        m_expCableGround = allowed;
+        m_expReplanNow = true;
+        m_expReplanWhy = "the game allows such a cable";
     }
 
     void DropExpeditionRoute(const char* status) {
@@ -5874,9 +5910,17 @@ private:
         if (m_s.ExpBiggestLast && !henges && !in.PicksOnly) in.Last = ExpPlan::BiggestPack(in);
         if (m_walkable.Valid()) {
             in.CanPlace = [this](float x, float y) {
-                return ZonePath::IsCellWalkable(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(),
-                                                m_walkable.SizeBytes(), static_cast<int>(x), static_cast<int>(y));
+                // With a little room around it: the game refuses a spot right at a wall.
+                return GroundAt(x, y) >= 2 && GroundAt(x - 2.f, y) >= 2 && GroundAt(x + 2.f, y) >= 2 &&
+                       GroundAt(x, y - 2.f) >= 2 && GroundAt(x, y + 2.f) >= 2;
             };
+            // The game measures the cable around walls, not the straight distance.
+            if (m_expCableGround > 0) {
+                const auto ways = std::make_shared<ExpPlan::CableWays>(CableWaysOver(m_expCableGround, in.PlaceDist * 0.98f));
+                in.CanLink = [this, ways, grid = m_walkable.Data()](float ax, float ay, float bx, float by) {
+                    return m_walkable.Data() == grid && ways->Length(ax, ay, bx, by) != ExpPlan::CableWays::kNone;
+                };
+            }
         }
         if (!m_expOnlyIfBetter) m_expStatus = "computing route...";
         m_expSolver.Begin(std::move(in));
@@ -7397,6 +7441,7 @@ private:
     bool                                  m_expImportFailed = false;
     bool                                  m_expReplanNow = false;      // asked for in the settings, or by a pick
     std::string                           m_expReplanWhy = "asked for";
+    int                                   m_expCableGround = 2;        // the least ground a cable may lie on, 0 = any: see LearnFromPlaced
     std::unordered_set<uint64_t>          m_expPicks;                  // Remnants ticked in the list
     bool                                  m_expPicksOnly = false;      // the route goes to these alone
     std::string                           m_expStatus;
