@@ -155,6 +155,10 @@ public:
     }
 
     void DrawUI() override {
+        Timed("whole frame", [&] { DrawFrame(); });
+    }
+
+    void DrawFrame() {
         if (!HostCompatible()) {
             ctx()->Overlay.SetWantsOverlayInput(false);
             return;
@@ -171,27 +175,28 @@ public:
 
         AppendSleepingDumpWhenReady();
 
-        const bool gridChanged = RefreshTerrainCaches();
-        const bool roomsChanged = RefreshAreaRooms();
+        bool gridChanged = false, roomsChanged = false;
+        Timed("terrain", [&] { gridChanged = RefreshTerrainCaches(); });
+        Timed("rooms", [&] { roomsChanged = RefreshAreaRooms(); });
         if (gridChanged || roomsChanged || m_forceRescan) {
             m_forceRescan = false;
-            ScanAreaTargets();
+            Timed("area targets", [&] { ScanAreaTargets(); });
         }
 
         // Keep Leveling HUD, Status Mini-HUD, League HUD, and Runeshape HUD updated even when large map is closed.
         RefreshAreaNameIfNeeded(gridChanged);
-        RefreshRuneshapes(gridChanged);
+        Timed("Remnants", [&] { RefreshRuneshapes(gridChanged); });
         if (OverlayHidden()) {
             UpdateHidden();
             return;
         }
-        DrawLevelingHud();
-        DrawStatusMiniHud();
-        DrawLeagueRewardHud();
-        DrawExpeditionWindow();
-        DrawTemplePlan();
-        DrawAtlasBookmarks();
-        CheckVendorWindowAndApplyRegex();
+        Timed("leveling guide", [&] { DrawLevelingHud(); });
+        Timed("status", [&] { DrawStatusMiniHud(); });
+        Timed("league rewards", [&] { DrawLeagueRewardHud(); });
+        Timed("Expedition window", [&] { DrawExpeditionWindow(); });
+        Timed("temple", [&] { DrawTemplePlan(); });
+        Timed("atlas", [&] { DrawAtlasBookmarks(); });
+        Timed("vendor", [&] { CheckVendorWindowAndApplyRegex(); });
 
         RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
 
@@ -204,21 +209,21 @@ public:
 
         if (m_s.ShowWisps || m_s.ShowStrongboxes) {
             LoadWispIconsOnce();
-            if (m_s.ShowStrongboxes) UpdateStrongboxes();
-            UpdateWisps();
+            if (m_s.ShowStrongboxes) Timed("strongboxes", [&] { UpdateStrongboxes(); });
+            Timed("wisps", [&] { UpdateWisps(); });
             DrawStrongboxesOnMinimap();
             DrawWispsOnMinimap();
-            DrawStrongboxHud();
+            Timed("strongbox list", [&] { DrawStrongboxHud(); });
         }
 
-        DrawRuneshapesOnMinimap();
+        Timed("Remnants on the minimap", [&] { DrawRuneshapesOnMinimap(); });
 
         if (m_s.ShowExpeditionPlanner) {
-            UpdateExpeditionPlan();
+            Timed("Expedition plan", [&] { UpdateExpeditionPlan(); });
             if (ImDrawList* bgDl = ImGui::GetBackgroundDrawList()) {
                 if (m_s.ShowExpWorldRing) DrawExpeditionWorldRings(bgDl);
                 if (m_s.ShowExpMinimapNext) DrawExpeditionNextOnMinimap(bgDl);
-                WatchGameList();
+                Timed("game's reward list", [&] { WatchGameList(); });
                 DrawSuggestedReward(bgDl);
             }
         }
@@ -440,8 +445,7 @@ public:
             DrawWalkable(dl, t, playerZ, k);
         }
         if (m_s.DrawPathLines || m_s.DrawTargetLabels) {
-            UpdatePathsIfNeeded(static_cast<int>(player.GridPositionX),
-                                static_cast<int>(player.GridPositionY));
+            Timed("paths", [&] { UpdatePathsIfNeeded(static_cast<int>(player.GridPositionX), static_cast<int>(player.GridPositionY)); });
             DrawTargetPaths(dl, t, playerZ, k);
         }
         if (m_s.DrawTransitions) {
@@ -484,6 +488,7 @@ private:
         bool        IsWaypoint = false;
         StaticLeagueKind LeagueKind = StaticLeagueKind::None;
         std::vector<ZonePath::GridPt> Path;
+        bool        Unreachable = false;    // no way was found, which takes the longest to find out
     };
 
     static constexpr int    kStep            = 4;
@@ -840,24 +845,28 @@ private:
         }
     }
 
+    // Looks for the ways again once the player has moved. A target out of reach costs up to 40 ms, so the
+    // targets are spread over frames, and those out of reach are tried again only from farther on.
     void UpdatePathsIfNeeded(int playerX, int playerY) {
         if (!m_walkable.Valid() || m_targets.empty()) return;
-        const int dx = playerX - m_lastPathPlayerX;
-        const int dy = playerY - m_lastPathPlayerY;
+        const auto farFrom = [&](int x, int y, int cells) {
+            const int dx = playerX - x, dy = playerY - y;
+            return dx * dx + dy * dy >= cells * cells;
+        };
         const auto now = std::chrono::steady_clock::now();
-        const bool movedEnough = (dx * dx + dy * dy) >= (kRepathMoveCells * kRepathMoveCells);
-        const bool firstRun = (m_lastPathPlayerX == -99999);
-        if (!firstRun && (!movedEnough || (now - m_lastPathTime) < std::chrono::milliseconds(250))) {
-            return;
+        const bool firstRun = m_lastPathPlayerX == -99999;
+        if (firstRun || (m_pathNext >= m_targets.size() && farFrom(m_lastPathPlayerX, m_lastPathPlayerY, kRepathMoveCells) &&
+                         now - m_lastPathTime >= std::chrono::milliseconds(250))) {
+            m_pathRetry = firstRun || farFrom(m_pathRetryX, m_pathRetryY, 60);
+            if (m_pathRetry) {
+                m_pathRetryX = playerX;
+                m_pathRetryY = playerY;
+            }
+            m_lastPathPlayerX = playerX;
+            m_lastPathPlayerY = playerY;
+            m_lastPathTime = now;
+            m_pathNext = 0;
         }
-        m_lastPathPlayerX = playerX;
-        m_lastPathPlayerY = playerY;
-        m_lastPathTime = now;
-
-        const uint8_t* grid = m_walkable.Data();
-        const int w = m_walkable.Width();
-        const int h = m_walkable.Height();
-        const size_t sz = m_walkable.SizeBytes();
 
         auto staticLeagueNeedsLine = [&](StaticLeagueKind kind) {
             switch (kind) {
@@ -868,13 +877,17 @@ private:
                 default: return false;
             }
         };
-        for (auto& target : m_targets) {
+        while (m_pathNext < m_targets.size() && std::chrono::steady_clock::now() - now < std::chrono::milliseconds(4)) {
+            TargetEntry& target = m_targets[m_pathNext++];
             if (target.IsWaypoint ||
                 (target.LeagueKind != StaticLeagueKind::None && !staticLeagueNeedsLine(target.LeagueKind))) {
                 target.Path.clear();
                 continue;
             }
-            target.Path = ZonePath::FindPath(grid, w, h, sz, playerX, playerY, target.GridX, target.GridY);
+            if (target.Unreachable && !m_pathRetry) continue;
+            target.Path = ZonePath::FindPath(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
+                                             playerX, playerY, target.GridX, target.GridY);
+            target.Unreachable = target.Path.empty();
         }
     }
 
@@ -1559,6 +1572,29 @@ private:
     }
 
     // What was read and done, in config/atlas_log.txt: the way to find out why a map is missing or not reached.
+    // Runs a part of the frame. One that took long is written to config/slow_log.txt, at most every ten
+    // seconds with the worst since: PoeFixer switches off a plugin that keeps slowing it down.
+    template <class Work>
+    void Timed(const char* part, Work&& work) {
+        const auto start = std::chrono::steady_clock::now();
+        work();
+        const auto now = std::chrono::steady_clock::now();
+        const float ms = std::chrono::duration<float, std::milli>(now - start).count();
+        if (ms < 20.f) return;
+        SlowPart& slow = m_slow[part];
+        ++slow.Times;
+        slow.Worst = (std::max)(slow.Worst, ms);
+        if (now - slow.Logged < std::chrono::seconds(10)) return;
+        std::ofstream out(DirectoryPath() / "config" / "slow_log.txt", m_slowLines == 0 ? std::ios::trunc : std::ios::app);
+        if (++m_slowLines > 2000) m_slowLines = 0;
+        const std::time_t t = std::time(nullptr);
+        char line[160]{}, clock[16]{};
+        if (const std::tm* tm = std::localtime(&t)) std::strftime(clock, sizeof(clock), "%H:%M:%S", tm);
+        std::snprintf(line, sizeof(line), "%s  %s: %d x slow, worst %.0f ms, ", clock, part, slow.Times, slow.Worst);
+        out << line << m_areaId << "\n";
+        slow = { 0, 0.f, now };
+    }
+
     void LogAtlas(const std::string& text) {
         std::ofstream out(DirectoryPath() / "config" / "atlas_log.txt", m_atlasLogLines == 0 ? std::ios::trunc : std::ios::app);
         if (++m_atlasLogLines > 3000) m_atlasLogLines = 0;
@@ -3393,6 +3429,7 @@ private:
             m_runeshapeOffers.clear();
             m_runeshapePicks.clear();
             m_runeshapeListed.clear();
+            m_listNamed.clear();
             m_pickCheck = {};
             m_toggledRuneshapes.clear();
             ClearExpedition();
@@ -5886,27 +5923,63 @@ private:
         std::string Text;
     };
 
-    // Whether a text of the list names this reward: "3x Exalted Orb", maybe with more around it, or
-    // the bare name of a single one.
-    static bool NamesReward(const std::string& text, const PluginSDK::RuneshapeReward& reward) {
-        if (reward.name.empty()) return false;
-        // Skills and supports: "Skill Level 20: Detonate Living".
-        const std::string skill = ": " + AsciiLower(reward.name);
-        if (reward.count <= 1 && text.size() > skill.size() && text.compare(text.size() - skill.size(), skill.size(), skill) == 0) return true;
-        const std::string label = AsciiLower(RuneshapeLabel(reward));
-        const size_t at = text.find(label);
+    // How a reward can be written in the list, in small letters.
+    struct RewardName {
+        std::string Label;    // "3x exalted orb"
+        std::string Bare;     // for a single one: its name alone, or after a colon as in "Skill Level 20: Detonate Living"
+        std::string Skill;
+        explicit RewardName(const PluginSDK::RuneshapeReward& reward) {
+            if (reward.name.empty()) return;
+            Label = AsciiLower(RuneshapeLabel(reward));
+            if (reward.count > 1) return;
+            Bare = AsciiLower(reward.name);
+            Skill = ": " + Bare;
+        }
+    };
+
+    // Whether a text of the list names this reward, maybe with more around it.
+    static bool NamesReward(const std::string& text, const RewardName& reward) {
+        if (reward.Label.empty()) return false;
+        if (!reward.Bare.empty() && (text == reward.Bare || (text.size() > reward.Skill.size() && text.ends_with(reward.Skill)))) return true;
+        const size_t at = text.find(reward.Label);
         const auto letter = [&](size_t i) { return i < text.size() && std::isalnum(static_cast<unsigned char>(text[i])); };
         // Not "13x Exalted Orb" for "3x Exalted Orb", nor a longer name that starts the same.
-        if (at != std::string::npos && (at == 0 || !letter(at - 1)) &&
-            (at + label.size() == text.size() || (!letter(at + label.size()) && text[at + label.size()] != ' '))) return true;
-        return reward.count <= 1 && text == AsciiLower(reward.name);
+        const size_t end = at + reward.Label.size();
+        return at != std::string::npos && (at == 0 || !letter(at - 1)) && (end == text.size() || (!letter(end) && text[end] != ' '));
     }
 
-    // The visible texts below a control, top down.
-    std::vector<ListText> TextsBelow(uintptr_t root) const {
+    // Whether a text names a reward of this Remnant. Remembered while its rewards stay the same, as the
+    // list is read four times a second and has hundreds of texts for hundreds of rewards.
+    struct NamedTexts {
+        std::vector<std::string>              Labels;
+        std::vector<RewardName>               Names;
+        std::unordered_map<std::string, bool> Known;
+    };
+    NamedTexts& NamedAt(const RuneshapeEntry& rs) {
+        NamedTexts& named = m_listNamed[rs.Device.entityId];
+        std::vector<std::string> labels;
+        for (const auto& reward : rs.Rewards) labels.push_back(RuneshapeLabel(reward));
+        if (labels != named.Labels) {
+            named = {};
+            for (const auto& reward : rs.Rewards) named.Names.emplace_back(reward);
+            named.Labels = std::move(labels);
+        }
+        if (named.Known.size() > 5000) named.Known.clear();
+        return named;
+    }
+    static bool NamesAny(NamedTexts& named, const std::string& text) {
+        const auto [it, isNew] = named.Known.try_emplace(text, false);
+        if (isNew) it->second = std::any_of(named.Names.begin(), named.Names.end(), [&](const RewardName& w) { return NamesReward(text, w); });
+        return it->second;
+    }
+
+    // The visible texts below a control, top down, without those below `known`, which was read already.
+    std::vector<ListText> TextsBelow(uintptr_t root, uintptr_t known, size_t& budget) const {
         std::vector<ListText> out;
         std::vector<uintptr_t> queue{ root };
-        for (size_t at = 0; at < queue.size() && at < 1500; ++at) {
+        for (size_t at = 0; at < queue.size() && budget > 0; ++at) {
+            if (queue[at] == known) continue;
+            --budget;
             if (!ctx()->Ui.IsVisible(queue[at])) continue;
             std::string text = ctx()->Ui.GetStringId(queue[at]);
             if (!text.empty() && text.size() < 200) out.push_back({ queue[at], AsciiLower(ExpRecipes::PlainText(text)) });
@@ -5925,7 +5998,10 @@ private:
             uintptr_t node = m_expListTitle;
             for (int k = 0; k < 24 && node && open; ++k, node = ctx()->Ui.Read(node).ParentAddress) open = ctx()->Ui.IsVisible(node);
             if (open) return true;
+            // It is hidden, not gone. Should the game have made another one, a search now and then finds it.
+            if (std::chrono::steady_clock::now() - m_expTitleSearch < std::chrono::seconds(2)) return false;
         }
+        m_expTitleSearch = std::chrono::steady_clock::now();
         const auto titles = ctx()->Ui.FindElements(0, title, PluginSDK::UiMatchKind::StringId, 20, true, 1);
         if (titles.empty()) return false;
         m_expListTitle = titles.front();
@@ -5960,15 +6036,17 @@ private:
         // out what the player has not discovered, so a Remnant's list can be much shorter than here.
         const RuneshapeEntry* whose = nullptr;
         std::vector<ListText> texts;
-        uintptr_t window = ctx()->Ui.Read(m_expListTitle).ParentAddress;
+        uintptr_t window = ctx()->Ui.Read(m_expListTitle).ParentAddress, below = 0;
+        size_t budget = 1500;   // elements read
         for (int k = 0; k < 5 && window && !whose; ++k, window = ctx()->Ui.Read(window).ParentAddress) {
-            texts = TextsBelow(window);
+            std::vector<ListText> more = TextsBelow(window, below, budget);
+            texts.insert(texts.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+            below = window;
             size_t most = 0;
             for (const auto& [d, rs] : close) {
                 // By the texts explained, so that rewards two Remnants have in common decide nothing.
-                const size_t named = std::count_if(texts.begin(), texts.end(), [&](const ListText& t) {
-                    return std::any_of(rs->Rewards.begin(), rs->Rewards.end(), [&](const auto& w) { return NamesReward(t.Text, w); });
-                });
+                NamedTexts& names = NamedAt(*rs);
+                const size_t named = std::count_if(texts.begin(), texts.end(), [&](const ListText& t) { return NamesAny(names, t.Text); });
                 // Lists have rewards in common: one with more strange lines than known ones is not this one's.
                 const size_t other = std::count_if(texts.begin(), texts.end(), [&](const ListText& t) {
                     return t.Node != m_expListTitle && t.Text.find("undiscovered") == std::string::npos &&
@@ -5981,8 +6059,10 @@ private:
             LogList("no Remnant near fits", close.front().second, {});   // the texts can be anything on the screen
             return;
         }
+        NamedTexts& names = NamedAt(*whose);
+        std::erase_if(texts, [&](const ListText& t) { return !NamesAny(names, t.Text); });
         std::vector<bool> shown;
-        for (const auto& reward : whose->Rewards) {
+        for (const RewardName& reward : names.Names) {
             shown.push_back(std::any_of(texts.begin(), texts.end(), [&](const ListText& t) { return NamesReward(t.Text, reward); }));
         }
         auto& listed = m_runeshapeListed[whose->Device.entityId];
@@ -5992,10 +6072,10 @@ private:
             listed.insert(RuneshapeLabel(reward));
             // The same reward can be listed twice with other runes, in the same order as here.
             size_t twin = 0;
-            for (size_t k = 0; k < i; ++k) twin += RuneshapeLabel(whose->Rewards[k]) == RuneshapeLabel(reward);
+            for (size_t k = 0; k < i; ++k) twin += names.Labels[k] == names.Labels[i];
             ListRow row{ whose->Device.entityId, 0, { RuneshapeLabel(reward), reward.propagatingRunes } };
             for (const ListText& t : texts) {
-                if (!NamesReward(t.Text, reward)) continue;
+                if (!NamesReward(t.Text, names.Names[i])) continue;
                 row.Line = LineOfLabel(t.Node);
                 if (twin-- == 0) break;
             }
@@ -6962,6 +7042,8 @@ private:
     ExpAdvice                             m_expHeld;                   // shown while it is open
     uint64_t                              m_expHeldDevice = 0;
     uintptr_t                             m_expListTitle = 0;          // of the game's list
+    std::chrono::steady_clock::time_point m_expTitleSearch{};
+    std::unordered_map<uint64_t, NamedTexts> m_listNamed;              // by Remnant
     bool                                  m_expListLogged = false;
     int                                   m_expHeldVersion = 0;
     std::string                           m_expHeldLabel;
@@ -7012,6 +7094,13 @@ private:
     int                                   m_lastPathPlayerX = -99999;
     int                                   m_lastPathPlayerY = -99999;
     std::chrono::steady_clock::time_point m_lastPathTime{};
+    struct SlowPart { int Times = 0; float Worst = 0.f; std::chrono::steady_clock::time_point Logged{}; };
+    std::map<std::string, SlowPart>       m_slow;
+    int                                   m_slowLines = 0;
+    size_t                                m_pathNext = 0;          // the target whose way is looked for next
+    bool                                  m_pathRetry = true;      // also those out of reach the last time
+    int                                   m_pathRetryX = 0;
+    int                                   m_pathRetryY = 0;
     std::chrono::steady_clock::time_point m_lastVendorCheck{};
     bool                                  m_forceRescan     = false;
     bool                                  m_isTownOrHideout = false;
