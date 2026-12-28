@@ -155,6 +155,12 @@ public:
     }
 
     void DrawUI() override {
+        Timed("whole frame", [&] { DrawFrame(); });
+    }
+
+    bool InExpeditionLogbook() const { return ZonePath::WildcardMatch(m_areaId, "*ExpeditionLogBook*"); }
+
+    void DrawFrame() {
         if (!HostCompatible()) {
             ctx()->Overlay.SetWantsOverlayInput(false);
             return;
@@ -171,27 +177,28 @@ public:
 
         AppendSleepingDumpWhenReady();
 
-        const bool gridChanged = RefreshTerrainCaches();
-        const bool roomsChanged = RefreshAreaRooms();
+        bool gridChanged = false, roomsChanged = false;
+        Timed("terrain", [&] { gridChanged = RefreshTerrainCaches(); });
+        Timed("rooms", [&] { roomsChanged = RefreshAreaRooms(); });
         if (gridChanged || roomsChanged || m_forceRescan) {
             m_forceRescan = false;
-            ScanAreaTargets();
+            Timed("area targets", [&] { ScanAreaTargets(); });
         }
 
         // Keep Leveling HUD, Status Mini-HUD, League HUD, and Runeshape HUD updated even when large map is closed.
         RefreshAreaNameIfNeeded(gridChanged);
-        RefreshRuneshapes(gridChanged);
+        Timed("Remnants", [&] { RefreshRuneshapes(gridChanged); });
         if (OverlayHidden()) {
             UpdateHidden();
             return;
         }
-        DrawLevelingHud();
-        DrawStatusMiniHud();
-        DrawLeagueRewardHud();
-        DrawExpeditionWindow();
-        DrawTemplePlan();
-        DrawAtlasBookmarks();
-        CheckVendorWindowAndApplyRegex();
+        Timed("leveling guide", [&] { DrawLevelingHud(); });
+        Timed("status", [&] { DrawStatusMiniHud(); });
+        Timed("league rewards", [&] { DrawLeagueRewardHud(); });
+        Timed("Expedition window", [&] { DrawExpeditionWindow(); });
+        if (!InExpeditionLogbook()) Timed("temple", [&] { DrawTemplePlan(); });
+        Timed("atlas", [&] { DrawAtlasBookmarks(); });
+        Timed("vendor", [&] { CheckVendorWindowAndApplyRegex(); });
 
         RequestWispScan((m_s.ShowWisps || m_s.ShowStrongboxes) && !m_isTownOrHideout);
 
@@ -204,21 +211,21 @@ public:
 
         if (m_s.ShowWisps || m_s.ShowStrongboxes) {
             LoadWispIconsOnce();
-            if (m_s.ShowStrongboxes) UpdateStrongboxes();
-            UpdateWisps();
+            if (m_s.ShowStrongboxes) Timed("strongboxes", [&] { UpdateStrongboxes(); });
+            Timed("wisps", [&] { UpdateWisps(); });
             DrawStrongboxesOnMinimap();
             DrawWispsOnMinimap();
-            DrawStrongboxHud();
+            Timed("strongbox list", [&] { DrawStrongboxHud(); });
         }
 
-        DrawRuneshapesOnMinimap();
+        Timed("Remnants on the minimap", [&] { DrawRuneshapesOnMinimap(); });
 
         if (m_s.ShowExpeditionPlanner) {
-            UpdateExpeditionPlan();
+            Timed("Expedition plan", [&] { UpdateExpeditionPlan(); });
             if (ImDrawList* bgDl = ImGui::GetBackgroundDrawList()) {
                 if (m_s.ShowExpWorldRing) DrawExpeditionWorldRings(bgDl);
                 if (m_s.ShowExpMinimapNext) DrawExpeditionNextOnMinimap(bgDl);
-                WatchGameList();
+                Timed("game's reward list", [&] { WatchGameList(); });
                 DrawSuggestedReward(bgDl);
             }
         }
@@ -249,7 +256,11 @@ public:
         m_expeditions.clear();
         {
             const bool inAbyssDepths = ZonePath::WildcardMatch(m_areaId, "*Abyss*");
-            const bool inExpeditionLogbook = ZonePath::WildcardMatch(m_areaId, "*ExpeditionLogBook*");
+            const bool inExpeditionLogbook = InExpeditionLogbook();
+            // Grand Expeditions have none of the other leagues.
+            const bool wantRituals = !inExpeditionLogbook && (m_s.ShowRitualDot || m_s.ShowRitualLine);
+            const bool wantAbysses = !inExpeditionLogbook && !inAbyssDepths && (m_s.ShowAbyssDot || m_s.ShowAbyssLine);
+            const bool wantBreaches = !inExpeditionLogbook && (m_s.ShowBreachDot || m_s.ShowBreachLine);
             std::vector<PluginSDK::Entity> rawAbyss;
             std::vector<PluginSDK::Entity> rawExpedition;
             auto isExpeditionNpcPath = [](const std::wstring& p) {
@@ -279,13 +290,13 @@ public:
                                (p.find(L"Checkpoint") != std::wstring::npos || p.find(L"CheckPoint") != std::wstring::npos ||
                                 p.find(L"checkpoint") != std::wstring::npos)) {
                         m_checkpoints.push_back(std::move(e));
-                    } else if ((m_s.ShowRitualDot || m_s.ShowRitualLine) &&
+                    } else if (wantRituals &&
                                (p.find(L"Ritual") != std::wstring::npos || p.find(L"ritual") != std::wstring::npos)) {
                         addDedup(m_rituals, std::move(e));
-                    } else if (!inAbyssDepths && (m_s.ShowAbyssDot || m_s.ShowAbyssLine) &&
+                    } else if (wantAbysses &&
                                (p.find(L"Abyss") != std::wstring::npos || p.find(L"abyss") != std::wstring::npos)) {
                         rawAbyss.push_back(std::move(e));
-                    } else if ((m_s.ShowBreachDot || m_s.ShowBreachLine) &&
+                    } else if (wantBreaches &&
                                (p.find(L"Breach") != std::wstring::npos || p.find(L"breach") != std::wstring::npos ||
                                 p.find(L"DeliriumMirrored") != std::wstring::npos ||
                                 p.find(L"DeliriumShard") != std::wstring::npos ||
@@ -301,9 +312,7 @@ public:
                 }
             };
             scanType(PluginSDK::EntityType::OtherImportant);
-            const bool wantLeagues = m_s.ShowRitualDot || m_s.ShowRitualLine ||
-                                     (!inAbyssDepths && (m_s.ShowAbyssDot || m_s.ShowAbyssLine)) ||
-                                     m_s.ShowBreachDot || m_s.ShowBreachLine ||
+            const bool wantLeagues = wantRituals || wantAbysses || wantBreaches ||
                                      (!inExpeditionLogbook && (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine));
             if (wantLeagues) {
                 scanType(PluginSDK::EntityType::Shrine);
@@ -315,7 +324,7 @@ public:
             }
             // Persist discovered colored Delirium shards for the whole map so they don't vanish
             // when you walk out of PoE 2's ~150-cell entity network bubble.
-            if (m_s.ShowBreachDot || m_s.ShowBreachLine) {
+            if (wantBreaches) {
                 auto isSpecialShard = [](const std::wstring& p) {
                     return p.find(L"DeliriumMirrored") != std::wstring::npos ||
                            p.find(L"DeliriumShard") != std::wstring::npos;
@@ -440,17 +449,17 @@ public:
             DrawWalkable(dl, t, playerZ, k);
         }
         if (m_s.DrawPathLines || m_s.DrawTargetLabels) {
-            UpdatePathsIfNeeded(static_cast<int>(player.GridPositionX),
-                                static_cast<int>(player.GridPositionY));
+            Timed("paths", [&] { UpdatePathsIfNeeded(static_cast<int>(player.GridPositionX), static_cast<int>(player.GridPositionY)); });
             DrawTargetPaths(dl, t, playerZ, k);
         }
         if (m_s.DrawTransitions) {
             DrawTransitions(dl, playerZ);
         }
         DrawWaypoints(dl, playerZ);
-        DrawEndgameLeagueMarkers(dl, t, static_cast<int>(player.GridPositionX),
-                                 static_cast<int>(player.GridPositionY), playerZ, k);
-        DrawMonsterRadar(dl, playerZ);
+        Timed("league markers", [&] {
+            DrawEndgameLeagueMarkers(dl, t, static_cast<int>(player.GridPositionX), static_cast<int>(player.GridPositionY), playerZ, k);
+        });
+        Timed("monsters", [&] { DrawMonsterRadar(dl, playerZ); });
         DrawStrongboxesOnMap(dl, playerZ);
         DrawWisps(dl, playerZ);
         DrawExpeditionPlanOnMap(dl, playerZ);
@@ -484,6 +493,8 @@ private:
         bool        IsWaypoint = false;
         StaticLeagueKind LeagueKind = StaticLeagueKind::None;
         std::vector<ZonePath::GridPt> Path;
+        bool        Unreachable = false;    // no way was found, which takes the longest to find out
+        ZonePath::GridPt Short{ -1, -1 };   // or only one to this cell near it
     };
 
     static constexpr int    kStep            = 4;
@@ -683,6 +694,7 @@ private:
 
     void ScanAreaTargets() {
         m_targets.clear();
+        m_markerWays.clear();
         m_lastPathPlayerX = -99999;
         m_lastPathPlayerY = -99999;
 
@@ -840,24 +852,28 @@ private:
         }
     }
 
+    // Looks for the ways again once the player has moved. A target out of reach costs up to 40 ms, so the
+    // targets are spread over frames, and those out of reach are tried again only from farther on.
     void UpdatePathsIfNeeded(int playerX, int playerY) {
         if (!m_walkable.Valid() || m_targets.empty()) return;
-        const int dx = playerX - m_lastPathPlayerX;
-        const int dy = playerY - m_lastPathPlayerY;
+        const auto farFrom = [&](int x, int y, int cells) {
+            const int dx = playerX - x, dy = playerY - y;
+            return dx * dx + dy * dy >= cells * cells;
+        };
         const auto now = std::chrono::steady_clock::now();
-        const bool movedEnough = (dx * dx + dy * dy) >= (kRepathMoveCells * kRepathMoveCells);
-        const bool firstRun = (m_lastPathPlayerX == -99999);
-        if (!firstRun && (!movedEnough || (now - m_lastPathTime) < std::chrono::milliseconds(250))) {
-            return;
+        const bool firstRun = m_lastPathPlayerX == -99999;
+        if (firstRun || (m_pathNext >= m_targets.size() && farFrom(m_lastPathPlayerX, m_lastPathPlayerY, kRepathMoveCells) &&
+                         now - m_lastPathTime >= std::chrono::milliseconds(250))) {
+            m_pathRetry = firstRun || farFrom(m_pathRetryX, m_pathRetryY, 60);
+            if (m_pathRetry) {
+                m_pathRetryX = playerX;
+                m_pathRetryY = playerY;
+            }
+            m_lastPathPlayerX = playerX;
+            m_lastPathPlayerY = playerY;
+            m_lastPathTime = now;
+            m_pathNext = 0;
         }
-        m_lastPathPlayerX = playerX;
-        m_lastPathPlayerY = playerY;
-        m_lastPathTime = now;
-
-        const uint8_t* grid = m_walkable.Data();
-        const int w = m_walkable.Width();
-        const int h = m_walkable.Height();
-        const size_t sz = m_walkable.SizeBytes();
 
         auto staticLeagueNeedsLine = [&](StaticLeagueKind kind) {
             switch (kind) {
@@ -868,13 +884,26 @@ private:
                 default: return false;
             }
         };
-        for (auto& target : m_targets) {
+        while (m_pathNext < m_targets.size() && std::chrono::steady_clock::now() - now < std::chrono::milliseconds(4)) {
+            TargetEntry& target = m_targets[m_pathNext++];
             if (target.IsWaypoint ||
                 (target.LeagueKind != StaticLeagueKind::None && !staticLeagueNeedsLine(target.LeagueKind))) {
                 target.Path.clear();
                 continue;
             }
-            target.Path = ZonePath::FindPath(grid, w, h, sz, playerX, playerY, target.GridX, target.GridY);
+            if (target.Unreachable && !m_pathRetry) continue;
+            const auto way = [&](int x, int y, ZonePath::GridPt* stoppedAt) {
+                return ZonePath::FindPath(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
+                                          playerX, playerY, x, y, 250000, stoppedAt);
+            };
+            if (target.Short.x >= 0 && !m_pathRetry) {
+                target.Path = way(target.Short.x, target.Short.y, nullptr);
+                if (!target.Path.empty()) target.Path.push_back({ target.GridX, target.GridY });
+                continue;
+            }
+            target.Short = { -1, -1 };
+            target.Path = way(target.GridX, target.GridY, &target.Short);
+            target.Unreachable = target.Path.empty();
         }
     }
 
@@ -1051,9 +1080,35 @@ private:
         }
     }
 
+    struct MarkerWay {
+        std::vector<ZonePath::GridPt>         Path;
+        int                                   FromX = 0;
+        int                                   FromY = 0;
+        std::chrono::steady_clock::time_point At{};
+    };
+
+    // The way to a marker, looked for again once the player has moved, a few each frame. A map can have
+    // dozens of them, and each takes milliseconds.
+    const std::vector<ZonePath::GridPt>& WayTo(int x, int y, int playerX, int playerY, std::chrono::steady_clock::time_point until) {
+        MarkerWay& way = m_markerWays[{ x, y }];
+        const auto now = std::chrono::steady_clock::now();
+        const int dx = playerX - way.FromX, dy = playerY - way.FromY;
+        const int step = way.Path.empty() ? 40 : kRepathMoveCells;
+        const auto wait = std::chrono::milliseconds((std::max)(size_t{250}, m_markerWays.size() * 30));   // so that all get their turn
+        const bool isNew = way.At == std::chrono::steady_clock::time_point{};
+        if (now >= until || (!isNew && (dx * dx + dy * dy < step * step || now - way.At < wait))) return way.Path;
+        way.FromX = playerX;
+        way.FromY = playerY;
+        way.At = now;
+        way.Path = ZonePath::FindPath(m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
+                                      playerX, playerY, x, y, 60000);
+        return way.Path;
+    }
+
     void DrawEndgameLeagueMarkers(ImDrawList* dl, const PluginSDK::MapTransform& t,
                                   int playerX, int playerY, float playerZ, float k) {
         const ImU32 bgCol = IM_COL32(0, 0, 0, 220);
+        const auto budget = std::chrono::steady_clock::now() + std::chrono::milliseconds(4);
         auto drawGroup = [&](const std::vector<PluginSDK::Entity>& list,
                              bool showDot, bool showLine,
                              const ImVec4& color, const char* defaultLabel,
@@ -1075,9 +1130,7 @@ private:
                     else if (e.Path.find(L"Initiator") != std::wstring::npos) label = "Deli Mirror";
                 }
                 if (showLine && m_s.DrawPathLines && m_walkable.Valid()) {
-                    const auto path = ZonePath::FindPath(
-                        m_walkable.Data(), m_walkable.Width(), m_walkable.Height(), m_walkable.SizeBytes(),
-                        playerX, playerY, static_cast<int>(e.GridPositionX), static_cast<int>(e.GridPositionY), 60000);
+                    const auto& path = WayTo(static_cast<int>(e.GridPositionX), static_cast<int>(e.GridPositionY), playerX, playerY, budget);
                     if (path.size() >= 2) {
                         screenPts.clear();
                         screenPts.reserve(path.size());
@@ -1559,6 +1612,29 @@ private:
     }
 
     // What was read and done, in config/atlas_log.txt: the way to find out why a map is missing or not reached.
+    // Runs a part of the frame. One that took long is written to config/slow_log.txt, at most every ten
+    // seconds with the worst since: PoeFixer switches off a plugin that keeps slowing it down.
+    template <class Work>
+    void Timed(const char* part, Work&& work) {
+        const auto start = std::chrono::steady_clock::now();
+        work();
+        const auto now = std::chrono::steady_clock::now();
+        const float ms = std::chrono::duration<float, std::milli>(now - start).count();
+        if (ms < 20.f) return;
+        SlowPart& slow = m_slow[part];
+        ++slow.Times;
+        slow.Worst = (std::max)(slow.Worst, ms);
+        if (now - slow.Logged < std::chrono::seconds(10)) return;
+        std::ofstream out(DirectoryPath() / "config" / "slow_log.txt", m_slowLines == 0 ? std::ios::trunc : std::ios::app);
+        if (++m_slowLines > 2000) m_slowLines = 0;
+        const std::time_t t = std::time(nullptr);
+        char line[160]{}, clock[16]{};
+        if (const std::tm* tm = std::localtime(&t)) std::strftime(clock, sizeof(clock), "%H:%M:%S", tm);
+        std::snprintf(line, sizeof(line), "%s  %s: %d x slow, worst %.0f ms, ", clock, part, slow.Times, slow.Worst);
+        out << line << m_areaId << "\n";
+        slow = { 0, 0.f, now };
+    }
+
     void LogAtlas(const std::string& text) {
         std::ofstream out(DirectoryPath() / "config" / "atlas_log.txt", m_atlasLogLines == 0 ? std::ios::trunc : std::ios::app);
         if (++m_atlasLogLines > 3000) m_atlasLogLines = 0;
@@ -3393,6 +3469,7 @@ private:
             m_runeshapeOffers.clear();
             m_runeshapePicks.clear();
             m_runeshapeListed.clear();
+            m_listNamed.clear();
             m_pickCheck = {};
             m_toggledRuneshapes.clear();
             ClearExpedition();
@@ -3697,9 +3774,10 @@ private:
     std::unordered_map<uint64_t, RouteStop> RouteStops() const {
         std::unordered_map<uint64_t, RouteStop> stops;
         if (!m_s.ShowExpeditionPlanner || m_expStart.Id == 0) return stops;
-        for (size_t i = 0; i < m_expPlaced.size(); ++i) {
+        const auto blasts = PlacedBlasts();
+        for (size_t i = 0; i < blasts.size(); ++i) {
             for (const auto& [id, pos] : m_runeshapePos) {
-                if (std::hypot(pos.GridX - m_expPlaced[i].X, pos.GridY - m_expPlaced[i].Y) <= m_expEffBlastRadius) {
+                if (InBlast(blasts[i], pos.GridX, pos.GridY)) {
                     stops.try_emplace(id, RouteStop{ static_cast<int>(i) + 1, true });
                 }
             }
@@ -3721,7 +3799,8 @@ private:
     // whole window takes the mouse, so that the wheel scrolls them from any place on it.
     void DrawExpeditionWindow() {
         m_hoveredRuneshape = 0;
-        const bool route = m_s.ShowExpRuneWindow && m_s.ShowExpeditionPlanner && m_expStart.Id != 0 && !m_isTownOrHideout;
+        if (m_isTownOrHideout) return;
+        const bool route = m_s.ShowExpRuneWindow && m_s.ShowExpeditionPlanner && m_expStart.Id != 0;
         const bool lists = m_s.ShowRuneshapeHud;
         if (!route && !lists) return;
         const bool interactive = !m_s.LockLevelingHud || ctx()->Game.IsMenuVisible();
@@ -4620,7 +4699,16 @@ private:
                     const auto animated = ctx()->Components.ReadAnimated(e.Components.Animated);
                     if (animated.Valid) model = AsciiLower(animated.Path);
                 };
-                if (known != m_expMarks.end() && known->second.Kind == ExpPlan::Kind::Henge) {
+                if (ExpPlan::Node own; SetOwnBlast(own, path)) {
+                    kind = ExpPlan::Kind::Explodes;
+                    model = path;
+                    if (known == m_expMarks.end()) {
+                        char text[160];
+                        std::snprintf(text, sizeof(text), "explodes: %.60s at %.0f,%.0f, list %d, blast %.0f", path.c_str() + path.rfind('/') + 1,
+                                      e.GridPositionX, e.GridPositionY, static_cast<int>(type), own.Blast);
+                        LogExpedition(text);
+                    }
+                } else if (known != m_expMarks.end() && known->second.Kind == ExpPlan::Kind::Henge) {
                     kind = ExpPlan::Kind::Henge;
                     model = known->second.Model;
                 } else if (has("heathhenge")) {
@@ -5006,10 +5094,10 @@ private:
         struct Stage { std::vector<Target> Targets; ExpPlan::Bomb* Bomb = nullptr; };
         std::vector<Stage> stages;
         std::unordered_set<uint64_t> taken;
-        for (const auto& p : m_expPlaced) {
+        for (const auto& blast : PlacedBlasts()) {
             Stage stage;
             for (const auto& [id, n] : m_expRemnants) {
-                if (std::hypot(n.X - p.X, n.Y - p.Y) > m_expEffBlastRadius || !taken.insert(id).second) continue;
+                if (!InBlast(blast, n.X, n.Y) || !taken.insert(id).second) continue;
                 stage.Targets.push_back({ id, n.Receives });
             }
             stages.push_back(std::move(stage));
@@ -5229,13 +5317,55 @@ private:
         PicksChanged();
     }
 
+    struct Circle { float X = 0.f, Y = 0.f, Radius = 0.f; };
+
+    // The blasts of each explosive placed: its own, larger beside an Oil Derrick, and
+    // those of the objects it sets off.
+    std::vector<std::vector<Circle>> PlacedBlasts() const {
+        std::vector<ExpPlan::Node> nodes;
+        for (const auto& [id, mark] : m_expMarks) {
+            if (mark.Kind != ExpPlan::Kind::Explodes) continue;
+            ExpPlan::Node n;
+            n.X = mark.X;
+            n.Y = mark.Y;
+            SetOwnBlast(n, mark.Model);
+            const bool twin = std::any_of(nodes.begin(), nodes.end(), [&](const ExpPlan::Node& o) {
+                return std::fabs(o.X - n.X) < 1.f && std::fabs(o.Y - n.Y) < 1.f;
+            });
+            if (!twin) nodes.push_back(std::move(n));
+        }
+        std::vector<std::pair<float, float>> placed;
+        for (const auto& p : m_expPlaced) placed.push_back({ p.X, p.Y });
+        const auto chain = ExpPlan::FollowChain(nodes, placed, m_expEffBlastRadius);
+        std::vector<std::vector<Circle>> blasts;
+        for (size_t i = 0; i < chain.size(); ++i) {
+            blasts.push_back({ { placed[i].first, placed[i].second, chain[i].Radius } });
+            for (const size_t row : chain[i].Rows) blasts.back().push_back({ nodes[row].X, nodes[row].Y, nodes[row].Blast });
+        }
+        return blasts;
+    }
+
+    static bool InBlast(const std::vector<Circle>& blast, float x, float y) {
+        return std::any_of(blast.begin(), blast.end(), [&](const Circle& c) { return std::hypot(x - c.X, y - c.Y) <= c.Radius; });
+    }
+
+    // Objects that explode when an explosive reaches them, by a part of their path. The radius is the
+    // game's own for them (110, 80 and 60 times ten world units), in grid cells.
+    static bool SetOwnBlast(ExpPlan::Node& n, const std::string& path) {
+        constexpr float kToGrid = 10.f * 23.f / 250.f;
+        const auto has = [&](const char* word) { return path.find(word) != std::string::npos; };
+        n.Grows = has("oilwell");
+        n.Blast = (n.Grows ? 110.f : has("faridunexplosive") ? 80.f : has("boombarrel") ? 60.f : 0.f) * kToGrid;
+        return n.Blast > 0.f;
+    }
+
     // Whether a pick is not caught yet by the explosives placed.
     static bool PickLeft(const ExpPlan::Input& in) {
-        return std::any_of(in.Nodes.begin(), in.Nodes.end(), [&](const ExpPlan::Node& n) {
-            return n.Must && std::none_of(in.Placed.begin(), in.Placed.end(), [&](const auto& p) {
-                return std::hypot(n.X - p.first, n.Y - p.second) <= in.BlastRadius;
-            });
-        });
+        auto left = std::count_if(in.Nodes.begin(), in.Nodes.end(), [](const ExpPlan::Node& n) { return n.Must; });
+        for (const auto& caught : ExpPlan::FollowChain(in.Nodes, in.Placed, in.BlastRadius)) {
+            left -= std::count_if(caught.Rows.begin(), caught.Rows.end(), [&](size_t row) { return in.Nodes[row].Must; });
+        }
+        return left > 0;
     }
 
     void PicksChanged() {
@@ -5380,6 +5510,7 @@ private:
                     break;
                 }
                 case ExpPlan::Kind::Henge:     n.Value = 100.f; break;   // the planner puts them first by itself
+                case ExpPlan::Kind::Explodes:  n.Value = 1.f; SetOwnBlast(n, mark.Model); break;   // worth what it does
                 case ExpPlan::Kind::Other:     n.Value = ExpTargetValue(m_s.ExpWeightOther); break;
                 case ExpPlan::Kind::Elite:     n.Value = ExpTargetValue(m_s.ExpWeightElite); n.Receives = 0.2f; break;
                 default:                       n.Value = ExpTargetValue(m_s.ExpWeightMonster); n.Receives = 0.1f; break;
@@ -5414,8 +5545,9 @@ private:
         if (!elsewhere && placed == expected + 1 && m_expDone < m_expBombs.size()) {
             const auto& next = m_expBombs[m_expDone];
             const ExpPoint& last = m_expPlaced.back();
+            const auto blast = PlacedBlasts().back();
             const bool catchesAll = std::all_of(next.Hits.begin(), next.Hits.end(), [&](size_t row) {
-                return std::hypot(m_expNodes[row].X - last.X, m_expNodes[row].Y - last.Y) <= m_expEffBlastRadius;
+                return InBlast(blast, m_expNodes[row].X, m_expNodes[row].Y);
             });
             if (catchesAll && std::hypot(last.X - next.X, last.Y - next.Y) <= m_expEffBlastRadius * 0.3f) {
                 ++m_expDone;
@@ -5544,6 +5676,7 @@ private:
 
     static ImU32 ExpBombColor(const ExpPlan::Bomb& b) {
         if (b.HitsHenge) return IM_COL32(90, 235, 120, 240);
+        if (b.HitsDerrick) return IM_COL32(255, 130, 45, 240);
         if (b.NewRunes) return IM_COL32(255, 210, 60, 240);        // a golden rune starts here
         if (b.HitsRemnant) return IM_COL32(200, 130, 255, 235);
         return IM_COL32(55, 220, 255, 215);
@@ -5594,11 +5727,19 @@ private:
             const bool next = i == m_expDone;
             if (!lineTo(b.X, b.Y, b.Z, IM_COL32(55, 225, 255, 200), sx, sy)) continue;
             float rx = 0.f, ry = 0.f;
-            if (m_s.ShowExpMapCircles && ctx()->Render.GridToLargeMap(b.X + m_expEffBlastRadius, b.Y, b.Z - playerZ, rx, ry)) {
+            if (m_s.ShowExpMapCircles && ctx()->Render.GridToLargeMap(b.X + b.Radius, b.Y, b.Z - playerZ, rx, ry)) {
                 const float r = std::hypot(rx - sx, ry - sy);
                 if (r > 4.f && r < 600.f) {
                     dl->AddCircleFilled(ImVec2(sx, sy), r, (color & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, next ? 60 : 28), 32);
                     dl->AddCircle(ImVec2(sx, sy), r, color, 32, next ? 2.5f : 1.3f);
+                }
+                // What it sets off has a blast of its own.
+                for (const size_t row : b.Hits) {
+                    const ExpPlan::Node& n = m_expNodes[row];
+                    float nx = 0.f, ny = 0.f;
+                    if (n.Blast <= 0.f || !ctx()->Render.GridToLargeMap(n.X, n.Y, n.Z - playerZ, nx, ny) ||
+                        !ctx()->Render.GridToLargeMap(n.X + n.Blast, n.Y, n.Z - playerZ, rx, ry)) continue;
+                    dl->AddCircle(ImVec2(nx, ny), std::hypot(rx - nx, ry - ny), IM_COL32(255, 130, 45, next ? 230 : 130), 48, next ? 2.f : 1.3f);
                 }
             }
             dl->AddCircleFilled(ImVec2(sx, sy), next ? 5.f : 3.5f, color, 12);
@@ -5735,7 +5876,7 @@ private:
                 int count = 0;
                 for (int k = 0; k < 48; ++k) {
                     const float a = 6.2831853f * static_cast<float>(k) / 48.f;
-                    const float r = m_expEffBlastRadius * kGridToWorld;
+                    const float r = b.Radius * kGridToWorld;
                     float x = 0.f, y = 0.f;
                     if (ctx()->Render.WorldToScreen(wx + std::cos(a) * r, wy + std::sin(a) * r, b.Z, x, y)) ring[count++] = ImVec2(x, y);
                 }
@@ -5886,27 +6027,63 @@ private:
         std::string Text;
     };
 
-    // Whether a text of the list names this reward: "3x Exalted Orb", maybe with more around it, or
-    // the bare name of a single one.
-    static bool NamesReward(const std::string& text, const PluginSDK::RuneshapeReward& reward) {
-        if (reward.name.empty()) return false;
-        // Skills and supports: "Skill Level 20: Detonate Living".
-        const std::string skill = ": " + AsciiLower(reward.name);
-        if (reward.count <= 1 && text.size() > skill.size() && text.compare(text.size() - skill.size(), skill.size(), skill) == 0) return true;
-        const std::string label = AsciiLower(RuneshapeLabel(reward));
-        const size_t at = text.find(label);
+    // How a reward can be written in the list, in small letters.
+    struct RewardName {
+        std::string Label;    // "3x exalted orb"
+        std::string Bare;     // for a single one: its name alone, or after a colon as in "Skill Level 20: Detonate Living"
+        std::string Skill;
+        explicit RewardName(const PluginSDK::RuneshapeReward& reward) {
+            if (reward.name.empty()) return;
+            Label = AsciiLower(RuneshapeLabel(reward));
+            if (reward.count > 1) return;
+            Bare = AsciiLower(reward.name);
+            Skill = ": " + Bare;
+        }
+    };
+
+    // Whether a text of the list names this reward, maybe with more around it.
+    static bool NamesReward(const std::string& text, const RewardName& reward) {
+        if (reward.Label.empty()) return false;
+        if (!reward.Bare.empty() && (text == reward.Bare || (text.size() > reward.Skill.size() && text.ends_with(reward.Skill)))) return true;
+        const size_t at = text.find(reward.Label);
         const auto letter = [&](size_t i) { return i < text.size() && std::isalnum(static_cast<unsigned char>(text[i])); };
         // Not "13x Exalted Orb" for "3x Exalted Orb", nor a longer name that starts the same.
-        if (at != std::string::npos && (at == 0 || !letter(at - 1)) &&
-            (at + label.size() == text.size() || (!letter(at + label.size()) && text[at + label.size()] != ' '))) return true;
-        return reward.count <= 1 && text == AsciiLower(reward.name);
+        const size_t end = at + reward.Label.size();
+        return at != std::string::npos && (at == 0 || !letter(at - 1)) && (end == text.size() || (!letter(end) && text[end] != ' '));
     }
 
-    // The visible texts below a control, top down.
-    std::vector<ListText> TextsBelow(uintptr_t root) const {
+    // Whether a text names a reward of this Remnant. Remembered while its rewards stay the same, as the
+    // list is read four times a second and has hundreds of texts for hundreds of rewards.
+    struct NamedTexts {
+        std::vector<std::string>              Labels;
+        std::vector<RewardName>               Names;
+        std::unordered_map<std::string, bool> Known;
+    };
+    NamedTexts& NamedAt(const RuneshapeEntry& rs) {
+        NamedTexts& named = m_listNamed[rs.Device.entityId];
+        std::vector<std::string> labels;
+        for (const auto& reward : rs.Rewards) labels.push_back(RuneshapeLabel(reward));
+        if (labels != named.Labels) {
+            named = {};
+            for (const auto& reward : rs.Rewards) named.Names.emplace_back(reward);
+            named.Labels = std::move(labels);
+        }
+        if (named.Known.size() > 5000) named.Known.clear();
+        return named;
+    }
+    static bool NamesAny(NamedTexts& named, const std::string& text) {
+        const auto [it, isNew] = named.Known.try_emplace(text, false);
+        if (isNew) it->second = std::any_of(named.Names.begin(), named.Names.end(), [&](const RewardName& w) { return NamesReward(text, w); });
+        return it->second;
+    }
+
+    // The visible texts below a control, top down, without those below `known`, which was read already.
+    std::vector<ListText> TextsBelow(uintptr_t root, uintptr_t known, size_t& budget) const {
         std::vector<ListText> out;
         std::vector<uintptr_t> queue{ root };
-        for (size_t at = 0; at < queue.size() && at < 1500; ++at) {
+        for (size_t at = 0; at < queue.size() && budget > 0; ++at) {
+            if (queue[at] == known) continue;
+            --budget;
             if (!ctx()->Ui.IsVisible(queue[at])) continue;
             std::string text = ctx()->Ui.GetStringId(queue[at]);
             if (!text.empty() && text.size() < 200) out.push_back({ queue[at], AsciiLower(ExpRecipes::PlainText(text)) });
@@ -5925,7 +6102,10 @@ private:
             uintptr_t node = m_expListTitle;
             for (int k = 0; k < 24 && node && open; ++k, node = ctx()->Ui.Read(node).ParentAddress) open = ctx()->Ui.IsVisible(node);
             if (open) return true;
+            // It is hidden, not gone. Should the game have made another one, a search now and then finds it.
+            if (std::chrono::steady_clock::now() - m_expTitleSearch < std::chrono::seconds(2)) return false;
         }
+        m_expTitleSearch = std::chrono::steady_clock::now();
         const auto titles = ctx()->Ui.FindElements(0, title, PluginSDK::UiMatchKind::StringId, 20, true, 1);
         if (titles.empty()) return false;
         m_expListTitle = titles.front();
@@ -5960,15 +6140,17 @@ private:
         // out what the player has not discovered, so a Remnant's list can be much shorter than here.
         const RuneshapeEntry* whose = nullptr;
         std::vector<ListText> texts;
-        uintptr_t window = ctx()->Ui.Read(m_expListTitle).ParentAddress;
+        uintptr_t window = ctx()->Ui.Read(m_expListTitle).ParentAddress, below = 0;
+        size_t budget = 1500;   // elements read
         for (int k = 0; k < 5 && window && !whose; ++k, window = ctx()->Ui.Read(window).ParentAddress) {
-            texts = TextsBelow(window);
+            std::vector<ListText> more = TextsBelow(window, below, budget);
+            texts.insert(texts.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+            below = window;
             size_t most = 0;
             for (const auto& [d, rs] : close) {
                 // By the texts explained, so that rewards two Remnants have in common decide nothing.
-                const size_t named = std::count_if(texts.begin(), texts.end(), [&](const ListText& t) {
-                    return std::any_of(rs->Rewards.begin(), rs->Rewards.end(), [&](const auto& w) { return NamesReward(t.Text, w); });
-                });
+                NamedTexts& names = NamedAt(*rs);
+                const size_t named = std::count_if(texts.begin(), texts.end(), [&](const ListText& t) { return NamesAny(names, t.Text); });
                 // Lists have rewards in common: one with more strange lines than known ones is not this one's.
                 const size_t other = std::count_if(texts.begin(), texts.end(), [&](const ListText& t) {
                     return t.Node != m_expListTitle && t.Text.find("undiscovered") == std::string::npos &&
@@ -5981,8 +6163,10 @@ private:
             LogList("no Remnant near fits", close.front().second, {});   // the texts can be anything on the screen
             return;
         }
+        NamedTexts& names = NamedAt(*whose);
+        std::erase_if(texts, [&](const ListText& t) { return !NamesAny(names, t.Text); });
         std::vector<bool> shown;
-        for (const auto& reward : whose->Rewards) {
+        for (const RewardName& reward : names.Names) {
             shown.push_back(std::any_of(texts.begin(), texts.end(), [&](const ListText& t) { return NamesReward(t.Text, reward); }));
         }
         auto& listed = m_runeshapeListed[whose->Device.entityId];
@@ -5992,10 +6176,10 @@ private:
             listed.insert(RuneshapeLabel(reward));
             // The same reward can be listed twice with other runes, in the same order as here.
             size_t twin = 0;
-            for (size_t k = 0; k < i; ++k) twin += RuneshapeLabel(whose->Rewards[k]) == RuneshapeLabel(reward);
+            for (size_t k = 0; k < i; ++k) twin += names.Labels[k] == names.Labels[i];
             ListRow row{ whose->Device.entityId, 0, { RuneshapeLabel(reward), reward.propagatingRunes } };
             for (const ListText& t : texts) {
-                if (!NamesReward(t.Text, reward)) continue;
+                if (!NamesReward(t.Text, names.Names[i])) continue;
                 row.Line = LineOfLabel(t.Node);
                 if (twin-- == 0) break;
             }
@@ -6611,6 +6795,9 @@ private:
         sample.HitsHenge = true;
         legend(ExpBombColor(sample), I18n::Tr("legend_exp_henge"));
         sample.HitsHenge = false;
+        sample.HitsDerrick = true;
+        legend(ExpBombColor(sample), I18n::Tr("legend_exp_derrick"));
+        sample.HitsDerrick = false;
         sample.HitsRemnant = true;
         legend(ExpBombColor(sample), I18n::Tr("legend_exp_remnant"));
         sample.NewRunes = 1;
@@ -6962,6 +7149,8 @@ private:
     ExpAdvice                             m_expHeld;                   // shown while it is open
     uint64_t                              m_expHeldDevice = 0;
     uintptr_t                             m_expListTitle = 0;          // of the game's list
+    std::chrono::steady_clock::time_point m_expTitleSearch{};
+    std::unordered_map<uint64_t, NamedTexts> m_listNamed;              // by Remnant
     bool                                  m_expListLogged = false;
     int                                   m_expHeldVersion = 0;
     std::string                           m_expHeldLabel;
@@ -7012,6 +7201,14 @@ private:
     int                                   m_lastPathPlayerX = -99999;
     int                                   m_lastPathPlayerY = -99999;
     std::chrono::steady_clock::time_point m_lastPathTime{};
+    struct SlowPart { int Times = 0; float Worst = 0.f; std::chrono::steady_clock::time_point Logged{}; };
+    std::map<std::string, SlowPart>       m_slow;
+    int                                   m_slowLines = 0;
+    std::map<std::pair<int, int>, MarkerWay> m_markerWays;            // by the marker's place
+    size_t                                m_pathNext = 0;          // the target whose way is looked for next
+    bool                                  m_pathRetry = true;      // also those out of reach the last time
+    int                                   m_pathRetryX = 0;
+    int                                   m_pathRetryY = 0;
     std::chrono::steady_clock::time_point m_lastVendorCheck{};
     bool                                  m_forceRescan     = false;
     bool                                  m_isTownOrHideout = false;
@@ -7039,6 +7236,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.2",
+    "1.9.3",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
