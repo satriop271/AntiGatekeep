@@ -60,6 +60,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "hint_temple_loose", "Dashed white: spare, safe to sacrifice. Dashed pink: could destabilize too, but your plan needs it." },
     { "hint_temple_plan", "Your temple as it was when the Temple Console was last open. Point at a step to see its tile." },
     { "hint_temple_plan_none", "Open the Temple Console once: your temple and its plan then show up here." },
+    { "legend_exp_derrick", "Oil Derrick: sets it off, only this explosive is larger" },
     { "legend_exp_golden", "Remnant with a new golden rune" },
     { "legend_exp_henge", "Runic Henge (Moor of Fallen Skies)" },
     { "legend_exp_other", "Chests, monsters and other targets only" },

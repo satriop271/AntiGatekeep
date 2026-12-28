@@ -3774,9 +3774,10 @@ private:
     std::unordered_map<uint64_t, RouteStop> RouteStops() const {
         std::unordered_map<uint64_t, RouteStop> stops;
         if (!m_s.ShowExpeditionPlanner || m_expStart.Id == 0) return stops;
-        for (size_t i = 0; i < m_expPlaced.size(); ++i) {
+        const auto blasts = PlacedBlasts();
+        for (size_t i = 0; i < blasts.size(); ++i) {
             for (const auto& [id, pos] : m_runeshapePos) {
-                if (std::hypot(pos.GridX - m_expPlaced[i].X, pos.GridY - m_expPlaced[i].Y) <= m_expEffBlastRadius) {
+                if (InBlast(blasts[i], pos.GridX, pos.GridY)) {
                     stops.try_emplace(id, RouteStop{ static_cast<int>(i) + 1, true });
                 }
             }
@@ -4698,7 +4699,16 @@ private:
                     const auto animated = ctx()->Components.ReadAnimated(e.Components.Animated);
                     if (animated.Valid) model = AsciiLower(animated.Path);
                 };
-                if (known != m_expMarks.end() && known->second.Kind == ExpPlan::Kind::Henge) {
+                if (ExpPlan::Node own; SetOwnBlast(own, path)) {
+                    kind = ExpPlan::Kind::Explodes;
+                    model = path;
+                    if (known == m_expMarks.end()) {
+                        char text[160];
+                        std::snprintf(text, sizeof(text), "explodes: %.60s at %.0f,%.0f, list %d, blast %.0f", path.c_str() + path.rfind('/') + 1,
+                                      e.GridPositionX, e.GridPositionY, static_cast<int>(type), own.Blast);
+                        LogExpedition(text);
+                    }
+                } else if (known != m_expMarks.end() && known->second.Kind == ExpPlan::Kind::Henge) {
                     kind = ExpPlan::Kind::Henge;
                     model = known->second.Model;
                 } else if (has("heathhenge")) {
@@ -5084,10 +5094,10 @@ private:
         struct Stage { std::vector<Target> Targets; ExpPlan::Bomb* Bomb = nullptr; };
         std::vector<Stage> stages;
         std::unordered_set<uint64_t> taken;
-        for (const auto& p : m_expPlaced) {
+        for (const auto& blast : PlacedBlasts()) {
             Stage stage;
             for (const auto& [id, n] : m_expRemnants) {
-                if (std::hypot(n.X - p.X, n.Y - p.Y) > m_expEffBlastRadius || !taken.insert(id).second) continue;
+                if (!InBlast(blast, n.X, n.Y) || !taken.insert(id).second) continue;
                 stage.Targets.push_back({ id, n.Receives });
             }
             stages.push_back(std::move(stage));
@@ -5307,13 +5317,55 @@ private:
         PicksChanged();
     }
 
+    struct Circle { float X = 0.f, Y = 0.f, Radius = 0.f; };
+
+    // The blasts of each explosive placed: its own, larger beside an Oil Derrick, and
+    // those of the objects it sets off.
+    std::vector<std::vector<Circle>> PlacedBlasts() const {
+        std::vector<ExpPlan::Node> nodes;
+        for (const auto& [id, mark] : m_expMarks) {
+            if (mark.Kind != ExpPlan::Kind::Explodes) continue;
+            ExpPlan::Node n;
+            n.X = mark.X;
+            n.Y = mark.Y;
+            SetOwnBlast(n, mark.Model);
+            const bool twin = std::any_of(nodes.begin(), nodes.end(), [&](const ExpPlan::Node& o) {
+                return std::fabs(o.X - n.X) < 1.f && std::fabs(o.Y - n.Y) < 1.f;
+            });
+            if (!twin) nodes.push_back(std::move(n));
+        }
+        std::vector<std::pair<float, float>> placed;
+        for (const auto& p : m_expPlaced) placed.push_back({ p.X, p.Y });
+        const auto chain = ExpPlan::FollowChain(nodes, placed, m_expEffBlastRadius);
+        std::vector<std::vector<Circle>> blasts;
+        for (size_t i = 0; i < chain.size(); ++i) {
+            blasts.push_back({ { placed[i].first, placed[i].second, chain[i].Radius } });
+            for (const size_t row : chain[i].Rows) blasts.back().push_back({ nodes[row].X, nodes[row].Y, nodes[row].Blast });
+        }
+        return blasts;
+    }
+
+    static bool InBlast(const std::vector<Circle>& blast, float x, float y) {
+        return std::any_of(blast.begin(), blast.end(), [&](const Circle& c) { return std::hypot(x - c.X, y - c.Y) <= c.Radius; });
+    }
+
+    // Objects that explode when an explosive reaches them, by a part of their path. The radius is the
+    // game's own for them (110, 80 and 60 times ten world units), in grid cells.
+    static bool SetOwnBlast(ExpPlan::Node& n, const std::string& path) {
+        constexpr float kToGrid = 10.f * 23.f / 250.f;
+        const auto has = [&](const char* word) { return path.find(word) != std::string::npos; };
+        n.Grows = has("oilwell");
+        n.Blast = (n.Grows ? 110.f : has("faridunexplosive") ? 80.f : has("boombarrel") ? 60.f : 0.f) * kToGrid;
+        return n.Blast > 0.f;
+    }
+
     // Whether a pick is not caught yet by the explosives placed.
     static bool PickLeft(const ExpPlan::Input& in) {
-        return std::any_of(in.Nodes.begin(), in.Nodes.end(), [&](const ExpPlan::Node& n) {
-            return n.Must && std::none_of(in.Placed.begin(), in.Placed.end(), [&](const auto& p) {
-                return std::hypot(n.X - p.first, n.Y - p.second) <= in.BlastRadius;
-            });
-        });
+        auto left = std::count_if(in.Nodes.begin(), in.Nodes.end(), [](const ExpPlan::Node& n) { return n.Must; });
+        for (const auto& caught : ExpPlan::FollowChain(in.Nodes, in.Placed, in.BlastRadius)) {
+            left -= std::count_if(caught.Rows.begin(), caught.Rows.end(), [&](size_t row) { return in.Nodes[row].Must; });
+        }
+        return left > 0;
     }
 
     void PicksChanged() {
@@ -5458,6 +5510,7 @@ private:
                     break;
                 }
                 case ExpPlan::Kind::Henge:     n.Value = 100.f; break;   // the planner puts them first by itself
+                case ExpPlan::Kind::Explodes:  n.Value = 1.f; SetOwnBlast(n, mark.Model); break;   // worth what it does
                 case ExpPlan::Kind::Other:     n.Value = ExpTargetValue(m_s.ExpWeightOther); break;
                 case ExpPlan::Kind::Elite:     n.Value = ExpTargetValue(m_s.ExpWeightElite); n.Receives = 0.2f; break;
                 default:                       n.Value = ExpTargetValue(m_s.ExpWeightMonster); n.Receives = 0.1f; break;
@@ -5492,8 +5545,9 @@ private:
         if (!elsewhere && placed == expected + 1 && m_expDone < m_expBombs.size()) {
             const auto& next = m_expBombs[m_expDone];
             const ExpPoint& last = m_expPlaced.back();
+            const auto blast = PlacedBlasts().back();
             const bool catchesAll = std::all_of(next.Hits.begin(), next.Hits.end(), [&](size_t row) {
-                return std::hypot(m_expNodes[row].X - last.X, m_expNodes[row].Y - last.Y) <= m_expEffBlastRadius;
+                return InBlast(blast, m_expNodes[row].X, m_expNodes[row].Y);
             });
             if (catchesAll && std::hypot(last.X - next.X, last.Y - next.Y) <= m_expEffBlastRadius * 0.3f) {
                 ++m_expDone;
@@ -5622,6 +5676,7 @@ private:
 
     static ImU32 ExpBombColor(const ExpPlan::Bomb& b) {
         if (b.HitsHenge) return IM_COL32(90, 235, 120, 240);
+        if (b.HitsDerrick) return IM_COL32(255, 130, 45, 240);
         if (b.NewRunes) return IM_COL32(255, 210, 60, 240);        // a golden rune starts here
         if (b.HitsRemnant) return IM_COL32(200, 130, 255, 235);
         return IM_COL32(55, 220, 255, 215);
@@ -5672,11 +5727,19 @@ private:
             const bool next = i == m_expDone;
             if (!lineTo(b.X, b.Y, b.Z, IM_COL32(55, 225, 255, 200), sx, sy)) continue;
             float rx = 0.f, ry = 0.f;
-            if (m_s.ShowExpMapCircles && ctx()->Render.GridToLargeMap(b.X + m_expEffBlastRadius, b.Y, b.Z - playerZ, rx, ry)) {
+            if (m_s.ShowExpMapCircles && ctx()->Render.GridToLargeMap(b.X + b.Radius, b.Y, b.Z - playerZ, rx, ry)) {
                 const float r = std::hypot(rx - sx, ry - sy);
                 if (r > 4.f && r < 600.f) {
                     dl->AddCircleFilled(ImVec2(sx, sy), r, (color & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, next ? 60 : 28), 32);
                     dl->AddCircle(ImVec2(sx, sy), r, color, 32, next ? 2.5f : 1.3f);
+                }
+                // What it sets off has a blast of its own.
+                for (const size_t row : b.Hits) {
+                    const ExpPlan::Node& n = m_expNodes[row];
+                    float nx = 0.f, ny = 0.f;
+                    if (n.Blast <= 0.f || !ctx()->Render.GridToLargeMap(n.X, n.Y, n.Z - playerZ, nx, ny) ||
+                        !ctx()->Render.GridToLargeMap(n.X + n.Blast, n.Y, n.Z - playerZ, rx, ry)) continue;
+                    dl->AddCircle(ImVec2(nx, ny), std::hypot(rx - nx, ry - ny), IM_COL32(255, 130, 45, next ? 230 : 130), 48, next ? 2.f : 1.3f);
                 }
             }
             dl->AddCircleFilled(ImVec2(sx, sy), next ? 5.f : 3.5f, color, 12);
@@ -5813,7 +5876,7 @@ private:
                 int count = 0;
                 for (int k = 0; k < 48; ++k) {
                     const float a = 6.2831853f * static_cast<float>(k) / 48.f;
-                    const float r = m_expEffBlastRadius * kGridToWorld;
+                    const float r = b.Radius * kGridToWorld;
                     float x = 0.f, y = 0.f;
                     if (ctx()->Render.WorldToScreen(wx + std::cos(a) * r, wy + std::sin(a) * r, b.Z, x, y)) ring[count++] = ImVec2(x, y);
                 }
@@ -6732,6 +6795,9 @@ private:
         sample.HitsHenge = true;
         legend(ExpBombColor(sample), I18n::Tr("legend_exp_henge"));
         sample.HitsHenge = false;
+        sample.HitsDerrick = true;
+        legend(ExpBombColor(sample), I18n::Tr("legend_exp_derrick"));
+        sample.HitsDerrick = false;
         sample.HitsRemnant = true;
         legend(ExpBombColor(sample), I18n::Tr("legend_exp_remnant"));
         sample.NewRunes = 1;
