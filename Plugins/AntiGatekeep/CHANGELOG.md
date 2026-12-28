@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.6
+## 1.9.7
 
 **Changed**
 - Temple planner: paths come first. Smithies and Golem Works are only suggested from the top corner on, once the paths are there.
@@ -9,6 +9,23 @@
 **Fixed**
 - Looking for the temple window could hold up the game for up to 0.3 seconds with a big window open, which could make PoeFixer switch the plugin off. The search is now spread over many frames.
 - No more suggested paths that only join a path behind a room, and no long detours along the edge.
+
+## 1.9.6
+
+**New**
+- Expedition chests by type: rare currency, currency, unique items, waystones, trinkets, gems, weapons, armour and other. "Expedition" > "Targets" has a weight for each, a switch for its icon and one to highlight it.
+- The large map and the minimap show the icon of each chest, bright when the route catches it and dim when not. A highlighted type has a gold ring, red when the route misses it. The Expedition window counts the chests, as "2/3".
+- Profiles for the Expedition weights, at the top of the "Expedition" tab: create, rename, delete and switch. "Default" starts with your weights of before and is always there; "Reset" puts the plugin's own weights back.
+
+**Changed**
+- Weapon chests weigh 40; armour, gem and other chests are left out until you give them a weight. The weight for currency chests stays as it was.
+- "Use the weights of PoeFixer's own planner" puts them into a profile called "PoeFixer" and leaves yours alone.
+
+**Fixed**
+- The route no longer suggests a spot behind a wall that the game refuses: the length of the cable is measured around walls, as the game does.
+
+**Good to know**
+- A chest's type is read from its icon on the game's minimap. If one shows the wrong type, `config/expedition_log.txt` tells what was read, in the lines with "chest:".
 
 ## 1.9.5
 
