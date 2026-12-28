@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <ostream>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -75,12 +76,17 @@ struct Wishes { std::vector<std::string> Maps, Contents; };
 class Book {
 public:
     const std::map<Grid, Kept>& Maps() const { return m_maps; }
-    void Clear() { m_maps.clear(); }
+    size_t Forgotten() const { return m_forgotten.size(); }
+    void Clear() { m_maps.clear(); m_forgotten.clear(); }
+
+    // Off the list, and not back on it when it is seen again.
+    void Forget(const Grid& at) { if (m_maps.erase(at) > 0) m_forgotten.insert(at); }
 
     // What the atlas says about one map; an empty name is not known yet. `all`: it holds nothing but
     // `contents`. Without that, what was seen in it before still counts. True when the list changed.
     bool See(const Grid& at, const std::string& name, bool completed, const std::vector<std::string>& contents, bool all, const Wishes& wishes) {
-        if (completed) return m_maps.erase(at) > 0;
+        if (completed) return m_maps.erase(at) + m_forgotten.erase(at) > 0;
+        if (m_forgotten.count(at)) return false;
         const auto old = m_maps.find(at);
         Kept now{ name.empty() && old != m_maps.end() ? old->second.Name : name, {} };
         if (!all && old != m_maps.end()) now.Contents = old->second.Contents;
@@ -101,12 +107,17 @@ public:
         return gone > 0;
     }
 
-    // One map a line: x y name, then a tab and what it holds if that is why it is here.
+    // One map a line: x y name, then a tab and what it holds if that is why it is here. A forgotten
+    // one has two tabs and an x instead.
     void Read(std::istream& in) {
-        m_maps.clear();
+        Clear();
         int x = 0, y = 0;
         std::string line;
         while (in >> x >> y && std::getline(in, line)) {
+            if (line.find("\t\tx") != std::string::npos) {
+                m_forgotten.insert({ x, y });
+                continue;
+            }
             const size_t tab = line.find('\t');
             Kept map{ Trimmed(line.substr(0, tab)), tab == std::string::npos ? std::vector<std::string>() : SplitNames(line.substr(tab + 1)) };
             if (!map.Name.empty() || !map.Contents.empty()) m_maps[{ x, y }] = std::move(map);
@@ -119,10 +130,12 @@ public:
             if (!map.Contents.empty()) out << "\t" << JoinNames(map.Contents);
             out << "\n";
         }
+        for (const auto& at : m_forgotten) out << at.first << " " << at.second << " \t\tx\n";
     }
 
 private:
     std::map<Grid, Kept> m_maps;
+    std::set<Grid>       m_forgotten;
 };
 
 // The atlas is a flat board seen at an angle, so what is far away shrinks towards a horizon, and the
