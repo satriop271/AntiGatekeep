@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "ExpeditionChests.h"
 #include "ExpeditionPlanner.h"
 #include "ExpeditionProfile.h"
 
@@ -144,9 +145,10 @@ struct ZonePathSettings {
     bool  ShowExpRuneWindow      = true;
     bool  ShowExpGoldFrame       = true;
     float ExpWeightRemnant       = 60.f;     // 0 ignores a target, 100 always goes for it
-    float ExpWeightChest         = 40.f;
-    float ExpWeightChestCurrency = 45.f;
-    float ExpWeightChestRare     = 60.f;
+    std::array<ExpChests::Setting, ExpChests::kTypes.size()> ExpChestTypes = ExpChests::Defaults();
+    bool  ShowExpChestsOnMap     = true;     // the large map
+    bool  ShowExpChestsMinimap   = true;
+    bool  ShowExpChestTotals     = true;     // in the Expedition window
     float ExpWeightLogbook       = 40.f;
     float ExpWeightStrongbox     = 60.f;
     float ExpWeightElite         = 15.f;
@@ -175,11 +177,14 @@ struct ZonePathSettings {
             if (const int r = ExpPlan::RuneIndex(name); r >= 0) ExpTransferWeights[r] = std::clamp(weight, 0.f, 100.f);
         }
         const std::pair<const char*, float*> types[] = {
-            { "RewardChestCurrencyRare", &ExpWeightChestRare }, { "RewardChestCurrency", &ExpWeightChestCurrency },
             { "Logbook", &ExpWeightLogbook }, { "Strongbox", &ExpWeightStrongbox } };
         for (const auto& [name, target] : types) {
             const auto it = profile->TypeWeights.find(name);
             if (it != profile->TypeWeights.end()) *target = std::clamp(it->second, 0.f, 100.f);
+        }
+        for (int i = 0; i < ExpChests::kCount; ++i) {
+            const auto it = profile->TypeWeights.find(std::string("RewardChest") + ExpChests::kTypes[i].Id);
+            if (it != profile->TypeWeights.end()) ExpChestTypes[i].Weight = std::clamp(it->second, 0.f, 100.f);
         }
         ExpRelicMods.clear();
         for (const auto& [mod, weight] : profile->RelicMods) ExpRelicMods[mod] = std::clamp(weight, -100.f, 100.f);
@@ -366,8 +371,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     for (const auto& [key, value] : std::initializer_list<std::pair<const char*, float>>{
              { "ExpPlaceRange", ExpPlaceRange }, { "ExpBlastSize", ExpBlastSize },
              { "ExpMapPlaceRange", ExpMapPlaceRange }, { "ExpMapBlastSize", ExpMapBlastSize }, { "ExpTargetRadius", ExpTargetRadius },
-             { "ExpWeightRemnant", ExpWeightRemnant }, { "ExpWeightChest", ExpWeightChest },
-             { "ExpWeightChestCurrency", ExpWeightChestCurrency }, { "ExpWeightChestRare", ExpWeightChestRare },
+             { "ExpWeightRemnant", ExpWeightRemnant },
              { "ExpWeightLogbook", ExpWeightLogbook }, { "ExpWeightStrongbox", ExpWeightStrongbox }, { "ExpWeightElite", ExpWeightElite },
              { "ExpWeightMonster", ExpWeightMonster }, { "ExpWeightRelic", ExpWeightRelic },
              { "ExpWeightOther", ExpWeightOther } }) {
@@ -376,8 +380,16 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
     for (const auto& [key, value] : std::initializer_list<std::pair<const char*, bool>>{
              { "ExpPrioritizeExpensive", ExpPrioritizeExpensive }, { "ExpBiggestLast", ExpBiggestLast },
              { "ShowExpRouteOnMap", ShowExpRouteOnMap }, { "ShowExpMapCircles", ShowExpMapCircles },
-             { "ShowExpRuneWindow", ShowExpRuneWindow }, { "ShowExpGoldFrame", ShowExpGoldFrame } }) {
+             { "ShowExpRuneWindow", ShowExpRuneWindow }, { "ShowExpGoldFrame", ShowExpGoldFrame },
+             { "ShowExpChestsOnMap", ShowExpChestsOnMap }, { "ShowExpChestsMinimap", ShowExpChestsMinimap },
+             { "ShowExpChestTotals", ShowExpChestTotals } }) {
         out << "  \"" << key << "\": " << (value ? "true" : "false") << ",\n";
+    }
+    for (int i = 0; i < ExpChests::kCount; ++i) {
+        const std::string key = std::string("  \"ExpChest") + ExpChests::kTypes[i].Id;
+        out << key << "Weight\": " << ExpChestTypes[i].Weight << ",\n";
+        out << key << "Show\": " << (ExpChestTypes[i].Show ? "true" : "false") << ",\n";
+        out << key << "Highlight\": " << (ExpChestTypes[i].Highlight ? "true" : "false") << ",\n";
     }
     out << "  \"ExpRelicMods\": {";
     for (auto it = ExpRelicMods.begin(); it != ExpRelicMods.end(); ++it) {
@@ -544,6 +556,9 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowExpMapCircles      = readBool("ShowExpMapCircles", ShowExpMapCircles);
             ShowExpRuneWindow      = readBool("ShowExpRuneWindow", ShowExpRuneWindow);
             ShowExpGoldFrame       = readBool("ShowExpGoldFrame", ShowExpGoldFrame);
+            ShowExpChestsOnMap     = readBool("ShowExpChestsOnMap", ShowExpChestsOnMap);
+            ShowExpChestsMinimap   = readBool("ShowExpChestsMinimap", ShowExpChestsMinimap);
+            ShowExpChestTotals     = readBool("ShowExpChestTotals", ShowExpChestTotals);
             ShowLevelingHud    = readBool("ShowLevelingHud", ShowLevelingHud);
             ShowMechanic       = readBool("ShowMechanic", ShowMechanic);
             DrawMechanicLine   = readBool("DrawMechanicLine", DrawMechanicLine);
@@ -645,10 +660,16 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             readFloat("ExpMapBlastSize", 10.0f, 120.0f, ExpMapBlastSize);
             readFloat("ExpTargetRadius", 100.0f, 1000.0f, ExpTargetRadius);
             readFloat("ExpWeightRemnant", 0.0f, 100.0f, ExpWeightRemnant);
-            readFloat("ExpWeightChest", 0.0f, 100.0f, ExpWeightChest);
             readFloat("ExpWeightStrongbox", 0.0f, 100.0f, ExpWeightStrongbox);
-            readFloat("ExpWeightChestCurrency", 0.0f, 100.0f, ExpWeightChestCurrency);
-            readFloat("ExpWeightChestRare", 0.0f, 100.0f, ExpWeightChestRare);
+            // Up to 1.9.5 there was one weight for all but currency chests, and the one for rare currency had no effect.
+            readFloat("ExpWeightChestCurrency", 0.0f, 100.0f, ExpChestTypes[ExpChests::kCurrency].Weight);
+            for (int i = 0; i < ExpChests::kCount; ++i) {
+                const std::string key = std::string("ExpChest") + ExpChests::kTypes[i].Id;
+                ExpChests::Setting& chest = ExpChestTypes[i];
+                readFloat((key + "Weight").c_str(), 0.0f, 100.0f, chest.Weight);
+                chest.Show = readBool((key + "Show").c_str(), chest.Show);
+                chest.Highlight = readBool((key + "Highlight").c_str(), chest.Highlight);
+            }
             readFloat("ExpWeightLogbook", 0.0f, 100.0f, ExpWeightLogbook);
             if (const auto mods = ExpProfile::Value(content, "ExpRelicMods"); !mods.empty()) ExpRelicMods = ExpProfile::Numbers(mods);
             ExpWeightsKnown = content.find("\"ExpRuneWeights\"") != std::string::npos;
