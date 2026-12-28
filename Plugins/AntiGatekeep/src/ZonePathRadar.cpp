@@ -770,7 +770,8 @@ private:
 
             // Pass C: allowlist-only auto-detection (POI keywords or campaign-guide
             // step match) so new biomes never spam generic cave/terrain rooms.
-            if (specificRoomRules.empty() && m_s.UseAutoHeuristic) {
+            // Skip in league-tileset zones (Expedition Logbooks, Abyssal Depths, Breach Tower).
+            if (specificRoomRules.empty() && !isLeagueTilesetZone && m_s.UseAutoHeuristic) {
                 for (const auto& room : m_rooms.Rooms) {
                     if (IsFillerRoom(room.Name)) continue;
                     const std::string nice = PrettyRoomLabel(room.Name);
@@ -7038,6 +7039,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.1",
+    "1.9.2",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")

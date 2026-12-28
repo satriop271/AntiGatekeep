@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.2
+
+**Fixed**
+- Also skip Pass C auto-detection (`IsLikelyPoiRoom`) in league-tileset zones so `BossEggs_*.arm` and `entrance_*.arm` no longer get lines/dots in Expedition Logbooks.
+
 ## 1.9.1
 
 **Fixed**
