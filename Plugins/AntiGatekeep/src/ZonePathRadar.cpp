@@ -4557,28 +4557,33 @@ private:
     }
 
     // The Remnant that "+1 with at least N slots" made keeps N slots or more through every reroll.
-    // So it is among those never seen with fewer: when a single one is left, that is it.
-    enum class SlotPromise { None, Maybe, Sure };
+    // So it is among those never seen with fewer: when a single one is left, that is it. With several
+    // it is likely the one with the lowest id of all Remnants, as on the maps recorded so far (two on
+    // Dec 28); nothing in the game's data says so.
+    enum class SlotPromise { None, Maybe, Likely, Sure };
     SlotPromise SlotPromiseOf(const RuneshapeEntry& rs) const {
         const auto fits = [&](const RuneshapeEntry& r) {
             const auto it = m_runeshapeOffers.find(r.Device.entityId);
             return it != m_runeshapeOffers.end() && it->second.LeastHoles >= m_promisedSlots;
         };
         if (m_promisedSlots <= 0 || rs.Device.completed || !fits(rs)) return SlotPromise::None;
+        bool single = true, lowest = true;
         for (const auto& other : m_runeshapes) {
             if (&other == &rs) continue;
-            if (other.Device.holeCount <= 0 || fits(other)) return SlotPromise::Maybe;   // not read yet, or fits as well
+            if (other.Device.holeCount <= 0 || fits(other)) single = false;   // not read yet, or fits as well
+            if (other.Device.entityId < rs.Device.entityId) lowest = false;
         }
-        return SlotPromise::Sure;
+        return single ? SlotPromise::Sure : lowest ? SlotPromise::Likely : SlotPromise::Maybe;
     }
 
     std::string PromiseText(SlotPromise promise) const {
         if (promise == SlotPromise::None) return "";
-        return std::to_string(m_promisedSlots) + (promise == SlotPromise::Sure ? "+ safe" : "+ ?");
+        return std::to_string(m_promisedSlots) + (promise == SlotPromise::Sure ? "+ safe" : promise == SlotPromise::Likely ? "+ likely" : "+ ?");
     }
 
     static ImVec4 PromiseColor(SlotPromise promise) {
-        return promise == SlotPromise::Sure ? ImVec4(0.45f, 0.95f, 0.58f, 1.f) : ImVec4(1.00f, 0.72f, 0.25f, 1.f);
+        return promise == SlotPromise::Sure   ? ImVec4(0.45f, 0.95f, 0.58f, 1.f)
+             : promise == SlotPromise::Likely ? ImVec4(0.40f, 0.85f, 1.00f, 1.f) : ImVec4(1.00f, 0.72f, 0.25f, 1.f);
     }
 
     // Around the badge on a map.
@@ -4604,8 +4609,26 @@ private:
         for (const auto& rs : m_runeshapes) {
             if (!m_remnantsRecorded.insert(rs.Device.entityId).second) continue;
             RecordRemnant(rs.Device, "first seen; map:" + mods);
+            if (m_promisedSlots > 0 && m_remnantsRecorded.size() >= m_runeshapes.size()) LogSlotPromise();
             return;
         }
+    }
+
+    // Which Remnants fit, and whether the one with the lowest id is among them: when it is not, the
+    // guess in SlotPromiseOf is wrong.
+    void LogSlotPromise() const {
+        uint64_t lowest = UINT64_MAX;
+        bool fits = false;
+        std::string ids;
+        for (const auto& rs : m_runeshapes) {
+            const SlotPromise promise = SlotPromiseOf(rs);
+            if (promise != SlotPromise::None) ids += " " + std::to_string(rs.Device.entityId) + " (" + PromiseText(promise) + ")";
+            if (rs.Device.entityId > lowest) continue;
+            lowest = rs.Device.entityId;
+            fits = promise != SlotPromise::None;
+        }
+        LogExpedition("promised slots: fitting" + (ids.empty() ? std::string(" none") : ids) + "; lowest id " +
+                      std::to_string(lowest) + (fits ? " fits" : " does NOT fit"));
     }
 
     // One Remnant as the game holds it, into config/remnant_log.txt: its states, its stats and the
