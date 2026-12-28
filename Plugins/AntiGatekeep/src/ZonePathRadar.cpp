@@ -158,6 +158,8 @@ public:
         Timed("whole frame", [&] { DrawFrame(); });
     }
 
+    bool InExpeditionLogbook() const { return ZonePath::WildcardMatch(m_areaId, "*ExpeditionLogBook*"); }
+
     void DrawFrame() {
         if (!HostCompatible()) {
             ctx()->Overlay.SetWantsOverlayInput(false);
@@ -194,7 +196,7 @@ public:
         Timed("status", [&] { DrawStatusMiniHud(); });
         Timed("league rewards", [&] { DrawLeagueRewardHud(); });
         Timed("Expedition window", [&] { DrawExpeditionWindow(); });
-        Timed("temple", [&] { DrawTemplePlan(); });
+        if (!InExpeditionLogbook()) Timed("temple", [&] { DrawTemplePlan(); });
         Timed("atlas", [&] { DrawAtlasBookmarks(); });
         Timed("vendor", [&] { CheckVendorWindowAndApplyRegex(); });
 
@@ -254,7 +256,11 @@ public:
         m_expeditions.clear();
         {
             const bool inAbyssDepths = ZonePath::WildcardMatch(m_areaId, "*Abyss*");
-            const bool inExpeditionLogbook = ZonePath::WildcardMatch(m_areaId, "*ExpeditionLogBook*");
+            const bool inExpeditionLogbook = InExpeditionLogbook();
+            // Grand Expeditions have none of the other leagues.
+            const bool wantRituals = !inExpeditionLogbook && (m_s.ShowRitualDot || m_s.ShowRitualLine);
+            const bool wantAbysses = !inExpeditionLogbook && !inAbyssDepths && (m_s.ShowAbyssDot || m_s.ShowAbyssLine);
+            const bool wantBreaches = !inExpeditionLogbook && (m_s.ShowBreachDot || m_s.ShowBreachLine);
             std::vector<PluginSDK::Entity> rawAbyss;
             std::vector<PluginSDK::Entity> rawExpedition;
             auto isExpeditionNpcPath = [](const std::wstring& p) {
@@ -284,13 +290,13 @@ public:
                                (p.find(L"Checkpoint") != std::wstring::npos || p.find(L"CheckPoint") != std::wstring::npos ||
                                 p.find(L"checkpoint") != std::wstring::npos)) {
                         m_checkpoints.push_back(std::move(e));
-                    } else if ((m_s.ShowRitualDot || m_s.ShowRitualLine) &&
+                    } else if (wantRituals &&
                                (p.find(L"Ritual") != std::wstring::npos || p.find(L"ritual") != std::wstring::npos)) {
                         addDedup(m_rituals, std::move(e));
-                    } else if (!inAbyssDepths && (m_s.ShowAbyssDot || m_s.ShowAbyssLine) &&
+                    } else if (wantAbysses &&
                                (p.find(L"Abyss") != std::wstring::npos || p.find(L"abyss") != std::wstring::npos)) {
                         rawAbyss.push_back(std::move(e));
-                    } else if ((m_s.ShowBreachDot || m_s.ShowBreachLine) &&
+                    } else if (wantBreaches &&
                                (p.find(L"Breach") != std::wstring::npos || p.find(L"breach") != std::wstring::npos ||
                                 p.find(L"DeliriumMirrored") != std::wstring::npos ||
                                 p.find(L"DeliriumShard") != std::wstring::npos ||
@@ -306,9 +312,7 @@ public:
                 }
             };
             scanType(PluginSDK::EntityType::OtherImportant);
-            const bool wantLeagues = m_s.ShowRitualDot || m_s.ShowRitualLine ||
-                                     (!inAbyssDepths && (m_s.ShowAbyssDot || m_s.ShowAbyssLine)) ||
-                                     m_s.ShowBreachDot || m_s.ShowBreachLine ||
+            const bool wantLeagues = wantRituals || wantAbysses || wantBreaches ||
                                      (!inExpeditionLogbook && (m_s.ShowExpeditionDot || m_s.ShowExpeditionLine));
             if (wantLeagues) {
                 scanType(PluginSDK::EntityType::Shrine);
@@ -320,7 +324,7 @@ public:
             }
             // Persist discovered colored Delirium shards for the whole map so they don't vanish
             // when you walk out of PoE 2's ~150-cell entity network bubble.
-            if (m_s.ShowBreachDot || m_s.ShowBreachLine) {
+            if (wantBreaches) {
                 auto isSpecialShard = [](const std::wstring& p) {
                     return p.find(L"DeliriumMirrored") != std::wstring::npos ||
                            p.find(L"DeliriumShard") != std::wstring::npos;
