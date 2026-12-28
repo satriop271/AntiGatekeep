@@ -6281,7 +6281,6 @@ private:
     template <typename Place>
     void DrawChests(ImDrawList* dl, float scale, const Place& place) {
         const float size = ImGui::GetFontSize() * scale;
-        const float beat = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 4.f);
         const bool route = m_expDone < m_expBombs.size() || !m_expPlaced.empty();
         for (const bool highlighted : { false, true }) {   // those on top
             for (const auto& [id, mark] : m_expMarks) {
@@ -6292,7 +6291,7 @@ private:
                 if (highlighted) {
                     const ImU32 ring = mark.Caught || !route ? IM_COL32(255, 210, 60, 255) : IM_COL32(255, 105, 80, 255);
                     dl->AddCircleFilled(ImVec2(x, y), size * 0.66f, (ring & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 55), 28);
-                    dl->AddCircle(ImVec2(x, y), size * (0.66f + 0.10f * beat), ring, 28, 2.f);
+                    dl->AddCircle(ImVec2(x, y), size * 0.66f, ring, 28, 2.f);
                 }
                 DrawChestIcon(dl, ImVec2(x, y), size, mark.Chest, highlighted || mark.Caught || !route ? 1.f : 0.45f);
             }
