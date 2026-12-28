@@ -4814,12 +4814,7 @@ private:
             }
         }
         auto scaled = [](float base, int pct) { return base * (1.f + static_cast<float>(pct) / 100.f); };
-        // Where Oil Derricks stand explosives are as small as on normal maps, but for those beside one.
-        const bool basin = AsciiLower(m_areaId).find("basin") != std::string::npos ||
-                           std::any_of(m_expMarks.begin(), m_expMarks.end(), [](const auto& mark) {
-                               return mark.second.Kind == ExpPlan::Kind::Explodes && mark.second.Model.find("oilwell") != std::string::npos;
-                           });
-        m_expEffBlastRadius = (std::max)(10.f, scaled(grand && !basin ? m_s.ExpBlastSize : m_s.ExpMapBlastSize, m_expModRadiusPct) * std::sqrt((std::max)(0.f, area)));
+        m_expEffBlastRadius = (std::max)(10.f, scaled(grand ? m_s.ExpBlastSize : m_s.ExpMapBlastSize, m_expModRadiusPct) * std::sqrt((std::max)(0.f, area)));
         m_expEffPlaceDist   = (std::max)(20.f, scaled(grand ? m_s.ExpPlaceRange : m_s.ExpMapPlaceRange, m_expModPlacePct));
         char limits[96];
         std::snprintf(limits, sizeof(limits), "%s: radius %.1f, distance %.1f, mods:", grand ? "Grand Expedition" : "normal map",

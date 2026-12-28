@@ -127,9 +127,9 @@ struct Bomb {
 };
 
 // An explosive is larger by each Oil Derrick in its normal reach; the next one is as large as ever. The
-// game adds 8 to a base of 30 where they stand.
+// game adds 8 to a base of 37 in Grand Expeditions, the only ones that have them.
 inline constexpr int   kMaxGrown = 3;   // more are not planned with
-inline constexpr float kGrowth = 8.f / 30.f;
+inline constexpr float kGrowth = 8.f / 37.f;
 inline float GrownRadius(const std::vector<Node>& nodes, float x, float y, float radius, float reach) {
     const auto derricks = std::count_if(nodes.begin(), nodes.end(), [&](const Node& n) {
         return n.Grows && std::hypot(n.X - x, n.Y - y) <= reach;
