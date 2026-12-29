@@ -29,7 +29,6 @@ struct ExpeditionWeights {
     float ExpWeightMonster       = 5.f;
     float ExpWeightRelic         = 20.f;     // below 0 is avoided
     float ExpWeightOther         = 30.f;
-    float ExpWeightSentry        = 60.f;     // counts up to twice, the earlier it is unearthed
     std::array<ExpChests::Setting, ExpChests::kTypes.size()> ExpChestTypes = ExpChests::Defaults();
     std::array<float, ExpPlan::kRuneCount> ExpRuneWeights     = DefaultRuneWeights();
     std::array<float, ExpPlan::kRuneCount> ExpTransferWeights = DefaultTransferWeights();  // -1 = as the rune weight
@@ -65,7 +64,6 @@ struct ExpeditionWeights {
         number("ExpWeightMonster", ExpWeightMonster);
         number("ExpWeightRelic", ExpWeightRelic);
         number("ExpWeightOther", ExpWeightOther);
-        number("ExpWeightSentry", ExpWeightSentry);
         for (int i = 0; i < ExpChests::kCount; ++i) {
             const std::string key = std::string("ExpChest") + ExpChests::kTypes[i].Id;
             number(key + "Weight", ExpChestTypes[i].Weight);
@@ -112,7 +110,6 @@ struct ExpeditionWeights {
         number("ExpWeightMonster", 0.f, 100.f, ExpWeightMonster);
         number("ExpWeightRelic", -100.f, 100.f, ExpWeightRelic);
         number("ExpWeightOther", 0.f, 100.f, ExpWeightOther);
-        number("ExpWeightSentry", 0.f, 100.f, ExpWeightSentry);
         // Up to 1.9.5 there was one weight for all but currency chests, and the one for rare currency had no effect.
         number("ExpWeightChestCurrency", 0.f, 100.f, ExpChestTypes[ExpChests::kCurrency].Weight);
         for (int i = 0; i < ExpChests::kCount; ++i) {

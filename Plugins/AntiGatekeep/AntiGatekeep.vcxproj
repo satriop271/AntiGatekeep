@@ -97,6 +97,7 @@
     <ClInclude Include="src\CableWays.h" />
     <ClInclude Include="src\ExpeditionChests.h" />
     <ClInclude Include="src\ExpeditionRewards.h" />
+    <ClInclude Include="src\ExpeditionRunes.h" />
     <ClInclude Include="src\ExpeditionWeights.h" />
     <ClInclude Include="src\Pathfinder.h" />
     <ClInclude Include="src\Strongbox.h" />
