@@ -592,6 +592,7 @@ enum class Why : uint8_t {
     Royal,          // leads to the Royal Access Chamber
     RoyalSpot,      // the best tile for the Royal Access Chamber
     Enough,         // more rooms would only have to be cleared
+    Close,          // joins the Architect a second time, over the tiles he could wrongly move to
     Around,         // a second way to him, so that a tile that has to go is no longer needed
     Block,          // takes a free spot away from the Architect
     Bait,           // to be lost instead of the snake
@@ -682,6 +683,7 @@ struct Plan {
     bool              Guide = true; // the guide's snake, not a layout of the user's
     bool              ArchitectReachable = false;
     bool              OnRoad = false;   // the Architect stands on the road and there is no way past him
+    bool              Closing = false;  // first close the way over the top, then kill him: `Around` has what is missing
     std::vector<int>  OpenSpots;    // free spots of his besides F4, after the moves
     int               Chance = 0;   // percent, that he lands on his tile when he is killed after the moves
     std::vector<int>  MustFall;     // tiles that have to go before he can stand on F4, or before the snake fits
@@ -760,6 +762,7 @@ public:
             FindGroups();
             m_toArchitect = m_architect < 0 ? 0 : Nearest(m_architect);
             FindDetour();
+            FindClosing();
             Move best;
             int bestScore = 0;
             for (size_t i = 0; i < cards.size(); ++i) {
@@ -780,6 +783,7 @@ public:
             if (best.Card < 0) break;
             used[static_cast<size_t>(best.Card)] = true;
             m_board[best.Where] = { best.Kind, 1, best.Open };
+            if (best.Reason == Why::Close) OpenUp(best.Where);
             plan.Moves.push_back(best);
         }
         const int give = ToSacrifice(plan);
@@ -852,6 +856,12 @@ private:
         const Room room = card.Kind;
         if (room == Room::Royal && m_layout.Rush && cell == RoyalSpot()) { why = Why::RoyalSpot; return 5000; }
         if (room == Room::Empty || room == Room::Unknown || room == Room::Architect || room == Room::Restricted || room == Room::Sacrifice || room == Room::Royal) return 0;
+        if (m_closing[cell] != 0) {
+            // A path opens the wall of the path that it faces: seen in the game on Dec 29 2026.
+            if (room != Room::Path || !Closes(card.Open, cell) || !(CanPlace(m_board, m_reachable, card, cell) || FacesPath(card.Open, cell))) return 0;
+            why = Why::Close;
+            return kRoadFirst + 300 + 2 * RoadRank(cell) + (ServesLine(cell, card.Open) ? 1 : 0);
+        }
         if (!CanPlace(m_board, m_reachable, card, cell)) return 0;
         // Behind a tile that has to go it would keep that one there, since only loose ends fall.
         if (m_moving && !CanPlace(m_board, m_lasting, card, cell)) return 0;
@@ -907,13 +917,16 @@ private:
             why = Why::Reach;
             return 1400 + 30 - Distance(cell, m_architect);
         }
-        if (room != Room::Path && !loop && BaitsWell(room, cell)) {
+        if (m_isClosing) {
+            // The rest is bait, and none of it at the top, where it would stand in the way.
+            if (Row(cell) < 4) return 0;
+        } else if (room != Room::Path && !loop && BaitsWell(room, cell)) {
             const int gain = ChanceGain(cell);
             if (gain >= 0) { why = Why::Bait; return gain >= 2 ? 1100 + 5 * gain : 250 + gain; }
         }
         if (!plain) return 0;
-        if (m_moving && !loop) {
-            const int closes = Closes(cell);
+        if (m_moving && !loop && !m_isClosing) {
+            const int closes = Covers(cell);
             const bool rare = room == Room::Sacrificial || (room == Room::Spymaster);
             // A path on one of the snake's tiles is a loose end, which falls again once he has moved.
             if (room == Room::Path && m_want[cell] != Room::Empty && !m_road[cell] && closes > 0) {
@@ -1075,6 +1088,66 @@ private:
         Plan way;
         DescribeWayAround(way);
         for (const int c : way.AroundAt) m_route[c] = true;
+    }
+
+    // While the Architect stands on the road, the rest of it behind him, up to a tile that is joined, makes a
+    // loop with the way he hangs on. No tile of a loop is loose, so it keeps covering the tiles he could
+    // wrongly move to when he is killed. Once he has moved away the loop is open again.
+    void FindClosing() {
+        constexpr int kWorth = 25, kLonger = 4;
+        m_closing.fill(0);
+        m_isClosing = false;
+        if (!m_moving || !m_layout.Guide || m_architect < 0 || !m_road[m_architect] || !m_reachable[m_architect]) return;
+        Board without = m_board;
+        without[m_architect] = {};
+        const auto behind = Reachable(without);          // joined without him
+        const auto& road = Road();
+        const size_t start = static_cast<size_t>(std::find(road.begin(), road.end(), m_architect) - road.begin());
+        std::array<Sides, kCells> needs{};
+        Board with = m_board;
+        int before = m_architect, best = -1, missing = 0;
+        for (size_t i = start + 1; i < road.size(); ++i) {
+            const int c = road[i];
+            const bool stands = m_board[c].Kind != Room::Empty;
+            if (KeepClear(c) || (stands && m_board[c].Kind != Room::Path)) break;
+            if (needs[before] != 0) needs[before] |= SideTo(before, c);
+            if (!stands) {
+                ++missing;
+                needs[c] = SideTo(c, before);
+                with[c] = { Room::Path, 1 };
+            }
+            // It can end here where a tile beside the road is joined. A longer one covers more.
+            Sides ends = 0;
+            for (const int n : Neighbours(c)) if (behind[n] && std::find(road.begin() + static_cast<std::ptrdiff_t>(start), road.end(), n) == road.end()) ends |= SideTo(c, n);
+            before = c;
+            if (ends == 0 || missing == 0) continue;
+            const int chance = ChanceToLand(with, m_goal, m_calm, m_locked, 150);
+            if (chance < kWorth || chance < best + (best < 0 ? 0 : kLonger)) continue;
+            best = chance;
+            m_closing = needs;
+            m_closingEnd = c;
+            m_closingEnds = ends;
+        }
+        m_isClosing = best >= 0 && best > ChanceToLand(m_board, m_goal, m_calm, m_locked, 150);
+        if (!m_isClosing) m_closing.fill(0);
+    }
+
+    // Whether a path of this shape would do on a tile of that loop.
+    bool Closes(Sides open, int cell) const {
+        const Sides needs = m_closing[cell];
+        return (open & needs) == needs && (cell != m_closingEnd || (open & m_closingEnds));
+    }
+
+    bool FacesPath(Sides open, int cell) const {
+        for (const int n : Neighbours(cell)) if ((open & SideTo(cell, n)) && m_reachable[n] && m_board[n].Kind == Room::Path) return true;
+        return false;
+    }
+
+    // Opens the paths that a new one faces.
+    void OpenUp(int cell) {
+        for (const int n : Neighbours(cell)) {
+            if (m_board[n].Kind == Room::Path && (m_board[cell].Open & SideTo(cell, n))) m_board[n].Open |= SideTo(n, cell);
+        }
     }
 
     // As close to Atziri's door as it gets, off the way to it, and joined only once the door is.
@@ -1349,7 +1422,7 @@ private:
         return nearest;
     }
 
-    int Closes(int cell) const {
+    int Covers(int cell) const {
         Board after = m_board;
         const auto open = [&](const Board& b) {
             const auto spots = ArchitectSpots(b);
@@ -1487,7 +1560,7 @@ private:
             if (InPlace(c)) plan.LooseSnake.push_back(c);
             else ++plan.LooseBait;
         }
-        if ((plan.Now == Phase::KillArchitect || plan.Now == Phase::MoveArchitect) && !plan.OnRoad) FindLocks(plan, medallions);
+        if ((plan.Now == Phase::KillArchitect || plan.Now == Phase::MoveArchitect) && !plan.OnRoad && !plan.Closing) FindLocks(plan, medallions);
         if ((plan.Now == Phase::TakeRoyal || plan.Now == Phase::KillAtziri) && medallions > 0) ProtectEnd(plan);
         if (plan.Now != Phase::BuildSnake) return;
         // The longer the piece of the snake behind it, the more there is to lose.
@@ -1589,6 +1662,20 @@ private:
         plan.Locked = m_locked;
         FindDetour();
         if (m_detourWhy == Why::Around || m_detourWhy == Why::Reach) DescribeWayAround(plan);
+        FindClosing();
+        if (!m_isClosing || !plan.Around.empty()) return;
+        plan.Closing = true;
+        for (const int c : Road()) {
+            if (m_closing[c] == 0) continue;
+            Sides open = m_closing[c];
+            if (c == m_closingEnd) open |= m_closingEnds;
+            // A Golem Works on the edge joins the path beside it, and the first path needs one to start from.
+            for (const int n : Neighbours(c)) {
+                if ((OnEdge(n) && m_want[n] == Room::Golem && m_board[n].Kind == Room::Empty) || (m_reachable[n] && m_board[n].Kind == Room::Path)) open |= SideTo(c, n);
+            }
+            plan.Around.push_back({ Room::Path, open });
+            plan.AroundAt.push_back(c);
+        }
     }
 
     Board                    m_board;
@@ -1608,6 +1695,10 @@ private:
     std::array<bool, kCells> m_detourFrom{};             // what the detour can start from
     Why                      m_detourWhy = Why::Road;    // what the detour is for
     std::array<bool, kCells> m_route{};                  // the tiles still to fill on it, for Goal::Atziri
+    std::array<Sides, kCells> m_closing{};               // the sides a path needs there, see FindClosing
+    int                      m_closingEnd = -1;
+    Sides                    m_closingEnds = 0;          // there one of these is enough
+    bool                     m_isClosing = false;
     int                      m_avoid = -1;               // a room that must not be joined yet
     int                      m_calm = 0;
     std::vector<int>         m_locked;

@@ -94,6 +94,7 @@ inline ImVec4 WhyColor(Why why) {
         case Why::Road:     return ImVec4(1.00f, 0.84f, 0.35f, 1.f);
         case Why::Reach:
         case Why::Around:
+        case Why::Close:
         case Why::Door:
         case Why::RoyalSpot:
         case Why::Royal:
@@ -121,6 +122,7 @@ inline const char* WhyText(Why why) {
         case Why::RoyalSpot: return "closest free tile to Atziri";
         case Why::Enough:   return "leave: enough spare rooms, one more only has to be cleared";
         case Why::Around:   return "way around the red tile";
+        case Why::Close:    return "closes the top, so that he can't move there";
         case Why::Block:    return "fills a tile he could move to";
         case Why::Bait:     return "bait";
         case Why::SpyFight: return "levels up your Spymaster";
@@ -170,7 +172,7 @@ inline void Dashed(ImDrawList* dl, const std::array<ImVec2, 4>& p, const ImVec4&
 inline std::string PhaseText(const Plan& plan) {
     switch (plan.Now) {
         case Phase::FindArchitect: return "I can't see the Architect on the grid";
-        case Phase::MoveArchitect: return plan.OnRoad ? "Step 1: get the Architect off the road" : "Step 1: move the Architect to the purple tile";
+        case Phase::MoveArchitect: return plan.Closing ? "Step 1: close the paths over the top" : plan.OnRoad ? "Step 1: get the Architect off the road" : "Step 1: move the Architect to the purple tile";
         case Phase::KillArchitect: return "Step 1: the purple tile is his only free spot";
         case Phase::BuildSnake:    return plan.Guide ? "Step 2: build the snake to the Architect" : "Build your layout";
         case Phase::SnakeDone:     return plan.Guide ? "Snake finished: don't kill the Architect" : "Your layout is finished";
@@ -190,7 +192,11 @@ inline constexpr int kWorthATry = 15;
 inline constexpr int kLikely = 25;
 
 inline std::string AdviceText(const Plan& plan) {
-    if (plan.OnRoad) {
+    if (plan.Closing) {
+        return "Don't kill him yet. First put paths on all the dashed orange tiles: that takes away the other tiles he could move to. The loop opens again when he moves.";
+    }
+    // With the top closed the purple tile is likely.
+    if (plan.OnRoad && !(plan.ArchitectReachable && plan.Chance >= kLikely)) {
         return plan.ArchitectReachable ? "He stands where the paths to the top have to go. Kill him once, so that he moves away. He needn't land on purple this time."
                                        : "He stands where the paths to the top have to go. Put paths on the dashed orange tiles to reach him, then kill him once, so that he moves away.";
     }
