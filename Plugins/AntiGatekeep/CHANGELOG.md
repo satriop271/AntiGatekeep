@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.8
+
+**New**
+- Highlighted Expedition chests can be marked on the ground too: a ring where the chest is buried, gold when the route catches it and red when not, with a small picture of its type above. It is off at first: "Expedition" > "Display" > "In the game" > "Chest highlights on the ground".
+
+**Good to know**
+- On normal maps the game does not tell the type of a buried chest, so all of them count as "Other", which weighs 0 unless you change it.
+
 ## 1.9.7
 
 **Changed**
