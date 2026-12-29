@@ -19,6 +19,7 @@
 #include "ExpeditionPlanner.h"
 #include "ExpeditionRecipes.h"
 #include "IconTexture.h"
+#include "ItemRecord.h"
 #include "LevelingGuide.h"
 #include "ManaWindow.h"
 #include "Pathfinder.h"
@@ -129,6 +130,7 @@ public:
         m_runeshapeOffers.clear();
         m_toggledRuneshapes.clear();
         ClearExpedition();
+        m_itemTest.Clear();
         m_atlasMouse.Wait();
         m_atlasTrip.reset();
         m_atlasOpen = m_atlasLoaded = false;
@@ -187,6 +189,7 @@ public:
 
         AppendSleepingDumpWhenReady();
         UpdateManaWindow();
+        Timed("item test", [&] { UpdateItemTest(); });
 
         bool gridChanged = false, roomsChanged = false;
         Timed("terrain", [&] { gridChanged = RefreshTerrainCaches(); });
@@ -2502,6 +2505,19 @@ private:
         m_temple.Write(out);
         TempleDump::Writer(*ctx(), out).Run();
     }
+
+    // A test: is an unidentified item's modifier list already on this computer? See ItemRecord.h.
+    void UpdateItemTest() {
+        m_itemTest.Update(*ctx(), DirectoryPath() / "config" / "item_record.txt");
+        const std::string text = m_itemTest.Message();
+        ImDrawList* dl = text.empty() ? nullptr : ImGui::GetForegroundDrawList();
+        if (!dl) return;
+        const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+        const ImVec2 at((ImGui::GetIO().DisplaySize.x - size.x) * 0.5f, 90.f);
+        dl->AddRectFilled(ImVec2(at.x - 10.f, at.y - 6.f), ImVec2(at.x + size.x + 10.f, at.y + size.y + 6.f), IM_COL32(0, 0, 0, 200), 4.f);
+        dl->AddText(at, IM_COL32(255, 210, 90, 255), text.c_str());
+    }
+    ItemRecord::Recorder m_itemTest;
 
     void DumpCurrentZone() {
         const std::filesystem::path outPath = DirectoryPath() / "config" / "zone_dump.txt";
