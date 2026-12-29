@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.2
+
+**New**
+- The Expedition planner counts buried Verisium Sentries as a target. A Sentry gives the monsters around you runic modifiers from the moment it is unearthed, so it is worth up to twice its weight the earlier it goes off. "Expedition" > "Targets" has the weight, which belongs to the profile.
+
 ## 2.0.1
 
 **New**

@@ -119,6 +119,8 @@
   "settings_exp_w_monster": "Monster flags",
   "settings_exp_w_relic": "Every relic",
   "settings_exp_w_other": "Other (caves, bosses)",
+  "settings_exp_w_sentry": "Verisium Sentries",
+  "hint_exp_w_sentry": "Once unearthed it follows you and gives monsters runic modifiers. It counts up to twice this weight, the earlier it goes off.",
   "settings_exp_rune_weights": "Runes",
   "settings_exp_transfer_hint": "What a golden rune is worth on every later Remnant. Right-click a slider to make it follow the rune weight.",
   "settings_exp_col_weight": "Weight",
