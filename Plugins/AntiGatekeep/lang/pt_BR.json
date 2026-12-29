@@ -235,5 +235,6 @@
   "hint_exp_profile": "Um perfil guarda todos os pesos, as opções de baús e as prioridades. Um novo começa como cópia do atual, e as mudanças vão para o perfil escolhido aqui.",
   "hint_exp_profile_name": "Nome do perfil",
   "ask_exp_profile_delete": "Excluir este perfil?",
-  "ask_exp_profile_reset": "Voltar todos os pesos aos originais?"
+  "ask_exp_profile_reset": "Voltar todos os pesos aos originais?",
+  "settings_exp_chests_ground": "Destaque de baús no chão"
 }

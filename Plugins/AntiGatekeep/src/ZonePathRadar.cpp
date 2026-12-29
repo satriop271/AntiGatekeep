@@ -229,6 +229,7 @@ public:
         if (m_s.ShowExpeditionPlanner) {
             Timed("Expedition plan", [&] { UpdateExpeditionPlan(); });
             if (ImDrawList* bgDl = ImGui::GetBackgroundDrawList()) {
+                if (m_s.ShowExpChestsGround) DrawChestsOnGround(bgDl);
                 if (m_s.ShowExpWorldRing) DrawExpeditionWorldRings(bgDl);
                 if (m_s.ShowExpChestsMinimap) DrawChestsOnMinimap(bgDl);
                 if (m_s.ShowExpMinimapNext) DrawExpeditionNextOnMinimap(bgDl);
@@ -6159,17 +6160,22 @@ private:
                      from, ImVec2(from.x + 1.f / kColumns, from.y + 1.f / kRows), tint);
     }
 
+    // Gold when the explosives catch the chest or there is no route yet, red when they miss it.
+    ImU32 ChestRingColor(const ExpMark& mark) const {
+        const bool route = m_expDone < m_expBombs.size() || !m_expPlaced.empty();
+        return mark.Caught || !route ? IM_COL32(255, 210, 60, 255) : IM_COL32(255, 105, 80, 255);
+    }
+
     // A ring around each chest of a highlighted type, `scale` text lines wide, where `place` puts it:
-    // gold when the explosives catch it, red when not. The icon inside is the map's own.
+    // the icon inside is the map's own.
     template <typename Place>
     void DrawChestRings(ImDrawList* dl, float scale, const Place& place) const {
         const float radius = ImGui::GetFontSize() * scale * 0.5f;
-        const bool route = m_expDone < m_expBombs.size() || !m_expPlaced.empty();
         for (const auto& [id, mark] : m_expMarks) {
             float x = 0.f, y = 0.f;
             if (mark.Chest < 0 || !m_s.ExpChestTypes[mark.Chest].Highlight || !place(mark, x, y)) continue;
             dl->AddCircle(ImVec2(x, y), radius + 1.5f, IM_COL32(0, 0, 0, 170), 28, 4.f);
-            dl->AddCircle(ImVec2(x, y), radius + 1.5f, mark.Caught || !route ? IM_COL32(255, 210, 60, 255) : IM_COL32(255, 105, 80, 255), 28, 2.f);
+            dl->AddCircle(ImVec2(x, y), radius + 1.5f, ChestRingColor(mark), 28, 2.f);
         }
     }
 
@@ -6385,35 +6391,56 @@ private:
         dl->AddText(ImVec2(tag.x - ts.x * 0.5f, tag.y - ts.y * 0.5f), IM_COL32(255, 190, 130, 255), text.c_str());
     }
 
+    static constexpr float kGridToWorld = 250.f / 23.f;
+
+    // A place of the Expedition in the game's view; false when it is far outside the screen.
+    bool ExpeditionPlaceOnScreen(float gridX, float gridY, float z, ImVec2& world, ImVec2& at) const {
+        const PluginSDK::ScreenSize screen = ctx()->Game.GetScreenSize();
+        world = ImVec2(m_expStart.WorldX + (gridX - m_expStart.X) * kGridToWorld, m_expStart.WorldY + (gridY - m_expStart.Y) * kGridToWorld);
+        if (!ctx()->Render.WorldToScreen(world.x, world.y, z, at.x, at.y)) return false;
+        const float margin = screen.Width * 0.5f;
+        return at.x >= -margin && at.y >= -margin && at.x <= screen.Width + margin && at.y <= screen.Height + margin;
+    }
+
+    // `radius` in grid cells.
+    void DrawGroundRing(ImDrawList* dl, const ImVec2& world, float z, float radius, ImU32 color, float thickness) const {
+        ImVec2 ring[48];
+        const float r = radius * kGridToWorld;
+        for (int k = 0; k < 48; ++k) {
+            const float a = 6.2831853f * static_cast<float>(k) / 48.f;
+            if (!ctx()->Render.WorldToScreen(world.x + std::cos(a) * r, world.y + std::sin(a) * r, z, ring[k].x, ring[k].y)) return;
+        }
+        dl->AddPolyline(ring, 48, color, ImDrawFlags_Closed, thickness);
+    }
+
+    // Each chest of a highlighted type: a ring on the ground, and its picture above.
+    void DrawChestsOnGround(ImDrawList* dl) {
+        if (m_expStart.Id == 0) return;
+        const float size = ImGui::GetFontSize() * 2.f;
+        for (const auto& [id, mark] : m_expMarks) {
+            ImVec2 world, at;
+            if (mark.Chest < 0 || !m_s.ExpChestTypes[mark.Chest].Highlight || !ExpeditionPlaceOnScreen(mark.X, mark.Y, mark.Z, world, at)) continue;
+            DrawGroundRing(dl, world, mark.Z, 6.f, IM_COL32(0, 0, 0, 170), 5.f);
+            DrawGroundRing(dl, world, mark.Z, 6.f, ChestRingColor(mark), 3.f);
+            DrawChestIcon(dl, ImVec2(at.x, at.y - size * 1.6f), size, mark.Chest, 1.f);
+        }
+    }
+
     // The blast on the ground at its real size: whole for the next explosive, the number alone after it.
     void DrawExpeditionWorldRings(ImDrawList* dl) const {
-        constexpr float kGridToWorld = 250.f / 23.f;
-        const PluginSDK::ScreenSize screen = ctx()->Game.GetScreenSize();
         for (size_t i = m_expDone; i < m_expBombs.size(); ++i) {
             const auto& b = m_expBombs[i];
-            const float wx = m_expStart.WorldX + (b.X - m_expStart.X) * kGridToWorld;
-            const float wy = m_expStart.WorldY + (b.Y - m_expStart.Y) * kGridToWorld;
-            float sx = 0.f, sy = 0.f;
-            if (!ctx()->Render.WorldToScreen(wx, wy, b.Z, sx, sy)) continue;
-            const float margin = screen.Width * 0.5f;
-            if (sx < -margin || sy < -margin || sx > screen.Width + margin || sy > screen.Height + margin) continue;
+            ImVec2 world, on;
+            if (!ExpeditionPlaceOnScreen(b.X, b.Y, b.Z, world, on)) continue;
             const ImU32 color = ExpBombColor(b);
             const bool next = i == m_expDone;
             if (next) {
-                ImVec2 ring[48];
-                int count = 0;
-                for (int k = 0; k < 48; ++k) {
-                    const float a = 6.2831853f * static_cast<float>(k) / 48.f;
-                    const float r = b.Radius * kGridToWorld;
-                    float x = 0.f, y = 0.f;
-                    if (ctx()->Render.WorldToScreen(wx + std::cos(a) * r, wy + std::sin(a) * r, b.Z, x, y)) ring[count++] = ImVec2(x, y);
-                }
-                if (count == 48) dl->AddPolyline(ring, count, color, ImDrawFlags_Closed, 3.f);
-                dl->AddCircleFilled(ImVec2(sx, sy), 5.f, color, 16);
+                DrawGroundRing(dl, world, b.Z, b.Radius, color, 3.f);
+                dl->AddCircleFilled(on, 5.f, color, 16);
             }
             const std::string label = "#" + std::to_string(ExpBombNumber(i));
             const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
-            const ImVec2 at(sx - ts.x * 0.5f, sy - ts.y * 0.5f - (next ? 18.f : 0.f));
+            const ImVec2 at(on.x - ts.x * 0.5f, on.y - ts.y * 0.5f - (next ? 18.f : 0.f));
             dl->AddRectFilled(ImVec2(at.x - 4.f, at.y - 2.f), ImVec2(at.x + ts.x + 4.f, at.y + ts.y + 2.f),
                               IM_COL32(10, 14, 24, 210), 3.f);
             dl->AddText(at, color, label.c_str());
@@ -7156,6 +7183,7 @@ private:
             { I18n::Key("settings_show_runeshape_minimap"), &m_s.ShowRuneshapeMinimap, true } });
         group(I18n::Key("sec_exp_ingame"), {
             { I18n::Key("settings_exp_world_ring"), &m_s.ShowExpWorldRing, planner },
+            { I18n::Key("settings_exp_chests_ground"), &m_s.ShowExpChestsGround, planner },
             { I18n::Key("settings_exp_gold_frame"), &m_s.ShowExpGoldFrame, planner } });
 
         const bool folded = m_s.RuneshapeListsFolded, window = lists || (planner && m_s.ShowExpRuneWindow);
@@ -7890,6 +7918,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.7",
+    "1.9.8",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
