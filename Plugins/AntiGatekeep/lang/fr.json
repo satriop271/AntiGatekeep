@@ -235,5 +235,6 @@
   "hint_exp_profile": "Un profil contient tous les poids, les réglages des coffres et les priorités. Un nouveau commence comme copie de l'actuel, et les changements vont dans le profil choisi ici.",
   "hint_exp_profile_name": "Nom du profil",
   "ask_exp_profile_delete": "Supprimer ce profil ?",
-  "ask_exp_profile_reset": "Remettre tous les poids d'origine ?"
+  "ask_exp_profile_reset": "Remettre tous les poids d'origine ?",
+  "settings_exp_chests_ground": "Coffres mis en évidence au sol"
 }

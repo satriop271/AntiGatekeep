@@ -235,5 +235,6 @@
   "hint_exp_profile": "設定檔包含所有權重、寶箱開關與優先順序。新的設定檔以目前內容的副本開始，變更會存入此處選擇的設定檔。",
   "hint_exp_profile_name": "設定檔名稱",
   "ask_exp_profile_delete": "要刪除此設定檔嗎？",
-  "ask_exp_profile_reset": "要將所有權重恢復為原始值嗎？"
+  "ask_exp_profile_reset": "要將所有權重恢復為原始值嗎？",
+  "settings_exp_chests_ground": "地面寶箱突顯"
 }

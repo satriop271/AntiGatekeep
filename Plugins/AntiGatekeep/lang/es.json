@@ -235,5 +235,6 @@
   "hint_exp_profile": "Un perfil guarda todos los pesos, los interruptores de cofres y las prioridades. Uno nuevo empieza como copia del actual, y los cambios van al perfil elegido aquí.",
   "hint_exp_profile_name": "Nombre del perfil",
   "ask_exp_profile_delete": "¿Eliminar este perfil?",
-  "ask_exp_profile_reset": "¿Restablecer todos los pesos originales?"
+  "ask_exp_profile_reset": "¿Restablecer todos los pesos originales?",
+  "settings_exp_chests_ground": "Resaltar cofres en el suelo"
 }

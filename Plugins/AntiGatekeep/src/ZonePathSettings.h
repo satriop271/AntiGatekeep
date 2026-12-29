@@ -138,6 +138,7 @@ struct ZonePathSettings : ExpeditionWeights {
     bool  ShowExpGoldFrame       = true;
     bool  ShowExpChestsOnMap     = true;     // the large map
     bool  ShowExpChestsMinimap   = true;
+    bool  ShowExpChestsGround    = true;     // in the game itself
     bool  ShowExpChestTotals     = true;     // in the Expedition window
     bool        ExpWeightsKnown  = false;        // false until weights were saved or taken over once
     ExpeditionProfiles ExpProfiles;
@@ -353,6 +354,7 @@ inline void ZonePathSettings::Save(const std::filesystem::path& directory) const
              { "ShowExpRouteOnMap", ShowExpRouteOnMap }, { "ShowExpMapCircles", ShowExpMapCircles },
              { "ShowExpRuneWindow", ShowExpRuneWindow }, { "ShowExpGoldFrame", ShowExpGoldFrame },
              { "ShowExpChestsOnMap", ShowExpChestsOnMap }, { "ShowExpChestsMinimap", ShowExpChestsMinimap },
+             { "ShowExpChestsGround", ShowExpChestsGround },
              { "ShowExpChestTotals", ShowExpChestTotals } }) {
         out << "  \"" << key << "\": " << (value ? "true" : "false") << ",\n";
     }
@@ -512,6 +514,7 @@ inline void ZonePathSettings::Load(const std::filesystem::path& directory) {
             ShowExpGoldFrame       = readBool("ShowExpGoldFrame", ShowExpGoldFrame);
             ShowExpChestsOnMap     = readBool("ShowExpChestsOnMap", ShowExpChestsOnMap);
             ShowExpChestsMinimap   = readBool("ShowExpChestsMinimap", ShowExpChestsMinimap);
+            ShowExpChestsGround    = readBool("ShowExpChestsGround", ShowExpChestsGround);
             ShowExpChestTotals     = readBool("ShowExpChestTotals", ShowExpChestTotals);
             ShowLevelingHud    = readBool("ShowLevelingHud", ShowLevelingHud);
             ShowMechanic       = readBool("ShowMechanic", ShowMechanic);

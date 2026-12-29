@@ -235,5 +235,6 @@
   "hint_exp_profile": "プロファイルにはすべての重み、チェストの設定、優先順位が入ります。新規作成は現在の内容のコピーで始まり、変更はここで選んだプロファイルに保存されます。",
   "hint_exp_profile_name": "プロファイル名",
   "ask_exp_profile_delete": "このプロファイルを削除しますか？",
-  "ask_exp_profile_reset": "すべての重みを初期値に戻しますか？"
+  "ask_exp_profile_reset": "すべての重みを初期値に戻しますか？",
+  "settings_exp_chests_ground": "地面のチェスト強調"
 }
