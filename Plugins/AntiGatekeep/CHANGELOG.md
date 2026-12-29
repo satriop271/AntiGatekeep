@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.9
+
+**Changed**
+- Once the explosives of an Expedition have gone off, its chests lose their highlight on the map, the minimap and the ground, and leave the totals in the Expedition window. Chests of another detonator on the same map keep theirs.
+
+**Fixed**
+- Explosives that are still going off no longer count for the next detonator.
+
 ## 1.9.8
 
 **New**
