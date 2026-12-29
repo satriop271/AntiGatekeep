@@ -6,6 +6,9 @@
 - Hold the mouse over a rune in the Expedition window to see its name and what it does.
 - The Expedition planner counts buried Verisium Sentries as a target. A Sentry gives the monsters around you runic modifiers from the moment it is unearthed, so it counts for more the earlier it goes off.
 
+**Fixed**
+- The ring for the next explosive stands on the ground where it is meant. On uneven ground it could show a spot beside it.
+
 ## 2.0.0
 
 **New**
