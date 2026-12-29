@@ -5007,6 +5007,7 @@ private:
         int           Chest = -1;    // row of ExpChests::kTypes
         int           IconTries = 0;   // kChestIconTries once its icon is known
         bool          Caught = false;    // by the route or an explosive placed
+        bool          Over = false;      // its detonator has gone off
     };
 
     struct ExpPoint {
@@ -5050,6 +5051,7 @@ private:
         m_expPlaced.clear();
         m_expPlacedKnown.clear();
         m_expPlacedSeen.clear();
+        m_expSpent.clear();
         ForgetExplosivesLeft();
         m_expPlacedBefore.clear();
         m_expRemnants.clear();
@@ -5170,6 +5172,7 @@ private:
                     continue;
                 }
                 if (has("expeditionexplosive")) {
+                    if (Spent(e.Id)) continue;
                     if (!e.IsSleeping && !has("fuse") && !has("indicator")) {
                         placedSeen.insert(e.Id);
                         m_expPlacedKnown[e.Id] = { e.Id, e.GridPositionX, e.GridPositionY, e.TerrainHeight, e.WorldX, e.WorldY };
@@ -5295,6 +5298,8 @@ private:
             });
             if (wentOff && m_expStart.Id != 0) {
                 m_expDetonated.insert(m_expStart.Id);
+                m_expSpent.insert(m_expSpent.end(), m_expPlacedBefore.begin(), m_expPlacedBefore.end());
+                for (const auto& [id, p] : m_expPlacedKnown) m_expSpent.push_back(p);
                 m_expPlacedKnown.clear();   // the rest of the chain goes with them
                 ForgetExplosivesLeft();
                 placed.clear();
@@ -5310,6 +5315,12 @@ private:
         m_expMarksBefore = m_expMarks;
         m_expPlaced = std::move(placed);
         if (more) LearnFromPlaced();
+    }
+
+    // Explosives go off one after another and stay listed until then. Ids count up, so those placed
+    // for the next detonator have higher ones.
+    bool Spent(uint32_t id) const {
+        return std::any_of(m_expSpent.begin(), m_expSpent.end(), [&](const ExpPoint& p) { return id <= p.Id; });
     }
 
     void ForgetExplosivesLeft() {
@@ -6277,6 +6288,25 @@ private:
                      from, ImVec2(from.x + 1.f / kColumns, from.y + 1.f / kRows), tint);
     }
 
+    bool Highlighted(const ExpMark& mark) const {
+        return mark.Chest >= 0 && !mark.Over && m_s.ExpChestTypes[mark.Chest].Highlight;
+    }
+
+    // The explosives there went off: it was blown up, or belongs to a detonator that is used up.
+    bool ChestIsOver(const ExpMark& mark) const {
+        if (m_expDetonated.empty()) return false;
+        if (std::any_of(m_expSpent.begin(), m_expSpent.end(), [&](const ExpPoint& p) {
+                return std::hypot(p.X - mark.X, p.Y - mark.Y) <= m_expEffBlastRadius;
+            })) return true;
+        uint32_t nearest = 0;
+        float    away = 1e9f;
+        for (const auto& [id, d] : m_expDetonators) {
+            const float dist = std::hypot(d.X - mark.X, d.Y - mark.Y);
+            if (dist < away) { away = dist; nearest = id; }
+        }
+        return m_expDetonated.count(nearest) > 0;
+    }
+
     // Gold when the explosives catch the chest or there is no route yet, red when they miss it.
     ImU32 ChestRingColor(const ExpMark& mark) const {
         const bool route = m_expDone < m_expBombs.size() || !m_expPlaced.empty();
@@ -6290,7 +6320,7 @@ private:
         const float radius = ImGui::GetFontSize() * scale * 0.5f;
         for (const auto& [id, mark] : m_expMarks) {
             float x = 0.f, y = 0.f;
-            if (mark.Chest < 0 || !m_s.ExpChestTypes[mark.Chest].Highlight || !place(mark, x, y)) continue;
+            if (!Highlighted(mark) || !place(mark, x, y)) continue;
             dl->AddCircle(ImVec2(x, y), radius + 1.5f, IM_COL32(0, 0, 0, 170), 28, 4.f);
             dl->AddCircle(ImVec2(x, y), radius + 1.5f, ChestRingColor(mark), 28, 2.f);
         }
@@ -6322,6 +6352,8 @@ private:
         };
         for (auto& [id, mark] : m_expMarks) {
             if (mark.Chest < 0) continue;
+            mark.Over = ChestIsOver(mark);
+            if (mark.Over) continue;
             mark.Caught = caught(mark);
             // The same marker can be listed awake and asleep under two ids.
             const std::pair<float, float> at(std::round(mark.X), std::round(mark.Y));
@@ -6536,7 +6568,7 @@ private:
         const float size = ImGui::GetFontSize() * 2.f;
         for (const auto& [id, mark] : m_expMarks) {
             ImVec2 world, at;
-            if (mark.Chest < 0 || !m_s.ExpChestTypes[mark.Chest].Highlight || !ExpeditionPlaceOnScreen(mark.X, mark.Y, mark.Z, world, at)) continue;
+            if (!Highlighted(mark) || !ExpeditionPlaceOnScreen(mark.X, mark.Y, mark.Z, world, at)) continue;
             DrawGroundRing(dl, world, mark.Z, 6.f, IM_COL32(0, 0, 0, 170), 5.f);
             DrawGroundRing(dl, world, mark.Z, 6.f, ChestRingColor(mark), 3.f);
             DrawChestIcon(dl, ImVec2(at.x, at.y - size * 1.6f), size, mark.Chest, 1.f);
@@ -7938,6 +7970,7 @@ private:
     std::unordered_set<uint32_t>          m_expDetonated;
     std::vector<ExpPoint>                 m_expPlaced;
     std::unordered_map<uint32_t, ExpPoint> m_expPlacedKnown;           // also those too far away to be listed
+    std::vector<ExpPoint>                 m_expSpent;                  // went off in this area
     std::unordered_set<uint32_t>          m_expPlacedSeen;             // listed in the scan before
     std::unordered_set<uint32_t>          m_expUndone;                 // taken back, though maybe still listed
     ExpPlan::ChargeCounter                m_expCounter;
@@ -8052,6 +8085,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.8",
+    "1.9.9",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
