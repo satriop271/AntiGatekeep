@@ -30,6 +30,7 @@
 #include "TempleView.h"
 #include "WispInfo.h"
 #include "ExpeditionRelics.h"
+#include "ExpeditionRunes.h"
 #include "ZonePathSettings.h"
 
 #include <imgui.h>
@@ -3943,6 +3944,7 @@ private:
     // whole window takes the mouse, so that the wheel scrolls them from any place on it.
     void DrawExpeditionWindow() {
         m_hoveredRuneshape = 0;
+        m_hoveredRune = -1;
         if (m_isTownOrHideout) return;
         const bool route = m_s.ShowExpRuneWindow && m_s.ShowExpeditionPlanner && m_expStart.Id != 0;
         const bool lists = m_s.ShowRuneshapeHud;
@@ -4034,6 +4036,7 @@ private:
         ImGui::End();
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
+        DrawRuneTip();
     }
 
     // "Only my picks: 1, 2, 3   all on the route   clear".
@@ -4130,7 +4133,7 @@ private:
         std::string out;
         for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
             if (!(runes >> r & 1)) continue;
-            out += (out.empty() ? "" : ", ") + std::string(ExpPlan::kRunes[r]) + " " + RuneWeightText(r);
+            out += (out.empty() ? "" : ", ") + std::string(ExpRunes::Name(r)) + " " + RuneWeightText(r);
             const long carried = std::lround(ExpTransferWeight(r));
             if (carried != std::lround(m_s.ExpRuneWeights[r])) out += " (carried " + std::to_string(carried) + ")";
         }
@@ -4442,6 +4445,19 @@ private:
         }
     }
 
+    // The name of the rune under the mouse and what it does.
+    void DrawRuneTip() const {
+        if (m_hoveredRune < 0) return;
+        ImGui::SetNextWindowBgAlpha(1.f);
+        if (!ImGui::BeginTooltip()) return;
+        ImGui::SetWindowFontScale(m_s.RuneshapeHudScale);
+        ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.30f, 1.f), "%s Rune", ExpRunes::Name(m_hoveredRune));
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22.f);
+        ImGui::TextUnformatted(ExpRunes::Effect(m_hoveredRune));
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+
     // One rune slot; dark while its rune is not known. The rune in the gold border carries on.
     void RuneCell(ImDrawList* dl, float& x, float y, float h, int rune, bool golden, float fade) {
         const ImVec2 from(x + 1.f, y + 1.f), to(x + h - 1.f, y + h - 1.f);
@@ -4449,6 +4465,10 @@ private:
         dl->AddRectFilled(from, to, IM_COL32(12, 14, 20, 200), 2.f);
         if (auto* icon = rune >= 0 ? RuneIconByRow(rune) : nullptr) dl->AddImage(IconId(icon), from, to, ImVec2(0.f, 0.f), ImVec2(1.f, 1.f), white);
         if (golden) dl->AddRect(from, to, ImGui::ColorConvertFloat4ToU32(ImVec4(1.f, 0.82f, 0.24f, fade)), 2.f, 0, 1.5f);
+        if (rune >= 0 && MouseIn(from, to) && MouseIn(dl->GetClipRectMin(), dl->GetClipRectMax())) {
+            m_hoveredRune = rune;
+            dl->AddRectFilled(from, to, IM_COL32(255, 255, 255, 50), 2.f);
+        }
         x += h + 1.f;
     }
 
@@ -6031,7 +6051,7 @@ private:
                 case ExpPlan::Kind::Henge:     n.Value = 100.f; break;   // the planner puts them first by itself
                 case ExpPlan::Kind::Explodes:  n.Value = 1.f; SetOwnBlast(n, mark.Model); break;   // worth what it does
                 case ExpPlan::Kind::Other:     n.Value = ExpTargetValue(m_s.ExpWeightOther); break;
-                case ExpPlan::Kind::Sentry:    n.Value = ExpTargetValue(m_s.ExpWeightSentry); break;
+                case ExpPlan::Kind::Sentry:    n.Value = 60.f; break;   // as much as a Remnant; its rune is not known yet
                 case ExpPlan::Kind::Elite:     n.Value = ExpTargetValue(m_s.ExpWeightElite); n.Receives = 0.2f; break;
                 default:                       n.Value = ExpTargetValue(m_s.ExpWeightMonster); n.Receives = 0.1f; break;
             }
@@ -6113,7 +6133,7 @@ private:
         for (const float w : m_s.ExpRuneWeights) mix(settings, number(w));
         for (const float w : { m_s.ExpWeightRemnant,
                                m_s.ExpWeightLogbook, m_s.ExpWeightStrongbox, m_s.ExpWeightElite, m_s.ExpWeightMonster,
-                               m_s.ExpWeightRelic, m_s.ExpWeightOther, m_s.ExpWeightSentry, m_s.ExpTargetRadius, m_s.ExpMinDivPriority * 10.f,
+                               m_s.ExpWeightRelic, m_s.ExpWeightOther, m_s.ExpTargetRadius, m_s.ExpMinDivPriority * 10.f,
                                m_s.ExpPlaceRange * 8.f, m_s.ExpBlastSize * 8.f, m_s.ExpMapPlaceRange * 8.f, m_s.ExpMapBlastSize * 8.f, static_cast<float>(m_s.ExpCharges),
                                static_cast<float>(m_s.ExpGrandCharges) }) {
             mix(settings, number(w));
@@ -6890,7 +6910,7 @@ private:
         if (!advice.Carries || advice.Later == 0) return "No rune to carry on that is new there: best runes and price here";
         std::string runes;
         for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
-            if (advice.Carries >> r & 1) runes += (runes.empty() ? "" : ", ") + std::string(ExpPlan::kRunes[r]) + " (weight " + std::to_string(std::lround(ExpTransferWeight(r))) + ")";
+            if (advice.Carries >> r & 1) runes += (runes.empty() ? "" : ", ") + std::string(ExpRunes::Name(r)) + " (weight " + std::to_string(std::lround(ExpTransferWeight(r))) + ")";
         }
         const int have = advice.Reach.All - advice.Later;
         return runes + " carries on to " + std::to_string(advice.Later) + (advice.Later == 1 ? " Remnant" : " Remnants") +
@@ -7611,8 +7631,6 @@ private:
         ImGui::TextDisabled("%s", I18n::Tr("hint_exp_targets"));
         const auto weight = [](const char* label, float* value) { Ui::Slider(label, value, 0.f, 100.f, "%.0f"); };
         weight(I18n::TrId("settings_exp_w_remnant"),   &m_s.ExpWeightRemnant);
-        weight(I18n::TrId("settings_exp_w_sentry"),    &m_s.ExpWeightSentry);
-        Ui::Hint(I18n::Tr("hint_exp_w_sentry"));
         weight(I18n::TrId("settings_exp_w_logbook"),   &m_s.ExpWeightLogbook);
         weight(I18n::TrId("settings_exp_w_strongbox"), &m_s.ExpWeightStrongbox);
         weight(I18n::TrId("settings_exp_w_elite"),     &m_s.ExpWeightElite);
@@ -7823,7 +7841,7 @@ private:
                 else ImGui::Dummy(ImVec2(size, size));
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(ExpPlan::kRunes[r]);
+                ImGui::TextUnformatted(ExpRunes::Name(r));
                 ImGui::TableNextColumn();
                 ImGui::SetNextItemWidth(-1.f);
                 Ui::Bar("##weight", &m_s.ExpRuneWeights[r], 0.f, 100.f, "%.0f");
@@ -7986,6 +8004,7 @@ private:
     int                                   m_iconFrame = -1;
     std::chrono::steady_clock::time_point m_lastRuneshapeScan{};
     uint64_t                              m_hoveredRuneshape = 0;
+    int                                   m_hoveredRune = -1;
     bool                                  m_runeKeyWasDown = false;
     const int*                            m_keyCapture = nullptr;     // the setting that waits for a key
     std::chrono::steady_clock::time_point m_keyCaptureDrawn{};
