@@ -5798,6 +5798,7 @@ private:
             if (keep) return;
             m_expKept = false;
             m_expBombs = m_expSolver.Best().Bombs;
+            PutOnGround(m_expBombs);
             m_expScore = m_expSolver.Best().Score;
             m_expNodes = m_expSolver.In().Nodes;
             m_expDone = 0;
@@ -5848,6 +5849,33 @@ private:
             }
         }
         LogExpedition(line);
+    }
+
+    // The height an explosive really stands at. The solver knows only that of the nearest target, and on a
+    // slope the ring would then show a spot beside the one meant.
+    void PutOnGround(std::vector<ExpPlan::Bomb>& bombs) const {
+        const auto height = [&](float x, float y) {
+            return ctx()->Terrain.GetTerrainHeight(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)));
+        };
+        // Only where the terrain agrees with what the game says of the detonator and the explosives.
+        const auto agrees = [&](const ExpPoint& p) { return std::fabs(height(p.X, p.Y) - p.Z) < 25.f; };
+        if (height(m_expStart.X, m_expStart.Y) == 0.f || !agrees(m_expStart) || !std::all_of(m_expPlaced.begin(), m_expPlaced.end(), agrees)) return;
+        for (auto& b : bombs) b.Z = height(b.X, b.Y);
+    }
+
+    // Where the route wanted the explosive just placed, and where it is.
+    void LogSuggested(const ExpPlan::Bomb& next, const ExpPoint& last) const {
+        const size_t n = m_expPlaced.size();
+        const ExpPoint& from = n > 1 ? m_expPlaced[n - 2] : m_expStart;
+        const float around = m_walkable.Valid() ? CableWaysOver(2, m_expEffPlaceDist * 1.5f).Length(from.X, from.Y, next.X, next.Y) : ExpPlan::CableWays::kNone;
+        char text[288];
+        std::snprintf(text, sizeof(text), "suggested: explosive %d at %.0f,%.0f height %.0f, %.0f from the last at %.0f,%.0f, around walls %.0f; "
+                      "placed at %.0f,%.0f height %.0f, %.0f away; terrain there %.0f, at the detonator %.0f for %.0f", static_cast<int>(n),
+                      next.X, next.Y, next.Z, std::hypot(next.X - from.X, next.Y - from.Y), from.X, from.Y, around == ExpPlan::CableWays::kNone ? -1.f : around,
+                      last.X, last.Y, last.Z, std::hypot(next.X - last.X, next.Y - last.Y),
+                      ctx()->Terrain.GetTerrainHeight(static_cast<int>(last.X), static_cast<int>(last.Y)),
+                      ctx()->Terrain.GetTerrainHeight(static_cast<int>(m_expStart.X), static_cast<int>(m_expStart.Y)), m_expStart.Z);
+        LogExpedition(text);
     }
 
     // The ground at a grid position: 0 wall, 1 an edge that can only be shot over, 2 and up walkable.
@@ -6203,6 +6231,7 @@ private:
             const auto& next = m_expBombs[m_expDone];
             const ExpPoint& last = m_expPlaced.back();
             const auto blast = PlacedBlasts().back();
+            LogSuggested(next, last);
             const bool catchesAll = std::all_of(next.Hits.begin(), next.Hits.end(), [&](size_t row) {
                 return InBlast(blast, m_expNodes[row].X, m_expNodes[row].Y);
             });
