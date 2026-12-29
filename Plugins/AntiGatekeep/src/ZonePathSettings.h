@@ -138,7 +138,7 @@ struct ZonePathSettings : ExpeditionWeights {
     bool  ShowExpGoldFrame       = true;
     bool  ShowExpChestsOnMap     = true;     // the large map
     bool  ShowExpChestsMinimap   = true;
-    bool  ShowExpChestsGround    = true;     // in the game itself
+    bool  ShowExpChestsGround    = false;    // in the game itself
     bool  ShowExpChestTotals     = true;     // in the Expedition window
     bool        ExpWeightsKnown  = false;        // false until weights were saved or taken over once
     ExpeditionProfiles ExpProfiles;
