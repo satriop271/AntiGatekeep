@@ -138,6 +138,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "settings_exp_blast_radius", "Blast radius (grid)" },
     { "settings_exp_charges", "Explosives" },
     { "settings_exp_chest_totals", "Chests caught by the route" },
+    { "settings_exp_chests_ground", "Chest highlights on the ground" },
     { "settings_exp_chests_map", "Chest highlights" },
     { "settings_exp_chests_minimap", "Chest highlights" },
     { "settings_exp_col_chest", "Chest" },

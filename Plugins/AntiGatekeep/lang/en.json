@@ -240,5 +240,6 @@
   "hint_exp_profile": "A profile holds all weights, the chest switches and the priorities. A new one starts as a copy of the current one, and changes go into the profile chosen here.",
   "hint_exp_profile_name": "Profile name",
   "ask_exp_profile_delete": "Delete this profile?",
-  "ask_exp_profile_reset": "Set all weights back to the original ones?"
+  "ask_exp_profile_reset": "Set all weights back to the original ones?",
+  "settings_exp_chests_ground": "Chest highlights on the ground"
 }
