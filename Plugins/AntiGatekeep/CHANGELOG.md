@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+
+**New**
+- Temple planner: when the Architect stands on the road, the plan first closes the paths over the top, from him to your other rooms, and only then says to kill him. That takes away the other tiles he could move to, so he lands on the purple tile more often. The dashed orange tiles show the paths that are missing and their shapes.
+
 ## 2.0.0
 
 **New**
