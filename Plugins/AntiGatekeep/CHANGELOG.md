@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0
+
+**New**
+- Reward priorities for Verisium Remnants: "Expedition" > "Rewards" lists every reward a Remnant can offer, each with a number from 0 to 100. At a Remnant the reward with the highest number is suggested, whatever its price and runes, and the route goes to such Remnants. All start at 0, which changes nothing.
+- The numbers belong to the Expedition profile. The page has a search, groups, prices and a list of the rewards you gave a number.
+- The Expedition window shows your number in a gold mark beside the reward, in the headings and in the lists. A Remnant that offers such a reward is listed and marked on the maps even below the minimum price.
+
 ## 1.9.9
 
 **Changed**

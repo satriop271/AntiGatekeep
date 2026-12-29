@@ -6,6 +6,7 @@
 #include "ExpeditionChests.h"
 #include "ExpeditionPlanner.h"
 #include "ExpeditionProfile.h"
+#include "ExpeditionRewards.h"
 
 #include <algorithm>
 #include <array>
@@ -32,6 +33,8 @@ struct ExpeditionWeights {
     std::array<float, ExpPlan::kRuneCount> ExpRuneWeights     = DefaultRuneWeights();
     std::array<float, ExpPlan::kRuneCount> ExpTransferWeights = DefaultTransferWeights();  // -1 = as the rune weight
     std::map<std::string, float> ExpRelicMods;   // by the game's modifier id; -100 = never blast such a relic
+    ExpRewards::Priorities ExpRewardPriorities;      // the highest one offered at a Remnant is taken
+    bool  ExpRewardsLeadRoute    = true;             // and draws the route there
 
     static std::array<float, ExpPlan::kRuneCount> DefaultRuneWeights() {
         std::array<float, ExpPlan::kRuneCount> w{};
@@ -71,6 +74,15 @@ struct ExpeditionWeights {
             out << (it == ExpRelicMods.begin() ? "" : ", ") << "\"" << it->first << "\": " << it->second;
         }
         out << "},\n";
+        out << "  \"ExpRewardPriorities\": {";
+        bool first = true;
+        for (const auto& [reward, priority] : ExpRewardPriorities) {
+            if (priority <= 0.f || reward.find_first_of("\"\\") != std::string::npos) continue;
+            out << (first ? "" : ", ") << "\"" << reward << "\": " << priority;
+            first = false;
+        }
+        out << "},\n";
+        flag("ExpRewardsLeadRoute", ExpRewardsLeadRoute);
         for (const auto& [key, list] : { std::pair{ "ExpRuneWeights", &ExpRuneWeights },
                                          std::pair{ "ExpTransferWeights", &ExpTransferWeights } }) {
             out << "  \"" << key << "\": [";
@@ -106,6 +118,13 @@ struct ExpeditionWeights {
             flag(key + "Highlight", ExpChestTypes[i].Highlight);
         }
         if (const auto mods = ExpProfile::Value(object, "ExpRelicMods"); !mods.empty()) ExpRelicMods = ExpProfile::Numbers(mods);
+        if (const auto rewards = ExpProfile::Value(object, "ExpRewardPriorities"); !rewards.empty()) {
+            ExpRewardPriorities.clear();
+            for (const auto& [reward, priority] : ExpProfile::Numbers(rewards)) {
+                if (priority > 0.f) ExpRewardPriorities[reward] = (std::min)(priority, 100.f);
+            }
+        }
+        flag("ExpRewardsLeadRoute", ExpRewardsLeadRoute);
         const auto runes = [&](const char* key, std::array<float, ExpPlan::kRuneCount>& list) {
             const std::string text(ExpProfile::Value(object, key));
             if (text.empty() || text[0] != '[') return;

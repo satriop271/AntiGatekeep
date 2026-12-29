@@ -3977,6 +3977,7 @@ private:
         uint64_t Carries = 0;     // its new golden runes
         int      Later = 0;       // Remnants that gain from them
         bool     Expensive = false;
+        float    Priority = 0.f;  // the player's own for this reward, which goes before all else
         bool     OnRoute = false;
         uint64_t Carried = 0;     // what it was worked out from: runes there already, and what follows
         RuneReach Reach;
@@ -4065,7 +4066,7 @@ private:
             const auto stop = stops.find(rs.Device.entityId);
             const bool planned = stop != stops.end();
             if (!lists || (m_s.RuneshapeHideCompleted && rs.Device.completed)) continue;
-            if (rs.BestChaos < minChaos && !rs.Device.isUnique && !planned && !Picked(rs.Device.entityId)) continue;
+            if (rs.BestChaos < minChaos && !rs.Device.isUnique && !planned && !Picked(rs.Device.entityId) && !OffersPriority(rs)) continue;
             rows.push_back({ &rs, planned ? stop->second : RouteStop{} });
         }
         // In the order of the explosives, placed ones first, then the rest by price.
@@ -4245,6 +4246,21 @@ private:
         return reward.propagatingHasRare ? ImVec4(0.82f, 0.45f, 1.00f, 1.f) : ImVec4(1.00f, 0.84f, 0.30f, 1.f);
     }
 
+    // The player's priority of a reward for the list; empty when it has none.
+    std::string PriorityText(const RuneshapeEntry& rs, int row) const {
+        const float priority = RewardPriority(rs, row);
+        return priority > 0.f ? std::to_string(std::lround(priority)) : std::string();
+    }
+
+    // Whether it offers a reward the player gave a priority: such a Remnant is shown whatever its price.
+    bool OffersPriority(const RuneshapeEntry& rs) const {
+        if (m_s.ExpRewardPriorities.empty()) return false;
+        for (size_t i = 0; i < rs.Rewards.size(); ++i) {
+            if (RewardPriority(rs, static_cast<int>(i)) > 0.f) return true;
+        }
+        return false;
+    }
+
     // Its price for the list; empty when it has none or prices are switched off there.
     std::string ListPrice(const PluginSDK::RuneshapeReward& reward, const PluginSDK::PriceRates& rates) const {
         return m_s.RuneListPrice && reward.totalChaos > 0.f ? FormatRuneshapePrice(reward.totalChaos, rates) : std::string();
@@ -4309,6 +4325,11 @@ private:
         RowKind before = none;
         const float numbers = width("#00");
         float promises = 0.f;   // "7+ safe", on maps that promise such a Remnant
+        float headMark = 0.f, marks = 0.f;   // the player's own priority of a reward
+        const auto markWidth = [&](const RuneshapeEntry& rs, int row) {
+            const std::string number = PriorityText(rs, row);
+            return number.empty() ? 0.f : width(number) + font * 0.7f + gap;
+        };
         const float tick = boxes ? line * 1.05f : 0.f;   // the box to pick a Remnant with
         for (RewardGroup& g : groups) {
             const RuneshapeEntry& rs = *g.Rs;
@@ -4316,6 +4337,7 @@ private:
             if (const float w = width(PromiseText(SlotPromiseOf(rs))); w > 0.f) promises = (std::max)(promises, w + gap);
             const int shown = ShownReward(rs);
             if (shown >= 0) {
+                headMark = (std::max)(headMark, markWidth(rs, shown));
                 if (m_s.RuneListRewardName) headName = (std::max)(headName, width(RewardText(rs.Rewards[shown])) + gap);
                 headTotal = (std::max)(headTotal, width(TotalText(rs, shown)));
                 headPrice = (std::max)(headPrice, width(ListPrice(rs.Rewards[shown], rates)));
@@ -4333,6 +4355,7 @@ private:
             const ExpAdvice* advice = AdviceFor(rs);
             for (size_t i = 0; i < rs.Rewards.size(); ++i) {
                 const auto& reward = rs.Rewards[i];
+                marks = (std::max)(marks, markWidth(rs, static_cast<int>(i)));
                 names = (std::max)(names, width(RewardText(reward)));
                 prices = (std::max)(prices, width(ListPrice(reward, rates)));
                 totals = (std::max)(totals, width(TotalText(rs, static_cast<int>(i))));
@@ -4340,8 +4363,8 @@ private:
                                           (std::max)(width("  you picked this"), advice && advice->Reward == static_cast<int>(i) ? width(ReachText(*advice)) : 0.f));
             }
         }
-        const float heading = tick + line * 4.9f + numbers + promises + (std::max)(headNone, headName + headPrice + headTotal + headRunes + headGolden + width(m_expPicksOnly ? "out of reach" : "suggested") + gap * 5.f) + gap;
-        const float content = (std::max)(heading, line * 1.4f + names + prices + totals + runes + gap * 4.f);
+        const float heading = tick + line * 4.9f + numbers + promises + (std::max)(headNone, headMark + headName + headPrice + headTotal + headRunes + headGolden + width(m_expPicksOnly ? "out of reach" : "suggested") + gap * 5.f) + gap;
+        const float content = (std::max)(heading, line * 1.4f + marks + names + prices + totals + runes + gap * 4.f);
         const float room = (std::max)(step * 6.f, ImGui::GetIO().DisplaySize.y - ImGui::GetCursorScreenPos().y - 24.f);
         const bool scrolls = height > room;
         const float bar = scrolls ? ImGui::GetStyle().ScrollbarSize : 0.f;
@@ -4360,6 +4383,12 @@ private:
         const ImVec2 seen0 = ImGui::GetWindowPos(), seen1(seen0.x + content, seen0.y + ImGui::GetWindowHeight());
         const auto text = [&](float x, float y, ImU32 color, const std::string& t) {
             if (!t.empty()) dl->AddText(ImVec2(x, y + (line - font) * 0.5f), color, t.c_str());
+        };
+        const auto mark = [&](float x, float y, const std::string& number, float fade) {
+            if (number.empty()) return;
+            const ImVec2 to(x + width(number) + font * 0.7f, y + line - 2.f);
+            dl->AddRectFilled(ImVec2(x, y + 2.f), to, ImGui::ColorConvertFloat4ToU32(ImVec4(1.00f, 0.80f, 0.24f, fade)), 4.f);
+            text(x + font * 0.35f, y, ImGui::ColorConvertFloat4ToU32(ImVec4(0.12f, 0.09f, 0.02f, fade)), number);
         };
         before = none;
         for (const RewardGroup& g : groups) {
@@ -4428,6 +4457,8 @@ private:
             } else {
                 const auto& reward = rs.Rewards[shown];
                 RowIcon(dl, x, at.y, line, RewardIcon(reward), fade);
+                mark(x, at.y, PriorityText(rs, shown), fade);
+                x += headMark;
                 if (m_s.RuneListRewardName) text(x, at.y, tint(ImVec4(0.95f, 0.95f, 0.98f, 1.f)), RewardText(reward));
                 x += headName;
                 const std::string price = ListPrice(reward, rates);
@@ -4459,8 +4490,10 @@ private:
                 float cx = at.x + line * 0.3f;
                 RowIcon(dl, cx, y, line, RewardIcon(reward), fade);
                 cx = at.x + line * 1.4f + gap * 0.5f;
+                mark(cx, y, PriorityText(rs, static_cast<int>(i)), fade);
+                cx += marks;
                 const bool priced = reward.totalChaos > 0.f;
-                text(cx, y, tint(priced ? ImVec4(0.92f, 0.92f, 0.96f, 1.f) : ImVec4(0.58f, 0.60f, 0.64f, 1.f)), RewardText(reward));
+                text(cx, y, tint(priced || RewardPriority(rs, static_cast<int>(i)) > 0.f ? ImVec4(0.92f, 0.92f, 0.96f, 1.f) : ImVec4(0.58f, 0.60f, 0.64f, 1.f)), RewardText(reward));
                 cx += names + gap;
                 const std::string price = ListPrice(reward, rates);
                 text(cx + prices - width(price), y, tint(ImVec4(0.95f, 0.88f, 0.55f, 1.f)), price);
@@ -4681,7 +4714,7 @@ private:
         const float minChaos = RuneshapeMinChaos(rates);
         for (const auto& rs : m_runeshapes) {
             const bool hovered = rs.Device.entityId == m_hoveredRuneshape;
-            if (!hovered && (rs.Device.completed || (rs.BestChaos < minChaos && !rs.Device.isUnique && SlotPromiseOf(rs) == SlotPromise::None))) continue;
+            if (!hovered && (rs.Device.completed || (rs.BestChaos < minChaos && !rs.Device.isUnique && SlotPromiseOf(rs) == SlotPromise::None && !OffersPriority(rs)))) continue;
             const auto it = m_runeshapePos.find(rs.Device.entityId);
             if (it != m_runeshapePos.end()) out.emplace_back(&rs, it->second);
         }
@@ -4719,7 +4752,7 @@ private:
             const SlotPromise promise = SlotPromiseOf(*rs);
             DrawPromiseRing(dl, ImVec2(sx, sy), r, promise);
 
-            if (!hovered && rs->BestChaos <= 0.f && promise == SlotPromise::None) continue;
+            if (!hovered && rs->BestChaos <= 0.f && promise == SlotPromise::None && !OffersPriority(*rs)) continue;
             std::string text = FormatRuneshapePrice(ShownChaos(*rs), rates);
             if (hovered) text = RuneshapeRowName(*rs) + "  " + text;
             if (promise != SlotPromise::None) text += "  " + PromiseText(promise);
@@ -5517,15 +5550,30 @@ private:
         if (row >= 0 && divineInChaos > 0.f) {
             o.Value += (expensive ? 1.f : 0.5f) * ExpensiveBonus(rs.Rewards[row].totalChaos / divineInChaos);
         }
+        // On the scale of the prices: 100 is worth as much as the dearest reward there can be.
+        if (m_s.ExpRewardsLeadRoute) o.Value += RewardPriority(rs, row) * 20.f;
         return o;
     }
 
-    // The rewards to choose from: those `shown` (empty = all), or the dearest alone when it is
-    // expensive enough to go first.
+    // The priority the player gave to a reward, 0 for none.
+    float RewardPriority(const RuneshapeEntry& rs, int row) const {
+        if (row < 0) return 0.f;
+        return ExpRewards::PriorityOf(m_s.ExpRewardPriorities, rs.Rewards[row].name, rs.Rewards[row].recipeSize);
+    }
+
+    // The rewards to choose from: those `shown` (empty = all). Only those with the highest priority when
+    // any has one, else the dearest alone when it is expensive enough to go first.
     std::vector<int> RewardChoices(const RuneshapeEntry& rs, float divineInChaos, const std::vector<bool>& shown, bool& expensive) const {
         std::vector<int> rows;
         for (size_t i = 0; i < rs.Rewards.size(); ++i) {   // dearest first
             if (shown.empty() || (i < shown.size() && shown[i])) rows.push_back(static_cast<int>(i));
+        }
+        float highest = 0.f;
+        for (const int row : rows) highest = (std::max)(highest, RewardPriority(rs, row));
+        if (highest > 0.f) {
+            std::erase_if(rows, [&](int row) { return RewardPriority(rs, row) < highest; });
+            expensive = false;
+            return rows;
         }
         const float dearest = rows.empty() ? 0.f : rs.Rewards[rows.front()].totalChaos;
         expensive = m_s.ExpPrioritizeExpensive && divineInChaos > 0.f && dearest > 0.f && dearest >= m_s.ExpMinDivPriority * divineInChaos;
@@ -5584,6 +5632,7 @@ private:
             if (gain <= bestGain) continue;
             bestGain = gain;
             best.Reward = row;
+            best.Priority = RewardPriority(rs, row);
             best.Carries = fresh;
         }
         for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
@@ -5847,7 +5896,7 @@ private:
             const auto advice = m_expAdvice.find(rs.Device.entityId);
             if (rs.Device.completed || advice == m_expAdvice.end() || advice->second.Reward < 0) continue;
             std::snprintf(text, sizeof(text), "; %.3f%s%s ", divine > 0.f ? rs.BestChaos / divine : 0.f,
-                          advice->second.Expensive ? " expensive" : "", advice->second.OnRoute ? " on route" : "");
+                          advice->second.Priority > 0.f ? " priority" : advice->second.Expensive ? " expensive" : "", advice->second.OnRoute ? " on route" : "");
             line += text + RuneshapeLabel(rs.Rewards[advice->second.Reward]);
         }
         LogExpedition(line);
@@ -6174,6 +6223,11 @@ private:
         mix(settings, number(relics));
         mix(settings, m_s.ExpPrioritizeExpensive);
         mix(settings, m_s.ExpBiggestLast);
+        for (const auto& [reward, priority] : m_s.ExpRewardPriorities) {
+            mix(settings, std::hash<std::string>{}(reward));
+            mix(settings, number(priority));
+        }
+        mix(settings, m_s.ExpRewardsLeadRoute);
 
         const auto now = std::chrono::steady_clock::now();
         // Seen twice in a row, so that a map modifier missing from one read changes nothing.
@@ -6622,7 +6676,7 @@ private:
     }
 
     // The advice for the list that is open. It stays while the list does, whatever the route does
-    // meanwhile; only another offer changes it.
+    // meanwhile; only another offer or other reward priorities change it.
     const ExpAdvice* HeldAdvice(uint64_t device) {
         const auto rs = std::find_if(m_runeshapes.begin(), m_runeshapes.end(),
                                      [&](const RuneshapeEntry& e) { return e.Device.entityId == device; });
@@ -6631,7 +6685,7 @@ private:
         const auto offer = m_runeshapeOffers.find(device);
         const int version = offer == m_runeshapeOffers.end() ? 0 : offer->second.Version;
         const auto listed = [&](const ExpAdvice& a) { return a.Reward >= 0 && a.Reward < static_cast<int>(rs->Rewards.size()); };
-        if (m_expHeldDevice == device && m_expHeldVersion == version) {
+        if (m_expHeldDevice == device && m_expHeldVersion == version && m_expHeldPriorities == m_s.ExpRewardPriorities) {
             // Prices move, and the rows with them.
             for (size_t i = 0; i < rs->Rewards.size(); ++i) {
                 if (RuneshapeLabel(rs->Rewards[i]) == m_expHeldLabel && rs->Rewards[i].propagatingRunes == m_expHeldRunes) {
@@ -6642,6 +6696,7 @@ private:
         }
         if (fresh == m_expAdvice.end() || !listed(fresh->second)) return nullptr;
         m_expHeldVersion = version;
+        m_expHeldPriorities = m_s.ExpRewardPriorities;
         HoldAdvice(*rs, fresh->second);
         return &m_expHeld;
     }
@@ -6920,6 +6975,7 @@ private:
 
     // Why the reward is suggested, in a line or two.
     std::string AdviceReason(const ExpAdvice& advice) const {
+        if (advice.Priority > 0.f) return (advice.OnRoute ? "Your priority " : "Not on the route: your priority ") + std::to_string(std::lround(advice.Priority));
         if (!advice.OnRoute) return "Not on the route: best runes and price here";
         if (advice.Expensive) return "Expensive reward first";
         if (!advice.Carries || advice.Later == 0) return "No rune to carry on that is new there: best runes and price here";
@@ -6960,7 +7016,7 @@ private:
             lines.push_back("Not in this list: " + advice->Missing);
         } else if (rs->Rewards.front().totalChaos > reward.totalChaos) {
             lines.push_back("Highest price: " + priced(rs->Rewards.front()));
-            if (m_s.ExpPrioritizeExpensive && !advice->Expensive) {
+            if (m_s.ExpPrioritizeExpensive && !advice->Expensive && advice->Priority <= 0.f) {
                 lines.push_back("goes first from " + FormatRuneshapePrice(m_s.ExpMinDivPriority * rates.divineInChaos, rates));
             }
         }
@@ -7286,6 +7342,10 @@ private:
         }
         if (ImGui::BeginTabItem(I18n::TrId("settings_exp_target_weights"))) {
             DrawExpeditionTargetWeights();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(I18n::TrId("settings_exp_rewards"))) {
+            DrawExpeditionRewards();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem(I18n::TrId("settings_exp_rune_weights"))) {
@@ -7693,6 +7753,128 @@ private:
         ImGui::EndTable();
     }
 
+    // The priority of every reward: those with one first, then all by group, or those a search finds.
+    void DrawExpeditionRewards() {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, Ui::kMuted);
+        ImGui::TextWrapped("%s", I18n::Tr("hint_exp_rewards"));
+        ImGui::PopStyleColor();
+        Ui::Switch(I18n::TrId("settings_exp_rewards_route"), &m_s.ExpRewardsLeadRoute);
+        Ui::Hint(I18n::Tr("hint_exp_rewards_route"));
+
+        ExpRewards::Priorities& set = m_s.ExpRewardPriorities;
+        if (!ImGui::IsAnyItemActive()) {   // no row moves away under a slider
+            m_expRewardOrder.assign(set.begin(), set.end());
+            std::stable_sort(m_expRewardOrder.begin(), m_expRewardOrder.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        }
+        // What a Remnant here offers and the list does not know.
+        for (const auto& rs : m_runeshapes) {
+            for (const auto& reward : rs.Rewards) {
+                const std::string key = ExpRewards::KeyOf(reward.name, reward.recipeSize);
+                if (!ExpRewards::ByKey().count(key)) m_expRewardsNew.try_emplace(key, ExpRewards::Reward{ reward.name, key });
+            }
+        }
+        const auto counted = [](const char* name, size_t count) { return std::string(name) + " (" + std::to_string(count) + ")"; };
+
+        m_rewardPricesLeft = 4;
+        if (!m_expRewardOrder.empty()) {
+            Ui::Section(counted(I18n::Tr("sec_exp_rewards_mine"), set.size()).c_str());
+            std::vector<ExpRewards::Reward> mine;
+            for (const auto& [key, priority] : m_expRewardOrder) {
+                const auto known = ExpRewards::ByKey().find(key);
+                const auto fresh = m_expRewardsNew.find(key);
+                mine.push_back(known != ExpRewards::ByKey().end() ? *known->second
+                               : fresh != m_expRewardsNew.end()   ? fresh->second : ExpRewards::Reward{ key, key });
+            }
+            DrawRewardRows("##exp_rewards_mine", mine, true);
+        }
+
+        std::vector<ExpRewards::Group> groups = ExpRewards::All();
+        if (!m_expRewardsNew.empty()) {
+            groups.push_back({ "exp_reward_new", {} });
+            for (const auto& [key, reward] : m_expRewardsNew) groups.back().Rewards.push_back(reward);
+        }
+        size_t all = 0;
+        for (const auto& group : groups) all += group.Rewards.size();
+        Ui::Section(counted(I18n::Tr("sec_exp_rewards_all"), all).c_str());
+        ImGui::SetNextItemWidth(-1.f);
+        ImGui::InputTextWithHint("##exp_reward_search", I18n::Tr("hint_exp_rewards_search"), m_expRewardSearch, sizeof(m_expRewardSearch));
+        const std::string wanted = AsciiLower(std::string(m_expRewardSearch));
+        for (size_t i = 0; i < groups.size(); ++i) {
+            auto& rewards = groups[i].Rewards;
+            if (!wanted.empty()) {
+                std::erase_if(rewards, [&](const ExpRewards::Reward& r) { return AsciiLower(r.Name).find(wanted) == std::string::npos; });
+                if (rewards.empty()) continue;
+                ImGui::SetNextItemOpen(true);
+            }
+            // Under another id while searching, so that the groups are as before when it is cleared.
+            const std::string label = counted(I18n::Tr(groups[i].NameKey), rewards.size()) + (wanted.empty() ? "###exp_rewards_" : "###exp_rewards_found_") + std::to_string(i);
+            if (ImGui::CollapsingHeader(label.c_str())) DrawRewardRows(("##rows_" + std::to_string(i)).c_str(), rewards, false);
+        }
+    }
+
+    // A row for each reward: its picture, name, price and priority, and a button to clear that if `clear`.
+    void DrawRewardRows(const char* id, const std::vector<ExpRewards::Reward>& rewards, bool clear) {
+        if (!ImGui::BeginTable(id, clear ? 5 : 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) return;
+        ImGui::TableSetupColumn("##icon");
+        ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch, 1.1f);
+        ImGui::TableSetupColumn("##price", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.f);
+        ImGui::TableSetupColumn("##priority", ImGuiTableColumnFlags_WidthStretch, 1.f);
+        if (clear) ImGui::TableSetupColumn("##clear");
+        const PluginSDK::PriceRates rates = ctx()->Prices.GetRates();
+        const float size = ImGui::GetFrameHeight();
+        for (const ExpRewards::Reward& reward : rewards) {
+            ImGui::PushID(reward.Key.c_str());
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const ImVec2 at = ImGui::GetCursorScreenPos(), end(at.x + size, at.y + size);
+            const RewardPrice* price = ImGui::IsRectVisible(at, end) ? PriceOf(reward) : nullptr;
+            if (auto* icon = price ? Icon(price->IconPath) : nullptr) {
+                ImGui::GetWindowDrawList()->AddImage(IconId(icon), at, end, ImVec2(0.f, 0.f), ImVec2(1.f, 1.f), ImGui::GetColorU32(IM_COL32_WHITE));
+            }
+            ImGui::Dummy(ImVec2(size, size));
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(reward.Name.c_str());
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("%s", price ? FormatRuneshapePrice(price->Chaos, rates).c_str() : "-");
+            ImGui::TableNextColumn();
+            const auto had = m_s.ExpRewardPriorities.find(reward.Key);
+            float priority = had == m_s.ExpRewardPriorities.end() ? 0.f : had->second;
+            ImGui::SetNextItemWidth(-1.f);
+            bool changed = Ui::Bar("##priority", &priority, 0.f, 100.f, priority > 0.f ? "%.0f" : I18n::Tr("exp_reward_none"));
+            if (clear) {
+                ImGui::TableNextColumn();
+                if (ImGui::Button("x")) { priority = 0.f; changed = true; }
+                Ui::Hint(I18n::Tr("hint_exp_rewards_clear"));
+            }
+            priority = std::clamp(std::round(priority), 0.f, 100.f);
+            if (changed && priority > 0.f) m_s.ExpRewardPriorities[reward.Key] = priority;
+            else if (changed) m_s.ExpRewardPriorities.erase(reward.Key);
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+
+    struct RewardPrice {
+        std::string IconPath;
+        float       Chaos = 0.f;
+        std::chrono::steady_clock::time_point AskAt{};
+    };
+
+    // Asked again every minute, and only a few in one frame.
+    const RewardPrice* PriceOf(const ExpRewards::Reward& reward) {
+        const auto now = std::chrono::steady_clock::now();
+        RewardPrice& kept = m_rewardPrices[reward.Key];
+        if (now >= kept.AskAt && m_rewardPricesLeft > 0) {
+            --m_rewardPricesLeft;
+            const auto price = ctx()->Prices.LookupPrice(reward.Name);
+            kept = { price.iconPath, price.found ? price.chaos : 0.f, now + std::chrono::minutes(1) };
+        }
+        return &kept;
+    }
+
     void DrawExpeditionRelicWeights() {
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text, Ui::kMuted);
@@ -7892,6 +8074,11 @@ private:
     std::pair<uint64_t, std::chrono::steady_clock::time_point> m_pickCheck{};
     bool                                  m_pickButtonWasDown = false;
     std::unordered_map<std::string, IconPath> m_rewardIconPaths;
+    std::unordered_map<std::string, RewardPrice> m_rewardPrices;       // for the settings page
+    int                                   m_rewardPricesLeft = 0;      // to ask for in this frame
+    std::vector<std::pair<std::string, float>> m_expRewardOrder;       // rewards with a priority, highest first
+    std::map<std::string, ExpRewards::Reward> m_expRewardsNew;         // offered in the game, missing in the list
+    char                                  m_expRewardSearch[48] = {};
     std::unordered_map<std::string, IconSlot> m_icons;
     int                                   m_iconFrame = -1;
     std::chrono::steady_clock::time_point m_lastRuneshapeScan{};
@@ -7992,6 +8179,7 @@ private:
     std::unordered_map<uint64_t, NamedTexts> m_listNamed;              // by Remnant
     bool                                  m_expListLogged = false;
     int                                   m_expHeldVersion = 0;
+    ExpRewards::Priorities                m_expHeldPriorities;
     std::string                           m_expHeldLabel;
     std::string                           m_expHeldRunes;
     bool                                  m_expRerolled = false;
@@ -8085,6 +8273,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "1.9.9",
+    "2.0.0",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
