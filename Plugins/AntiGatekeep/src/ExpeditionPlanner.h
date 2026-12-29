@@ -68,7 +68,8 @@ inline uint64_t RuneMask(std::string_view names) {
     return mask;
 }
 
-enum class Kind { Monster, Elite, Chest, Strongbox, Logbook, Relic, Henge, Remnant, Explodes, Other };
+// A Sentry follows the player once unearthed and gives the monsters around runic modifiers.
+enum class Kind { Monster, Elite, Chest, Strongbox, Logbook, Relic, Henge, Remnant, Explodes, Other, Sentry };
 
 // One of the rewards a Remnant offers, and what taking it brings.
 struct Option {
@@ -685,12 +686,15 @@ private:
     }
 
     // What an explosive with these hits adds after the route of `s`, as weighed. Runes that start in this
-    // blast count only for later ones.
-    float Gain(const State& s, const std::vector<uint16_t>& hits, size_t choice, uint64_t* runes) const {
+    // blast count only for later ones. A Sentry is worth up to twice its value, the more explosives
+    // (`stepsLeft`) come after it.
+    float Gain(const State& s, const std::vector<uint16_t>& hits, size_t choice, int stepsLeft, uint64_t* runes) const {
+        const float ahead = static_cast<float>(stepsLeft) / static_cast<float>((std::max)(1, m_in.Charges + static_cast<int>(m_in.Placed.size())));
         float gain = 0.f;
         for (const uint16_t i : hits) {
             if (s.Hit[i]) continue;
             gain += m_worth[choice][i].Gain;
+            if (m_in.Nodes[i].Type == Kind::Sentry) gain += m_in.Nodes[i].Value * ahead;
             if (static_cast<int>(i) == m_in.Last) gain += kLastBonus;
             if (m_goals[i] && HengesOpen(s)) gain += m_picks ? kPick : kHengeSlot;
             if (m_picks && !m_goals[i] && m_in.Nodes[i].Type == Kind::Remnant) gain += m_in.Nodes[i].Must ? kPick : -kUnpicked;
@@ -734,7 +738,7 @@ private:
             const float d2 = dx * dx + dy * dy;
             if (d2 > place * place || d2 < 1.f) continue;
             if (!links && m_in.CanLink && !m_in.CanLink(s.X, s.Y, p.X, p.Y)) continue;
-            const float gain = Gain(s, m_points[i].Hits, 0, nullptr);
+            const float gain = Gain(s, m_points[i].Hits, 0, stepsLeft, nullptr);
             // An empty step is only worth a long way.
             if (gain <= 0.f && !henges && d2 < place * place * 0.36f) continue;
             m_moves.push_back({ gain, static_cast<int>(i) });
@@ -760,7 +764,7 @@ private:
             uint64_t runes[kChoices];
             for (size_t choice = 0; choice < kChoices; ++choice) {
                 runes[choice] = s.Runes;
-                scores[choice] = s.Score + Gain(s, p.Hits, choice, &runes[choice]);
+                scores[choice] = s.Score + Gain(s, p.Hits, choice, stepsLeft, &runes[choice]);
                 // Not worth a route of its own when another choice gives as much of both.
                 bool same = false;
                 for (size_t c = 0; c < choice; ++c) same = same || (scores[c] >= scores[choice] && (runes[c] | runes[choice]) == runes[c]);
@@ -858,7 +862,7 @@ private:
             b.HitsDerrick = b.Radius > m_in.BlastRadius;
             uint64_t runes = s.Runes;
             Weigh(s, CarriedWeight(s.Runes), static_cast<size_t>(link.Choice));
-            b.Gain = Gain(s, hits, static_cast<size_t>(link.Choice), &runes);
+            b.Gain = Gain(s, hits, static_cast<size_t>(link.Choice), m_in.Charges - static_cast<int>(m_result.Bombs.size()) - 1, &runes);
             b.NewRunes = runes & ~s.Runes;
             float nearest = 1e9f;
             for (const uint16_t i : hits) {

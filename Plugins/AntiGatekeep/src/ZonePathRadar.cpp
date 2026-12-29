@@ -5039,6 +5039,25 @@ private:
         return name;
     }
 
+    // Whether no blast has reached a Verisium Sentry yet. The first time it is seen, what the game holds
+    // about it goes into the log: whether its rune can be read there is not known yet.
+    bool SentryIsBuried(const PluginSDK::Entity& e, bool first) const {
+        const auto states = ReadNamedStates(e);
+        const bool buried = std::none_of(states.begin(), states.end(), [](const auto& s) { return s.first == "activated" && s.second >= 1; });
+        if (!first || !buried) return buried;
+        std::string line = "sentry: id=" + std::to_string(e.Id) + " at " + std::to_string(static_cast<int>(e.GridPositionX)) + "," +
+                           std::to_string(static_cast<int>(e.GridPositionY)) + ", " + AsciiLower(e.Path) + ", icon " + MinimapIconName(e) + ", states";
+        for (const auto& [name, value] : states) line += " " + name + "=" + std::to_string(value);
+        line += ", stats";
+        if (e.Components.HasStats()) {
+            for (const auto& st : ctx()->Components.EnumerateStats(e.Components.Stats)) line += " " + std::to_string(st.Key) + "=" + std::to_string(st.Value);
+        }
+        line += ", mods";
+        for (const auto& id : ReadModAndBuffIds(e)) line += " " + id;
+        LogExpedition(line);
+        return true;
+    }
+
     static constexpr int kChestIconTries = 5;
 
     // The type of a chest, and one line in the log for each kind of icon and model in the area.
@@ -5089,7 +5108,9 @@ private:
                 if (!e.IsValid) continue;
                 const bool marker = e.EntityType == PluginSDK::EntityType::ExpeditionMarker ||
                                     e.EntityType == PluginSDK::EntityType::ExpeditionRemnant;
-                if (!marker && e.Path.find(L"xpedition") == std::wstring::npos) continue;
+                // A buried Verisium Sentry is the one thing without "Expedition" in its path.
+                const bool sentry = e.Path.find(L"MiscellaneousObjects/Sentinel/") != std::wstring::npos;
+                if (!marker && !sentry && e.Path.find(L"xpedition") == std::wstring::npos) continue;
                 const std::string path = AsciiLower(e.Path);
                 auto has = [&](const char* word) { return path.find(word) != std::string::npos; };
                 if (has("expeditiondetonator")) {
@@ -5125,7 +5146,11 @@ private:
                     const auto animated = ctx()->Components.ReadAnimated(e.Components.Animated);
                     if (animated.Valid) model = AsciiLower(animated.Path);
                 };
-                if (ExpPlan::Node own; SetOwnBlast(own, path)) {
+                if (sentry) {
+                    if (!SentryIsBuried(e, known == m_expMarks.end())) continue;
+                    kind = ExpPlan::Kind::Sentry;
+                    model = path;
+                } else if (ExpPlan::Node own; SetOwnBlast(own, path)) {
                     kind = ExpPlan::Kind::Explodes;
                     model = path;
                     if (known == m_expMarks.end()) {
@@ -6006,6 +6031,7 @@ private:
                 case ExpPlan::Kind::Henge:     n.Value = 100.f; break;   // the planner puts them first by itself
                 case ExpPlan::Kind::Explodes:  n.Value = 1.f; SetOwnBlast(n, mark.Model); break;   // worth what it does
                 case ExpPlan::Kind::Other:     n.Value = ExpTargetValue(m_s.ExpWeightOther); break;
+                case ExpPlan::Kind::Sentry:    n.Value = ExpTargetValue(m_s.ExpWeightSentry); break;
                 case ExpPlan::Kind::Elite:     n.Value = ExpTargetValue(m_s.ExpWeightElite); n.Receives = 0.2f; break;
                 default:                       n.Value = ExpTargetValue(m_s.ExpWeightMonster); n.Receives = 0.1f; break;
             }
@@ -6087,7 +6113,7 @@ private:
         for (const float w : m_s.ExpRuneWeights) mix(settings, number(w));
         for (const float w : { m_s.ExpWeightRemnant,
                                m_s.ExpWeightLogbook, m_s.ExpWeightStrongbox, m_s.ExpWeightElite, m_s.ExpWeightMonster,
-                               m_s.ExpWeightRelic, m_s.ExpWeightOther, m_s.ExpTargetRadius, m_s.ExpMinDivPriority * 10.f,
+                               m_s.ExpWeightRelic, m_s.ExpWeightOther, m_s.ExpWeightSentry, m_s.ExpTargetRadius, m_s.ExpMinDivPriority * 10.f,
                                m_s.ExpPlaceRange * 8.f, m_s.ExpBlastSize * 8.f, m_s.ExpMapPlaceRange * 8.f, m_s.ExpMapBlastSize * 8.f, static_cast<float>(m_s.ExpCharges),
                                static_cast<float>(m_s.ExpGrandCharges) }) {
             mix(settings, number(w));
@@ -7585,6 +7611,8 @@ private:
         ImGui::TextDisabled("%s", I18n::Tr("hint_exp_targets"));
         const auto weight = [](const char* label, float* value) { Ui::Slider(label, value, 0.f, 100.f, "%.0f"); };
         weight(I18n::TrId("settings_exp_w_remnant"),   &m_s.ExpWeightRemnant);
+        weight(I18n::TrId("settings_exp_w_sentry"),    &m_s.ExpWeightSentry);
+        Ui::Hint(I18n::Tr("hint_exp_w_sentry"));
         weight(I18n::TrId("settings_exp_w_logbook"),   &m_s.ExpWeightLogbook);
         weight(I18n::TrId("settings_exp_w_strongbox"), &m_s.ExpWeightStrongbox);
         weight(I18n::TrId("settings_exp_w_elite"),     &m_s.ExpWeightElite);
@@ -7855,7 +7883,7 @@ private:
             for (const auto& e : ctx()->Game.GetSnapshot(type).Entities) {
                 const std::string path = AsciiLower(e.Path);
                 if (path.find("expeditiondetonator") == std::string::npos && path.find("expeditionexplosive") == std::string::npos &&
-                    path.find("expeditionplacement") == std::string::npos && path.find("expeditionrelic") == std::string::npos &&
+                    path.find("/sentinel/") == std::string::npos && path.find("expeditionplacement") == std::string::npos && path.find("expeditionrelic") == std::string::npos &&
                     path.find("henge") == std::string::npos && path.find("expedition2encounter") == std::string::npos) continue;
                 out << "object " << path << " id=" << e.Id << " grid=(" << e.GridPositionX << "," << e.GridPositionY << ") states:";
                 for (const auto& [name, value] : ReadNamedStates(e)) out << " " << name << "=" << value;
@@ -8139,6 +8167,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "2.0.0",
+    "2.0.2",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
