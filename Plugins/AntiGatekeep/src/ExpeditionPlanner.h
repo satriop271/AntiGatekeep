@@ -981,6 +981,59 @@ bool ForgetTakenBack(Known& known, const Ids& listed, const Ids& before, float p
     return any;
 }
 
+// "Explosives left" goes up when one is taken back, also while the total is unknown and wherever it was.
+class TakenBackWatch {
+public:
+    void Reset() { *this = {}; }
+    // `newest`: id of the explosive placed last, 0 for none. True once the number has stood above the
+    // lowest one seen since then, for two looks.
+    bool Observe(int left, uint32_t newest) {
+        if (newest != m_newest) {
+            m_newest = newest;
+            m_low = left;
+            m_up = false;
+            return false;
+        }
+        if (left <= m_low) {
+            m_low = left;
+            m_up = false;
+            return false;
+        }
+        const bool again = m_up;
+        m_up = true;
+        return again && newest != 0;
+    }
+
+private:
+    uint32_t m_newest = 0;
+    int      m_low = 0;
+    bool     m_up = false;
+};
+
+// Which of `placed`, in order, was taken back although a later one is there: one the game does not list,
+// so not one in `listed`. -1 when nothing tells. For certain it is one that has been missing beside the
+// player for some scans (`missing`, by id), or one that the next was placed too far from: that one hangs
+// on one before (or on `start`, the detonator). When the game counts one less than there are (`fewer`), it is the last one missing.
+template <class Point, class Ids, class Scans>
+int ReplacedOne(const std::vector<Point>& placed, const Point& start, const Ids& listed, const Scans& missing, float longest, bool fewer) {
+    const int count = static_cast<int>(placed.size());
+    for (int i = 0; i + 1 < count; ++i) {
+        const Point& p = placed[i];
+        if (listed.count(p.Id)) continue;
+        const auto scans = missing.find(p.Id);
+        if (scans != missing.end() && scans->second >= 4) return i;
+        const auto reaches = [&](const Point& from) {
+            return std::hypot(placed[i + 1].X - from.X, placed[i + 1].Y - from.Y) <= longest;
+        };
+        if (!reaches(p) && (reaches(start) || std::any_of(placed.begin(), placed.begin() + i, reaches))) return i;
+    }
+    if (!fewer) return -1;
+    for (int i = count - 1; i >= 0; --i) {
+        if (!listed.count(placed[i].Id)) return i;
+    }
+    return count - 1;
+}
+
 // The game's own "explosives left" number, set against the explosives seen on the ground. It gives
 // the total, and tells an explosive taken back from one that is only out of sight.
 class ChargeCounter {

@@ -5000,6 +5000,9 @@ private:
         m_expPlaced.clear();
         m_expPlacedKnown.clear();
         m_expPlacedSeen.clear();
+        m_expMissing.clear();
+        m_expChain.clear();
+        m_expLongest = 0.f;
         m_expSpent.clear();
         ForgetExplosivesLeft();
         m_expPlacedBefore.clear();
@@ -5243,6 +5246,11 @@ private:
             goneNear = ExpPlan::ForgetTakenBack(m_expPlacedKnown, placedSeen, m_expPlacedSeen, player.GridPositionX,
                                                 player.GridPositionY, still);
             m_expPlacedSeen = placedSeen;
+            // Listed again, or too far away to be listed: not missing.
+            for (const auto& [id, p] : m_expPlacedKnown) {
+                if (placedSeen.count(id) || away(p) >= 80.f) m_expMissing.erase(id);
+                else ++m_expMissing[id];
+            }
             m_expPlayerX = player.GridPositionX;
             m_expPlayerY = player.GridPositionY;
         }
@@ -5252,16 +5260,25 @@ private:
             if (!m_expUndone.count(id)) placed.push_back(p);
         }
         std::sort(placed.begin(), placed.end(), [](const ExpPoint& a, const ExpPoint& b) { return a.Id < b.Id; });
+        const float longest = m_expLongest > 0.f ? m_expLongest * 1.05f : 1e9f;
+        const auto takeOut = [&](int i) {
+            const ExpPoint& p = placed[static_cast<size_t>(i)];
+            LogExpedition("taken back: explosive " + std::to_string(i + 1) + " of " + std::to_string(placed.size()) + " at " +
+                          std::to_string(std::lround(p.X)) + "," + std::to_string(std::lround(p.Y)));
+            m_expUndone.insert(p.Id);
+            if (!placedSeen.count(p.Id)) m_expPlacedKnown.erase(p.Id);
+            placed.erase(placed.begin() + i);
+        };
         // The game takes back the explosive placed last.
         if (const int left = ReadExplosivesLeft(static_cast<int>(placed.size())); left >= 0) {
+            if (m_expTakenBack.Observe(left, placed.empty() ? 0 : placed.back().Id)) takeOut(static_cast<int>(placed.size()) - 1);
             const int there = m_expCounter.Observe(left, static_cast<int>(placed.size()), m_expEstimate);
             if (there >= 0) {
-                while (static_cast<int>(placed.size()) > there) {
-                    m_expUndone.insert(placed.back().Id);
-                    placed.pop_back();
-                }
+                while (static_cast<int>(placed.size()) > there) takeOut(ExpPlan::ReplacedOne(placed, m_expStart, placedSeen, m_expMissing, longest, true));
             }
         }
+        // One taken back while another was placed right after it. When they go off, their targets go first.
+        for (int i = 0; (i = ExpPlan::ReplacedOne(placed, m_expStart, placedSeen, m_expMissing, longest, false)) >= 0;) takeOut(i);
         // They went off if a target they had caught is gone too, else it was an undo.
         if (goneNear || placed.size() < m_expPlacedBefore.size()) {
             const bool wentOff = std::any_of(m_expMarksBefore.begin(), m_expMarksBefore.end(), [&](const auto& mark) {
@@ -5275,6 +5292,7 @@ private:
                 m_expSpent.insert(m_expSpent.end(), m_expPlacedBefore.begin(), m_expPlacedBefore.end());
                 for (const auto& [id, p] : m_expPlacedKnown) m_expSpent.push_back(p);
                 m_expPlacedKnown.clear();   // the rest of the chain goes with them
+                m_expMissing.clear();
                 ForgetExplosivesLeft();
                 placed.clear();
             }
@@ -5299,6 +5317,7 @@ private:
 
     void ForgetExplosivesLeft() {
         m_expCounter.Reset();
+        m_expTakenBack.Reset();
         m_expCounterAt = 0;
         m_expCounterTries = 0;
         m_expUndone.clear();
@@ -5985,6 +6004,7 @@ private:
         m_expSettled = m_expSettled || !m_expPlaced.empty() || nearest < 100.f || m_expFrameDevice != 0;
         const bool grand = m_areaId.find("Expedition") != std::string::npos;
         ComputeExpeditionLimits(grand);
+        m_expLongest = (std::max)(m_expLongest, m_expEffPlaceDist);   // a modifier can be missing from one read
 
         ExpPlan::Input in;
         in.StartX      = m_expStart.X;
@@ -6109,8 +6129,14 @@ private:
         const bool elsewhere = m_expStart.Id != before;
         const size_t placed = m_expPlaced.size();
         const size_t expected = m_expPlacedAtPlan + m_expDone;
-        change.OffRoute = elsewhere || placed != expected;
-        if (!elsewhere && placed == expected + 1 && m_expDone < m_expBombs.size()) {
+        std::vector<uint32_t> chain;
+        for (const ExpPoint& p : m_expPlaced) chain.push_back(p.Id);
+        // Only at its end may the chain differ from that of the last look: else one in it was replaced.
+        const size_t shared = (std::min)(chain.size(), m_expChain.size());
+        const bool replaced = !std::equal(chain.begin(), chain.begin() + static_cast<std::ptrdiff_t>(shared), m_expChain.begin());
+        m_expChain = std::move(chain);
+        change.OffRoute = elsewhere || replaced || placed != expected;
+        if (!elsewhere && !replaced && placed == expected + 1 && m_expDone < m_expBombs.size()) {
             const auto& next = m_expBombs[m_expDone];
             const ExpPoint& last = m_expPlaced.back();
             const auto blast = PlacedBlasts().back();
@@ -6125,7 +6151,7 @@ private:
             }
         }
         // One taken back: the route steps back with it.
-        if (!elsewhere && m_expDone > 0 && placed + 1 == expected) {
+        if (!elsewhere && !replaced && m_expDone > 0 && placed + 1 == expected) {
             --m_expDone;
             change.OffRoute = false;
         }
@@ -6213,7 +6239,7 @@ private:
         const auto count = [&](const char* what) {
             return std::string(what) + " (" + std::to_string(expected) + " to " + std::to_string(placed) + " explosives)";
         };
-        NoteReplan(m_expReplanNow ? m_expReplanWhy : elsewhere ? "another detonator" : change.OffRoute && placed < expected ? count("taken back")
+        NoteReplan(m_expReplanNow ? m_expReplanWhy : elsewhere ? "another detonator" : replaced ? count("replaced") : change.OffRoute && placed < expected ? count("taken back")
                    : change.OffRoute ? count("placed off the route") : change.Settings ? "settings" : change.Rerolled ? "reroll, only if better"
                    : change.JustPlaced ? "new targets, after an explosive" : change.HasRoute ? "new targets, only if better" : "no route yet");
         m_expReplanNow = false;
@@ -8104,6 +8130,10 @@ private:
     std::unordered_map<uint32_t, ExpPoint> m_expPlacedKnown;           // also those too far away to be listed
     std::vector<ExpPoint>                 m_expSpent;                  // went off in this area
     std::unordered_set<uint32_t>          m_expPlacedSeen;             // listed in the scan before
+    ExpPlan::TakenBackWatch               m_expTakenBack;
+    std::unordered_map<uint32_t, int>     m_expMissing;                // scans they were not listed in, though near
+    float                                 m_expLongest = 0.f;          // the largest placement distance in this area
+    std::vector<uint32_t>                 m_expChain;                  // those the route was last set against
     std::unordered_set<uint32_t>          m_expUndone;                 // taken back, though maybe still listed
     ExpPlan::ChargeCounter                m_expCounter;
     uintptr_t                             m_expCounterAt = 0;          // the control that shows the number
