@@ -1010,16 +1010,23 @@ private:
     bool     m_up = false;
 };
 
+// `together`: the highest id each was ever listed beside. One that was there with the next explosive was not
+// taken back before that was placed: when it is gone, the chain is going off.
 // Which of `placed`, in order, was taken back although a later one is there: one the game does not list,
 // so not one in `listed`. -1 when nothing tells. For certain it is one that has been missing beside the
 // player for some scans (`missing`, by id), or one that the next was placed too far from: that one hangs
 // on one before (or on `start`, the detonator). When the game counts one less than there are (`fewer`), it is the last one missing.
 template <class Point, class Ids, class Scans>
-int ReplacedOne(const std::vector<Point>& placed, const Point& start, const Ids& listed, const Scans& missing, float longest, bool fewer) {
+int ReplacedOne(const std::vector<Point>& placed, const Point& start, const Ids& listed, const Scans& missing,
+                const std::unordered_map<uint32_t, uint32_t>& together, float longest, bool fewer) {
     const int count = static_cast<int>(placed.size());
+    const auto went = [&](int i) {   // off, not back
+        const auto it = together.find(placed[i].Id);
+        return i + 1 < count && it != together.end() && it->second >= placed[i + 1].Id;
+    };
     for (int i = 0; i + 1 < count; ++i) {
         const Point& p = placed[i];
-        if (listed.count(p.Id)) continue;
+        if (listed.count(p.Id) || went(i)) continue;
         const auto scans = missing.find(p.Id);
         if (scans != missing.end() && scans->second >= 4) return i;
         const auto reaches = [&](const Point& from) {
@@ -1029,7 +1036,7 @@ int ReplacedOne(const std::vector<Point>& placed, const Point& start, const Ids&
     }
     if (!fewer) return -1;
     for (int i = count - 1; i >= 0; --i) {
-        if (!listed.count(placed[i].Id)) return i;
+        if (!listed.count(placed[i].Id) && !went(i)) return i;
     }
     return count - 1;
 }

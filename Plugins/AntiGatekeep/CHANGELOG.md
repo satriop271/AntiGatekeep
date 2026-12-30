@@ -7,6 +7,7 @@
 - The Expedition planner counts buried Verisium Sentries as a target. A Sentry gives the monsters around you runic modifiers from the moment it is unearthed, so it counts for more the earlier it goes off.
 
 **Fixed**
+- The gold border is right after a reroll: its place is read from the game again. When a combination has the same rune twice, only the one in the gold border gets it.
 - A Remnant rerolled with Liquid Verisium shows the reward the reroll gave it, in the list and on the maps, instead of the one that would be suggested among those possible. Should it not be readable, the list says so. An earlier click on another reward no longer counts after a reroll.
 - The suggested reward no longer points at another line for a moment when the rewards or their prices change.
 - An explosive that was taken back while the next one was placed right after it, or from far away, no longer counts: not for the Runic Henges on the Moor of Fallen Skies, nor for the explosives left and the route.
