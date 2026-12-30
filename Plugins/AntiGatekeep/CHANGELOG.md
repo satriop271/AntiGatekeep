@@ -7,6 +7,7 @@
 - The Expedition planner counts buried Verisium Sentries as a target. A Sentry gives the monsters around you runic modifiers from the moment it is unearthed, so it counts for more the earlier it goes off.
 
 **Fixed**
+- An explosive that was taken back while the next one was placed right after it, or from far away, no longer counts: not for the Runic Henges on the Moor of Fallen Skies, nor for the explosives left and the route.
 - The ring for the next explosive stands on the ground where it is meant. On uneven ground it could show a spot beside it.
 
 ## 2.0.1
