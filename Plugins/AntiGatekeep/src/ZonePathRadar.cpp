@@ -5630,7 +5630,15 @@ private:
         // The game takes back the explosive placed last.
         if (const int left = ReadExplosivesLeft(static_cast<int>(placed.size())); left >= 0) {
             if (m_expTakenBack.Observe(left, placed.empty() ? 0 : placed.back().Id)) takeOut(static_cast<int>(placed.size()) - 1);
+            const bool trusted = m_expCounter.Trusted();
             const int there = m_expCounter.Observe(left, static_cast<int>(placed.size()), m_expEstimate);
+            if (!trusted && m_expCounter.Trusted()) {
+                LogExpedition("explosives by the game: " + std::to_string(m_expCounter.Total()) + ", by the map: " + std::to_string(m_expEstimate));
+                if (m_expCounter.Total() != m_expEstimate) {
+                    m_expReplanNow = true;
+                    m_expReplanWhy = "the game's number of explosives";
+                }
+            }
             if (there >= 0) {
                 while (static_cast<int>(placed.size()) > there) takeOut(ExpPlan::ReplacedOne(placed, m_expStart, placedSeen, m_expMissing, m_expTogether, longest, true));
             }
@@ -5676,7 +5684,6 @@ private:
     void ForgetExplosivesLeft() {
         m_expCounter.Reset();
         m_expTakenBack.Reset();
-        m_expCounterAt = 0;
         m_expCounterTries = 0;
         m_expUndone.clear();
     }
@@ -5704,17 +5711,18 @@ private:
         };
         if (m_expCounterAt) {
             const int left = ctx()->Ui.IsVisible(m_expCounterAt) ? SmallNumber(ctx()->Ui.GetStringId(m_expCounterAt)) : -1;
-            if (left >= 0 && inPlace(m_expCounterAt)) return left;
-            m_expCounterAt = 0;
-            m_expCounterTries = 0;
+            if (left >= 0 && inPlace(m_expCounterAt)) {
+                m_expCounterTries = 0;
+                return left;
+            }
+            // Kept: the game shows and hides the same control.
         }
-        // A search reads much of the game's interface, so it runs seldom: the expected number every
-        // other time, all others in turn.
+        // A search reads much of the game's interface, so it runs seldom.
         const auto now = std::chrono::steady_clock::now();
-        if (now - m_expCounterSearch < std::chrono::milliseconds(m_expCounterTries < 80 ? 1000 : 10000)) return -1;
+        if (now - m_expCounterSearch < std::chrono::milliseconds(m_expCounterTries < 16 ? 500 : m_expCounterTries < 80 ? 1000 : 10000)) return -1;
         m_expCounterSearch = now;
         const int total = m_expCounter.Trusted() ? m_expCounter.Total() : m_expEstimate;
-        const int number = m_expCounterTries % 2 == 0 ? (std::max)(0, total - placed) : 1 + (m_expCounterTries / 2) % 40;
+        const int number = ExpPlan::NumberToTry(m_expCounterTries, (std::max)(0, total - placed));
         ++m_expCounterTries;
         uintptr_t found = 0;
         for (const uintptr_t node : ctx()->Ui.FindElements(0, std::to_string(number), PluginSDK::UiMatchKind::StringId, 20, true, 16)) {
@@ -5722,7 +5730,7 @@ private:
             // The same text can sit in a control and in its child: the deeper one comes later.
             found = node;
         }
-        m_expCounterAt = found;
+        if (found) m_expCounterAt = found;
         return found ? number : -1;
     }
 

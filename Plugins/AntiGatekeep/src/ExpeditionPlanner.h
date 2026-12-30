@@ -1041,6 +1041,13 @@ int ReplacedOne(const std::vector<Point>& placed, const Point& start, const Ids&
     return count - 1;
 }
 
+// Which number to look for on the screen at the `tries`th search: the expected one every fourth time, else
+// those above it in turn, as what the map does not tell of (the Atlas, tablets) adds explosives.
+inline int NumberToTry(int tries, int expected) {
+    if (tries % 4 == 0) return expected;
+    return 1 + (expected + tries - tries / 4 - 1) % 40;
+}
+
 // The game's own "explosives left" number, set against the explosives seen on the ground. It gives
 // the total, and tells an explosive taken back from one that is only out of sight.
 class ChargeCounter {
@@ -1059,6 +1066,9 @@ public:
             } else if (m_sum != left + placed) {
                 m_sum = left + placed;
                 m_left = left;
+                m_looks = 1;
+            } else if (++m_looks >= 4 && m_sum > estimate) {
+                m_total = m_sum;                    // more than the map says, and it stands still
             }
             return -1;
         }
@@ -1076,6 +1086,7 @@ private:
     int  m_total = 0;
     int  m_sum = -1;
     int  m_left = -1;
+    int  m_looks = 0;
     int  m_off = 0;
     bool m_offSeen = false;
 };
