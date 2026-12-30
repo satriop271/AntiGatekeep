@@ -3650,6 +3650,7 @@ private:
     struct RuneshapeEntry {
         PluginSDK::Runeshape Device;
         std::vector<PluginSDK::RuneshapeReward> Rewards;   // dearest first
+        std::vector<int> Gold;   // slots with a gold border, whose runes carry on
         float BestChaos = 0.f;
         int   Number = 0;   // the same in the list and on the maps
     };
@@ -3695,6 +3696,7 @@ private:
             m_runeshapePicks.clear();
             m_runeshapeListed.clear();
             m_inscribed.clear();
+            m_goldSlots.clear();
             m_remnantsRecorded.clear();
             m_remnantModsAt = {};
             m_promisedSlots = 0;
@@ -3709,6 +3711,7 @@ private:
             m_runeshapes.clear();
             return;
         }
+        LoadRecipesOnce();
         const auto now = std::chrono::steady_clock::now();
         if (!areaChanged && now - m_lastRuneshapeScan < std::chrono::milliseconds(250)) return;
         m_lastRuneshapeScan = now;
@@ -3728,7 +3731,10 @@ private:
         for (auto& d : devs) {
             RuneshapeEntry entry;
             entry.Device = std::move(d);
-            entry.Rewards = RememberOffer(entry.Device, ctx()->Runeshape.Rewards(entry.Device.entityId));
+            auto rewards = ctx()->Runeshape.Rewards(entry.Device.entityId);
+            entry.Gold = GoldOf(entry.Device);
+            SetGold(entry.Device, entry.Gold, rewards);
+            entry.Rewards = RememberOffer(entry.Device, std::move(rewards));
             std::stable_sort(entry.Rewards.begin(), entry.Rewards.end(),
                              [](const PluginSDK::RuneshapeReward& a, const PluginSDK::RuneshapeReward& b) {
                                  return a.totalChaos > b.totalChaos;
@@ -3777,7 +3783,89 @@ private:
         for (size_t i = 0; i < rs.Rewards.size(); ++i) {
             if (RuneshapeLabel(rs.Rewards[i]) == label && rs.Rewards[i].propagatingRunes == runes) return static_cast<int>(i);
         }
+        // The gold border has moved since.
+        for (size_t i = 0; i < rs.Rewards.size(); ++i) {
+            if (RuneshapeLabel(rs.Rewards[i]) == label) return static_cast<int>(i);
+        }
         return -1;
+    }
+
+    // The slots with a gold border. A reroll moves them, and the program can go on naming the old ones: so
+    // what the game holds goes first, once it was seen to say the same as the program without a reroll.
+    std::vector<int> GoldOf(const PluginSDK::Runeshape& device) const {
+        const auto it = m_goldSlots.find(device.entityId);
+        return it != m_goldSlots.end() && m_goldAgrees && !it->second.empty() ? it->second : device.propagatingSlots;
+    }
+
+    // Names the runes in those slots at every reward whose combination is known.
+    void SetGold(const PluginSDK::Runeshape& device, const std::vector<int>& gold, std::vector<PluginSDK::RuneshapeReward>& rewards) const {
+        if (gold.empty() || !m_goldAgrees) return;
+        const bool moved = !std::is_permutation(gold.begin(), gold.end(), device.propagatingSlots.begin(), device.propagatingSlots.end());
+        const auto inscribed = m_inscribed.find(device.entityId);
+        for (auto& reward : rewards) {
+            ExpRecipes::Offer offer;
+            offer.Name = reward.name;
+            offer.Count = reward.count;
+            offer.Size = reward.recipeSize;
+            offer.Anchor = device.anchorRuneIdx;
+            offer.AnchorPos = device.anchorPos;
+            std::vector<int> slots;
+            // The same reward can have two combinations of one size: the program's own gold tells them apart.
+            if (!moved) offer.Golden = ExpPlan::RuneMask(reward.propagatingRunes);
+            if (inscribed != m_inscribed.end() && inscribed->second.Known && inscribed->second.Reward.Label == RuneshapeLabel(reward) &&
+                static_cast<int>(inscribed->second.Runes.size()) == reward.recipeSize) {
+                slots = inscribed->second.Runes;
+            } else {
+                ExpRecipes::RunesOf(m_expRunesOfRewards, offer, &slots);
+            }
+            std::string names;
+            int count = 0;
+            bool rare = false, known = !slots.empty();
+            for (const int slot : gold) {
+                if (slot < 0 || slot >= static_cast<int>(slots.size())) continue;   // a smaller combination
+                const int rune = slots[slot];
+                if (rune < 0) known = false;
+                if (!known) break;
+                names += (count++ ? ", " : "") + std::string(ExpPlan::kRunes[rune]);
+                rare |= rune >= 23 && rune <= 32;
+            }
+            if (!known && !moved) continue;
+            if (!known) names.clear(), count = 0, rare = false;   // better none than the old one
+            reward.propagatingRunes = names;
+            reward.propagatingCount = count;
+            reward.propagatingHasRare = rare;
+        }
+    }
+
+    // Reads them: a list of one or two numbers. Without a reroll the program's own must be the same.
+    void ReadGold(const RuneshapeEntry& rs, uintptr_t station, bool rerolled) {
+        const auto& mem = ctx()->Memory;
+        uintptr_t list[2]{};
+        int32_t slots[4]{};
+        if (!mem.Read(station + 0x40, list, sizeof(list)) || list[1] <= list[0] || list[1] - list[0] > sizeof(slots) || (list[1] - list[0]) % 4) return;
+        const size_t count = (list[1] - list[0]) / 4;
+        if (!mem.Read(list[0], slots, count * 4)) return;
+        std::vector<int> gold(slots, slots + count);
+        if (std::any_of(gold.begin(), gold.end(), [&](int s) { return s < 0 || s >= rs.Device.holeCount; })) return;
+        auto same = rs.Device.propagatingSlots;
+        auto sorted = gold;
+        std::sort(same.begin(), same.end());
+        std::sort(sorted.begin(), sorted.end());
+        if (!rerolled && !same.empty() && m_goldAgrees != (same == sorted)) {
+            m_goldAgrees = same == sorted;
+            LogExpedition("gold slots id=" + std::to_string(rs.Device.entityId) + (m_goldAgrees ? " agree:" : " DIFFER:") + GoldText(rs.Device, gold));
+        }
+        std::vector<int>& kept = m_goldSlots[rs.Device.entityId];
+        if (rerolled && kept != gold) LogExpedition("gold slots id=" + std::to_string(rs.Device.entityId) + " after the reroll:" + GoldText(rs.Device, gold));
+        kept = std::move(gold);
+    }
+
+    static std::string GoldText(const PluginSDK::Runeshape& device, const std::vector<int>& gold) {
+        std::string text = " game ";
+        for (const int s : gold) text += std::to_string(s) + ".";
+        text += " program ";
+        for (const int s : device.propagatingSlots) text += std::to_string(s) + ".";
+        return text;
     }
 
     // What was inscribed at a Remnant, as the game holds it. Liquid Verisium does not only give other
@@ -3788,11 +3876,11 @@ private:
         bool       Known = false;
         int        Tries = 0;
         RewardPick Reward;
+        std::vector<int> Runes;    // in order
     };
 
     // The rewards of the Remnants that have been inscribed, by the player or by a reroll.
     void ReadInscriptions() {
-        LoadRecipesOnce();
         const auto& mem = ctx()->Memory;
         for (const auto& e : ctx()->Game.GetSnapshot(PluginSDK::EntityType::ExpeditionMarker).Entities) {
             if (!e.IsValid || !e.Components.HasStateMachine()) continue;
@@ -3809,6 +3897,7 @@ private:
                 }
             }
             const uintptr_t station = StationOf(e.Address, e.Components.StateMachine);
+            if (station) ReadGold(*rs, station, now.Rerolled);
             uintptr_t rune[2]{}, row = 0;
             if (!station || !mem.Read(station + 0x28, rune, sizeof(rune)) || !mem.Read(station + 0x60, &row, sizeof(row)) || row < 0x10000) continue;
             if (row != now.Row) {
@@ -3829,6 +3918,7 @@ private:
             const int reward = RewardWithRunes(*rs, runes);
             if (reward >= 0) {
                 now.Known = true;
+                now.Runes = runes;
                 now.Reward = { RuneshapeLabel(rs->Rewards[reward]), rs->Rewards[reward].propagatingRunes };
             }
             if (!now.Known && now.Tries < 40) continue;
@@ -3958,7 +4048,7 @@ private:
         for (auto& reward : rewards) {
             if (!reward.propagatingRunes.empty()) continue;
             for (const auto& old : known.Rewards) {
-                if (old.name != reward.name || old.count != reward.count) continue;
+                if (old.name != reward.name || old.count != reward.count || old.recipeSize != reward.recipeSize) continue;
                 reward.propagatingRunes = old.propagatingRunes;
                 reward.propagatingCount = old.propagatingCount;
                 reward.propagatingHasRare = old.propagatingHasRare;
@@ -4653,10 +4743,27 @@ private:
 
     // The runes to draw for a combination, in its order: all, or those in the gold border alone.
     std::vector<int> ListedRunes(const RuneshapeEntry& rs, int row) const {
-        std::vector<int> runes = RunesWith(rs, row).Slots;
-        const uint64_t golden = ExpPlan::RuneMask(rs.Rewards[row].propagatingRunes);
-        if (!m_s.RuneListAllRunes) std::erase_if(runes, [&](int r) { return r < 0 || !(golden >> r & 1); });
+        const std::vector<int>& slots = RunesWith(rs, row).Slots;
+        if (m_s.RuneListAllRunes) return slots;
+        std::vector<int> runes;
+        for (size_t i = 0; i < slots.size(); ++i) {
+            if (GoldAt(rs, row, i)) runes.push_back(slots[i]);
+        }
         return runes;
+    }
+
+    // Whether this slot of the combination has the gold border. By its place, as a rune can be there twice.
+    bool GoldAt(const RuneshapeEntry& rs, int row, size_t slot) const {
+        const std::vector<int>& slots = RunesWith(rs, row).Slots;
+        const uint64_t golden = ExpPlan::RuneMask(rs.Rewards[row].propagatingRunes);
+        const auto carries = [&](size_t i) { return i < slots.size() && slots[i] >= 0 && (golden >> slots[i] & 1); };
+        if (!carries(slot)) return false;
+        const auto at = [&](size_t i) { return std::find(rs.Gold.begin(), rs.Gold.end(), static_cast<int>(i)) != rs.Gold.end(); };
+        if (at(slot)) return true;
+        for (size_t i = 0; i < slots.size(); ++i) {
+            if (slots[i] == slots[slot] && at(i)) return false;   // it is the other one
+        }
+        return true;
     }
 
     float RuneCells(const RuneshapeEntry& rs, int row, float line) const {
@@ -4665,9 +4772,10 @@ private:
     }
 
     void DrawRuneCells(ImDrawList* dl, float x, float y, float line, const RuneshapeEntry& rs, int row, float fade) {
-        const uint64_t golden = ExpPlan::RuneMask(rs.Rewards[row].propagatingRunes);
-        for (const int rune : ListedRunes(rs, row)) {
-            RuneCell(dl, x, y, line, rune, rune >= 0 && (golden >> rune & 1), fade);
+        const std::vector<int>& slots = RunesWith(rs, row).Slots;
+        for (size_t i = 0; i < slots.size(); ++i) {
+            const bool gold = GoldAt(rs, row, i);
+            if (gold || m_s.RuneListAllRunes) RuneCell(dl, x, y, line, slots[i], gold, fade);
         }
     }
 
@@ -5246,6 +5354,7 @@ private:
         m_expPlacedKnown.clear();
         m_expPlacedSeen.clear();
         m_expMissing.clear();
+        m_expTogether.clear();
         m_expChain.clear();
         m_expLongest = 0.f;
         m_expSpent.clear();
@@ -5491,6 +5600,10 @@ private:
             goneNear = ExpPlan::ForgetTakenBack(m_expPlacedKnown, placedSeen, m_expPlacedSeen, player.GridPositionX,
                                                 player.GridPositionY, still);
             m_expPlacedSeen = placedSeen;
+            if (!placedSeen.empty()) {
+                const uint32_t newest = *std::max_element(placedSeen.begin(), placedSeen.end());
+                for (const uint32_t id : placedSeen) m_expTogether[id] = (std::max)(m_expTogether[id], newest);
+            }
             // Listed again, or too far away to be listed: not missing.
             for (const auto& [id, p] : m_expPlacedKnown) {
                 if (placedSeen.count(id) || away(p) >= 80.f) m_expMissing.erase(id);
@@ -5519,11 +5632,11 @@ private:
             if (m_expTakenBack.Observe(left, placed.empty() ? 0 : placed.back().Id)) takeOut(static_cast<int>(placed.size()) - 1);
             const int there = m_expCounter.Observe(left, static_cast<int>(placed.size()), m_expEstimate);
             if (there >= 0) {
-                while (static_cast<int>(placed.size()) > there) takeOut(ExpPlan::ReplacedOne(placed, m_expStart, placedSeen, m_expMissing, longest, true));
+                while (static_cast<int>(placed.size()) > there) takeOut(ExpPlan::ReplacedOne(placed, m_expStart, placedSeen, m_expMissing, m_expTogether, longest, true));
             }
         }
         // One taken back while another was placed right after it. When they go off, their targets go first.
-        for (int i = 0; (i = ExpPlan::ReplacedOne(placed, m_expStart, placedSeen, m_expMissing, longest, false)) >= 0;) takeOut(i);
+        for (int i = 0; (i = ExpPlan::ReplacedOne(placed, m_expStart, placedSeen, m_expMissing, m_expTogether, longest, false)) >= 0;) takeOut(i);
         // They went off if a target they had caught is gone too, else it was an undo.
         if (goneNear || placed.size() < m_expPlacedBefore.size()) {
             const bool wentOff = std::any_of(m_expMarksBefore.begin(), m_expMarksBefore.end(), [&](const auto& mark) {
@@ -8315,6 +8428,8 @@ private:
     std::unordered_map<uint64_t, RuneshapeOffer> m_runeshapeOffers;
     std::unordered_map<uint64_t, RewardPick> m_runeshapePicks;
     std::unordered_map<uint64_t, Inscription> m_inscribed;
+    std::unordered_map<uint64_t, std::vector<int>> m_goldSlots;   // as the game holds them
+    bool                                  m_goldAgrees = false;
     std::unordered_map<uint64_t, std::unordered_set<std::string>> m_runeshapeListed;   // what the game's list named
     std::vector<ExpRecipes::Recipe>       m_expRunesOfRewards;
     mutable std::unordered_map<std::string, RuneSet> m_expRuneSets;
@@ -8412,6 +8527,7 @@ private:
     ExpPlan::TakenBackWatch               m_expTakenBack;
     std::unordered_map<uint32_t, int>     m_expMissing;                // scans they were not listed in, though near
     float                                 m_expLongest = 0.f;          // the largest placement distance in this area
+    std::unordered_map<uint32_t, uint32_t> m_expTogether;              // the highest id each was listed beside
     std::vector<uint32_t>                 m_expChain;                  // those the route was last set against
     std::unordered_set<uint32_t>          m_expUndone;                 // taken back, though maybe still listed
     ExpPlan::ChargeCounter                m_expCounter;
