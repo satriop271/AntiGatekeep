@@ -182,10 +182,10 @@ inline bool Slider(const char* label, float* value, float lowest, float highest,
     return changed;
 }
 
-inline bool Slider(const char* label, int* value, int lowest, int highest) {
+inline bool Slider(const char* label, int* value, int lowest, int highest, const char* format = "%d") {
     ImGui::PushID(label);
     Row(label);
-    const bool changed = ImGui::SliderInt("##value", value, lowest, highest);
+    const bool changed = ImGui::SliderInt("##value", value, lowest, highest, format);
     Fill(static_cast<float>(*value), static_cast<float>(lowest), static_cast<float>(lowest), static_cast<float>(highest));
     ImGui::PopID();
     return changed;

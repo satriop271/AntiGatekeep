@@ -18,6 +18,7 @@
 #include "ExpeditionChests.h"
 #include "ExpeditionPlanner.h"
 #include "ExpeditionRecipes.h"
+#include "ExpeditionRerolls.h"
 #include "IconTexture.h"
 #include "LevelingGuide.h"
 #include "ManaWindow.h"
@@ -3700,6 +3701,7 @@ private:
             m_remnantsRecorded.clear();
             m_remnantModsAt = {};
             m_promisedSlots = 0;
+            m_leastSlots = 0;
             m_listNamed.clear();
             m_pickCheck = {};
             m_toggledRuneshapes.clear();
@@ -4188,6 +4190,7 @@ private:
         int      Reward = -1;     // row of RuneshapeEntry::Rewards
         uint64_t Carries = 0;     // its new golden runes
         int      Later = 0;       // Remnants that gain from them
+        float    Worth = 0.f;     // all it brings there and later
         bool     Expensive = false;
         float    Priority = 0.f;  // the player's own for this reward, which goes before all else
         bool     OnRoute = false;
@@ -4279,7 +4282,7 @@ private:
             const auto stop = stops.find(rs.Device.entityId);
             const bool planned = stop != stops.end();
             if (!lists || (m_s.RuneshapeHideCompleted && rs.Device.completed)) continue;
-            if (rs.BestChaos < minChaos && !rs.Device.isUnique && !planned && !Picked(rs.Device.entityId) && !OffersPriority(rs)) continue;
+            if (rs.BestChaos < minChaos && !rs.Device.isUnique && !planned && !Picked(rs.Device.entityId) && !OffersPriority(rs) && !WorthReroll(rs)) continue;
             rows.push_back({ &rs, planned ? stop->second : RouteStop{} });
         }
         // In the order of the explosives, placed ones first, then the rest by price.
@@ -4414,6 +4417,7 @@ private:
         if (OnMoorOfFallenSkies()) DrawHengeLine();
         if (!m_expBombs.empty()) ImGui::Text("Ahead on the route: %d Remnants, %d other targets", remnants, targets);
         if (m_s.ShowExpChestTotals) DrawChestTotals();
+        DrawRerollLine();
         if (const auto [own, carried] = PlannedRuneWeight(); m_s.RuneListTotal && own + carried > 0.f) {
             ImGui::TextColored(ImVec4(0.40f, 0.92f, 0.45f, 1.f), "Planned rune weight: %.0f", own + carried);
             ImGui::SameLine();
@@ -4539,6 +4543,7 @@ private:
         const RowKind none = static_cast<RowKind>(-1);
         RowKind before = none;
         const float numbers = width("#00");
+        float rerolls = 0.f;    // "reroll 72%"
         float promises = 0.f;   // "7+ safe", on maps that promise such a Remnant
         float headMark = 0.f, marks = 0.f;   // the player's own priority of a reward
         const auto markWidth = [&](const RuneshapeEntry& rs, int row) {
@@ -4550,6 +4555,7 @@ private:
             const RuneshapeEntry& rs = *g.Rs;
             g.Folded = ListFolded(rs);
             if (const float w = width(PromiseText(SlotPromiseOf(rs))); w > 0.f) promises = (std::max)(promises, w + gap);
+            if (const float w = width(RerollText(rs)); w > 0.f) rerolls = (std::max)(rerolls, w + line * 0.7f + gap);
             const int shown = ShownReward(rs);
             if (shown >= 0) {
                 headMark = (std::max)(headMark, markWidth(rs, shown));
@@ -4578,7 +4584,7 @@ private:
                                           (std::max)(width("  you picked this"), advice && advice->Reward == static_cast<int>(i) ? width(ReachText(*advice)) : 0.f));
             }
         }
-        const float heading = tick + line * 4.9f + numbers + promises + (std::max)(headNone, headMark + headName + headPrice + headTotal + headRunes + headGolden + width(m_expPicksOnly ? "out of reach" : "suggested") + gap * 5.f) + gap;
+        const float heading = tick + line * 4.9f + numbers + promises + rerolls + (std::max)(headNone, headMark + headName + headPrice + headTotal + headRunes + headGolden + width(m_expPicksOnly ? "out of reach" : "suggested") + gap * 5.f) + gap;
         const float content = (std::max)(heading, line * 1.4f + marks + names + prices + totals + runes + gap * 4.f);
         const float room = (std::max)(step * 6.f, ImGui::GetIO().DisplaySize.y - ImGui::GetCursorScreenPos().y - 24.f);
         const bool scrolls = height > room;
@@ -4664,6 +4670,11 @@ private:
             x += numbers + gap;
             if (const SlotPromise promise = SlotPromiseOf(rs); promise != SlotPromise::None) text(x, at.y, tint(PromiseColor(promise)), PromiseText(promise));
             x += promises;
+            if (const auto* reroll = RerollOf(rs)) {
+                DrawRerollMark(dl, ImVec2(x + line * 0.25f, mid.y), line * 0.19f, reroll->Is, fade);
+                text(x + line * 0.7f, at.y, tint(RerollColor(reroll->Is)), RerollText(rs));
+            }
+            x += rerolls;
             const int picked = PickedReward(rs), shown = ShownReward(rs);
             const ExpAdvice* advice = AdviceFor(rs);
             const ImVec4 green(0.45f, 0.95f, 0.58f, 1.f), gold(1.00f, 0.84f, 0.30f, 1.f);
@@ -4685,7 +4696,8 @@ private:
                 x += headRunes + gap * 0.5f;
                 if (g.Folded) text(x, at.y, tint(GoldenColor(reward)), RunesText(reward));
                 x += headGolden + (headGolden > 0.f ? gap : 0.f);
-                if (picked >= 0) text(x, at.y, tint(gold), Rerolled(rs) ? "rerolled" : "picked");
+                if (picked >= 0 && !(Rerolled(rs) && RerollOf(rs))) text(x, at.y, tint(gold), Rerolled(rs) ? "rerolled" : "picked");
+                else if (picked >= 0) {}   // said in front
                 else if (m_expPicksOnly && Picked(id) && !g.Stop && !m_expReplanNow && !m_expSolver.Running()) text(x, at.y, tint(ImVec4(1.00f, 0.55f, 0.25f, 1.f)), "out of reach");
                 else if (advice && g.Kind != RowKind::Finished) text(x, at.y, tint(green), "suggested");
             }
@@ -4968,7 +4980,7 @@ private:
         const float minChaos = RuneshapeMinChaos(rates);
         for (const auto& rs : m_runeshapes) {
             const bool hovered = rs.Device.entityId == m_hoveredRuneshape;
-            if (!hovered && (rs.Device.completed || (rs.BestChaos < minChaos && !rs.Device.isUnique && SlotPromiseOf(rs) == SlotPromise::None && !OffersPriority(rs)))) continue;
+            if (!hovered && (rs.Device.completed || (rs.BestChaos < minChaos && !rs.Device.isUnique && SlotPromiseOf(rs) == SlotPromise::None && !OffersPriority(rs) && !WorthReroll(rs)))) continue;
             const auto it = m_runeshapePos.find(rs.Device.entityId);
             if (it != m_runeshapePos.end()) out.emplace_back(&rs, it->second);
         }
@@ -5005,11 +5017,13 @@ private:
             DrawRuneshapeBadge(dl, ImVec2(sx, sy), r, rs->Number, color);
             const SlotPromise promise = SlotPromiseOf(*rs);
             DrawPromiseRing(dl, ImVec2(sx, sy), r, promise);
+            if (const auto* reroll = RerollOf(*rs)) DrawRerollMark(dl, ImVec2(sx + r * 0.85f, sy - r * 0.85f), r * 0.42f, reroll->Is);
 
-            if (!hovered && rs->BestChaos <= 0.f && promise == SlotPromise::None && !OffersPriority(*rs)) continue;
+            if (!hovered && rs->BestChaos <= 0.f && promise == SlotPromise::None && !OffersPriority(*rs) && !WorthReroll(*rs)) continue;
             std::string text = FormatRuneshapePrice(ShownChaos(*rs), rates);
             if (hovered) text = RuneshapeRowName(*rs) + "  " + text;
             if (promise != SlotPromise::None) text += "  " + PromiseText(promise);
+            if (hovered || WorthReroll(*rs)) text += "  " + RerollText(*rs);
             const int shown = ShownReward(*rs);
             ID3D11ShaderResourceView* icon = shown < 0 ? nullptr : RewardIcon(rs->Rewards[shown]);
             const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
@@ -5055,6 +5069,7 @@ private:
             DrawRuneshapeBadge(dl, ImVec2(sx, sy), r, rs->Number, color);
             const SlotPromise promise = SlotPromiseOf(*rs);
             DrawPromiseRing(dl, ImVec2(sx, sy), r, promise);
+            if (const auto* reroll = RerollOf(*rs)) DrawRerollMark(dl, ImVec2(sx + r * 0.85f, sy - r * 0.85f), r * 0.42f, reroll->Is);
             if (rs->BestChaos <= 0.f) continue;
             const std::string price = FormatRuneshapePrice(ShownChaos(*rs), rates);
             const float size = ImGui::GetFontSize() * 0.8f * scale;
@@ -5075,6 +5090,7 @@ private:
             const std::string id = AsciiLower(m.statId), text = AsciiLower(m.text);
             if (id.find("remnant") == std::string::npos && text.find("remnant") == std::string::npos) continue;
             if (id.find("at_least_1_expedition2_remnant_with_at_least_x_slots") != std::string::npos) m_promisedSlots = static_cast<int>(m.value);
+            if (id.find("expedition2_remnants_have_at_least_x_slots") != std::string::npos) m_leastSlots = static_cast<int>(m.value);
             out += " [" + m.statId + "=" + std::to_string(m.value) + " " + m.text + "]";
             if (id.find("at_least_1_expedition2_remnant") != std::string::npos ||
                 text.find("remnant with at least") != std::string::npos) promised = true;
@@ -5368,6 +5384,9 @@ private:
         m_expDetonated.clear();
         m_expRemnantsNear = 0;
         m_expAdvice.clear();
+        m_rerolls.clear();
+        m_rerollBest.clear();
+        m_rerollsLogged.clear();
         m_expHeldDevice = 0;
         m_expFrameDevice = 0;
         m_expFrameRow = 0;
@@ -5860,22 +5879,26 @@ private:
         return { own, carried };
     }
 
+    // The value of a combination of `used` runes by its waves, its runes and the price of its reward.
+    ExpPlan::Option CombinationOption(int used, uint64_t own, float divines, bool expensive) const {
+        ExpPlan::Option o;
+        o.Receives = std::clamp(static_cast<float>(used) / 4.f, 0.5f, 3.f);
+        o.Value = ExpTargetValue(m_s.ExpWeightRemnant) + m_s.ExpWeightRemnant * (o.Receives - 1.f);
+        o.Own = own;
+        o.Value += RuneWeights(own) * o.Receives;
+        // Half of it for a reward that is not expensive enough to go first, so that golden runes do.
+        o.Value += (expensive ? 1.f : 0.5f) * ExpensiveBonus(divines);
+        return o;
+    }
+
     // What a Remnant brings with one of its rewards (-1: not known which). The route and the suggested
     // reward both go by this. Each rune of a combination brings one more wave, whose monsters drop loot
     // besides the reward and gain from every rune there, its own or carried; the Remnant weight stands
     // for four.
     ExpPlan::Option RewardOption(const RuneshapeEntry& rs, int row, float divineInChaos, bool expensive) const {
-        ExpPlan::Option o;
         const int used = row >= 0 && rs.Rewards[row].recipeSize > 0 ? rs.Rewards[row].recipeSize : rs.Device.holeCount;
-        o.Receives = std::clamp(static_cast<float>(used) / 4.f, 0.5f, 3.f);
-        o.Value = ExpTargetValue(m_s.ExpWeightRemnant) + m_s.ExpWeightRemnant * (o.Receives - 1.f);
-        o.Own = OwnRunes(rs, row);
+        ExpPlan::Option o = CombinationOption(used, OwnRunes(rs, row), row >= 0 && divineInChaos > 0.f ? rs.Rewards[row].totalChaos / divineInChaos : 0.f, expensive);
         if (row >= 0) o.Carries = ExpPlan::RuneMask(rs.Rewards[row].propagatingRunes);
-        o.Value += RuneWeights(o.Own) * o.Receives;
-        // Half of it for a reward that is not expensive enough to go first, so that golden runes do.
-        if (row >= 0 && divineInChaos > 0.f) {
-            o.Value += (expensive ? 1.f : 0.5f) * ExpensiveBonus(rs.Rewards[row].totalChaos / divineInChaos);
-        }
         // On the scale of the prices: 100 is worth as much as the dearest reward there can be.
         if (m_s.ExpRewardsLeadRoute) o.Value += RewardPriority(rs, row) * 20.f;
         return o;
@@ -5937,6 +5960,18 @@ private:
         return n;
     }
 
+    // What the runes carried to a Remnant add there, and what a golden rune adds to those after it.
+    float ReceivedWorth(const ExpPlan::Option& o, uint64_t carried) const {
+        float sum = 0.f;
+        for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+            if ((carried & ~o.Own) >> r & 1) sum += ExpTransferWeight(r) * o.Receives;
+        }
+        return sum;
+    }
+    float CarriedWorth(int rune, const RuneReach& reach) const {
+        return reach.Remnants[rune] ? ExpTransferWeight(rune) * reach.Gain[rune] : 0.f;
+    }
+
     // The reward to take at a Remnant, given the runes that are carried to it already and what comes
     // after it. The same rune does not stack, so it carries only what is new, and only to Remnants
     // that do not have it themselves.
@@ -5950,15 +5985,15 @@ private:
         float bestGain = -1e9f;
         for (const int row : rows) {
             const ExpPlan::Option o = RewardOption(rs, row, divineInChaos, best.Expensive);
-            const uint64_t fresh = o.Carries & ~carried, received = carried & ~o.Own;
-            float gain = o.Value;
+            const uint64_t fresh = o.Carries & ~carried;
+            float gain = o.Value + ReceivedWorth(o, carried);
             for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
-                if (received >> r & 1) gain += ExpTransferWeight(r) * o.Receives;
-                if ((fresh >> r & 1) && reach.Remnants[r]) gain += ExpTransferWeight(r) * reach.Gain[r];
+                if (fresh >> r & 1) gain += CarriedWorth(r, reach);
             }
             if (gain <= bestGain) continue;
             bestGain = gain;
             best.Reward = row;
+            best.Worth = gain;
             best.Priority = RewardPriority(rs, row);
             best.Carries = fresh;
         }
@@ -6021,6 +6056,227 @@ private:
             AdviseStages(stages, entries, own, divine);
             if (own == before) break;
         }
+        AdviseRerolls(divine);
+    }
+
+    // Asks for the price of every reward a reroll can give, a few in each frame; again after ten minutes.
+    void PriceRerolls() {
+        if (!m_s.ExpRerollAdvice || m_runeshapes.empty() || m_expRunesOfRewards.empty() || !ctx()->Prices.GetStatus().loaded) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (m_rerollKeys.size() != m_expRunesOfRewards.size()) {
+            m_rerollKeys.clear();
+            for (const auto& r : m_expRunesOfRewards) m_rerollKeys.push_back(ExpRewards::KeyOf(r.Name, static_cast<int>(r.Runes.size())));
+            m_rerollUnits.assign(m_rerollKeys.size(), 0.f);
+            m_rerollPriced = 0;
+            m_rerollsPriced = false;
+        }
+        if (m_rerollsPriced && now < m_rerollPricesAt) return;
+        for (int left = 4; left > 0 && m_rerollPriced < m_rerollKeys.size(); --left, ++m_rerollPriced) {
+            const std::string& key = m_rerollKeys[m_rerollPriced];
+            const auto known = ExpRewards::ByKey().find(key);
+            const auto price = ctx()->Prices.LookupPrice(known == ExpRewards::ByKey().end() ? key : known->second->Name);
+            m_rerollUnits[m_rerollPriced] = price.found ? price.chaos : 0.f;
+        }
+        if (m_rerollPriced < m_rerollKeys.size()) return;
+        if (!m_rerollsPriced) {
+            const auto found = std::count_if(m_rerollUnits.begin(), m_rerollUnits.end(), [](float chaos) { return chaos > 0.f; });
+            LogExpedition("reroll odds: " + std::to_string(m_rerollUnits.size()) + " combinations, " + std::to_string(found) + " with a price");
+        }
+        m_rerollPriced = 0;
+        m_rerollsPriced = true;
+        m_rerollPricesAt = now + std::chrono::minutes(10);
+    }
+
+    // Which Remnants are worth a Liquid Verisium: the best reward that can be chosen now against what the
+    // game may inscribe instead, with the runes carried there and the Remnants after it. One off the
+    // route has to beat the least that the route takes as well, to become worth the way.
+    void AdviseRerolls(float divine) {
+        using ExpRerolls::Verdict;
+        m_rerolls.clear();
+        m_rerollBest.clear();
+        m_rerollsUsed = 0;
+        for (const auto& rs : m_runeshapes) m_rerollsUsed += Rerolled(rs);
+        // On the Moor of Fallen Skies the henges give the Remnant its slots.
+        if (!m_s.ExpRerollAdvice || !m_s.ShowExpeditionPlanner || !m_rerollsPriced || divine <= 0.f || OnMoorOfFallenSkies()) return;
+
+        struct Outcome { ExpPlan::Option Option; int Runes = 0; };
+        std::vector<Outcome> outcomes;
+        for (size_t i = 0; i < m_expRunesOfRewards.size(); ++i) {
+            const auto& recipe = m_expRunesOfRewards[i];
+            uint64_t own = 0;
+            for (const int rune : recipe.Runes) {
+                if (rune >= 0) own |= uint64_t{1} << rune;
+            }
+            const float divines = m_rerollUnits[i] * static_cast<float>(recipe.Count) / divine;
+            Outcome outcome{ CombinationOption(static_cast<int>(recipe.Runes.size()), own, divines,
+                                               m_s.ExpPrioritizeExpensive && divines > 0.f && divines >= m_s.ExpMinDivPriority),
+                             static_cast<int>(recipe.Runes.size()) };
+            const auto priority = m_s.ExpRewardPriorities.find(m_rerollKeys[i]);
+            if (m_s.ExpRewardsLeadRoute && priority != m_s.ExpRewardPriorities.end()) outcome.Option.Value += priority->second * 20.f;
+            outcomes.push_back(outcome);
+        }
+        float least = 0.f;
+        for (const auto& rs : m_runeshapes) {
+            const ExpAdvice* advice = AdviceFor(rs);
+            if (advice && advice->OnRoute && (least <= 0.f || advice->Worth < least)) least = advice->Worth;
+        }
+
+        std::vector<ExpRerolls::Rating> ratings;
+        std::vector<uint64_t> ids;
+        std::map<int, std::vector<float>> chances;   // by the slots it keeps
+        for (const auto& rs : m_runeshapes) {
+            if (rs.Device.completed) continue;
+            ExpRerolls::Rating rating;
+            if (Rerolled(rs)) {
+                rating.Is = Verdict::Done;
+                m_rerolls[rs.Device.entityId] = rating;
+                continue;
+            }
+            const ExpAdvice* advice = AdviceFor(rs);
+            if (!advice || PickedReward(rs) >= 0) continue;
+            // Off the route only what an explosive could still catch.
+            if (!advice->OnRoute && (m_expPicksOnly || (m_expStart.Id != 0 && (!m_expRemnants.count(rs.Device.entityId) ||
+                                                                             static_cast<int>(m_expPlaced.size()) >= m_expEffCharges)))) continue;
+            const int keeps = (std::max)(m_leastSlots, SlotPromiseOf(rs) == SlotPromise::Sure ? m_promisedSlots : 0);
+            auto& chance = chances[keeps];
+            if (chance.empty()) chance = ExpRerolls::Chances(m_expRunesOfRewards, keeps, m_areaLevel);
+            std::array<float, ExpPlan::kRuneCount> carries{};
+            for (int r = 0; r < ExpPlan::kRuneCount; ++r) {
+                if (!(advice->Carried >> r & 1)) carries[r] = CarriedWorth(r, advice->Reach);
+            }
+            std::vector<float> worth;
+            for (size_t i = 0; i < outcomes.size(); ++i) {
+                const auto& option = outcomes[i].Option;
+                float w = option.Value + ReceivedWorth(option, advice->Carried);
+                // One of its slots gets the gold border, and which one is chance too.
+                for (const int rune : m_expRunesOfRewards[i].Runes) {
+                    if (rune >= 0) w += carries[rune] / static_cast<float>(outcomes[i].Runes);
+                }
+                worth.push_back(w);
+            }
+            rating = ExpRerolls::Rate(chance, worth, advice->OnRoute ? advice->Worth : (std::max)(advice->Worth, least));
+            rating.OnRoute = advice->OnRoute;
+            rating.Is = ExpRerolls::Judge(rating, KeepsReward(rs, *advice, divine, keeps), m_s.ExpRerollEager);
+            ids.push_back(rs.Device.entityId);
+            ratings.push_back(rating);
+        }
+        const int most = m_s.ExpRerollMost > 0 ? (std::max)(0, m_s.ExpRerollMost - m_rerollsUsed) : static_cast<int>(ratings.size());
+        for (const size_t i : ExpRerolls::Limit(ratings, most)) m_rerollBest.push_back(ids[i]);
+        for (size_t i = 0; i < ids.size(); ++i) m_rerolls[ids[i]] = ratings[i];
+        LogRerolls();
+    }
+
+    // A reward the player does not want to lose: by its price, its number in the settings or its runes.
+    // The runes do not count where every reroll gives as many.
+    bool KeepsReward(const RuneshapeEntry& rs, const ExpAdvice& advice, float divine, int keeps) const {
+        if (advice.Priority > 0.f) return true;
+        const std::vector<bool> shown = ListedRewards(rs);
+        for (size_t i = 0; i < rs.Rewards.size() && m_s.ExpRerollKeepDiv > 0.f; ++i) {
+            if ((shown.empty() || shown[i]) && rs.Rewards[i].totalChaos >= m_s.ExpRerollKeepDiv * divine) return true;
+        }
+        const int limit = m_s.ExpRerollKeepRunes;
+        return limit > 0 && keeps < limit && rs.Rewards[advice.Reward].recipeSize >= limit;
+    }
+
+    // Written when a verdict changes, to compare with what the rerolls gave.
+    void LogRerolls() {
+        std::map<uint64_t, std::string> now;
+        std::string signature;
+        for (const auto& rs : m_runeshapes) {
+            const auto it = m_rerolls.find(rs.Device.entityId);
+            if (it == m_rerolls.end() || it->second.Is == ExpRerolls::Verdict::Done) continue;
+            const auto& rating = it->second;
+            char text[96];
+            std::snprintf(text, sizeof(text), "; id=%llu %s %.0f%% gain %.0f%s ", static_cast<unsigned long long>(rs.Device.entityId),
+                          RerollWord(rating.Is), rating.Chance * 100.f, rating.Gain, rating.OnRoute ? " on route" : "");
+            const ExpAdvice* advice = AdviceFor(rs);
+            now[rs.Device.entityId] = text + (advice ? RuneshapeLabel(rs.Rewards[advice->Reward]) : std::string());
+            signature += std::to_string(rs.Device.entityId) + RerollWord(rating.Is);
+        }
+        if (signature == m_rerollsLogged || now.empty()) return;
+        m_rerollsLogged = signature;
+        std::string line = "reroll advice:";
+        for (const auto& [id, text] : now) line += text;
+        LogExpedition(line);
+    }
+
+    static const char* RerollWord(ExpRerolls::Verdict verdict) {
+        using ExpRerolls::Verdict;
+        return verdict == Verdict::Keep ? "keep" : verdict == Verdict::Optional ? "optional" : verdict == Verdict::Reroll ? "reroll"
+             : verdict == Verdict::Done ? "rerolled" : "";
+    }
+
+    const ExpRerolls::Rating* RerollOf(const RuneshapeEntry& rs) const {
+        const auto it = m_rerolls.find(rs.Device.entityId);
+        return it == m_rerolls.end() || rs.Device.completed ? nullptr : &it->second;
+    }
+
+    bool WorthReroll(const RuneshapeEntry& rs) const {
+        const auto* rating = RerollOf(rs);
+        return rating && rating->Is == ExpRerolls::Verdict::Reroll;
+    }
+
+    // "reroll 72%": how likely the result is better.
+    std::string RerollText(const RuneshapeEntry& rs) const {
+        const auto* rating = RerollOf(rs);
+        if (!rating) return {};
+        std::string text = RerollWord(rating->Is);
+        if (rating->Is == ExpRerolls::Verdict::Optional || rating->Is == ExpRerolls::Verdict::Reroll) {
+            text += " " + std::to_string(std::lround(rating->Chance * 100.f)) + "%";
+        }
+        return text;
+    }
+
+    static ImVec4 RerollColor(ExpRerolls::Verdict verdict) {
+        using ExpRerolls::Verdict;
+        return verdict == Verdict::Keep     ? ImVec4(0.40f, 0.88f, 0.45f, 1.f)
+             : verdict == Verdict::Optional ? ImVec4(1.00f, 0.82f, 0.25f, 1.f)
+             : verdict == Verdict::Reroll   ? ImVec4(1.00f, 0.36f, 0.32f, 1.f) : ImVec4(0.66f, 0.70f, 0.76f, 1.f);
+    }
+
+    // A coloured dot; a lock for one that was rerolled.
+    static void DrawRerollMark(ImDrawList* dl, const ImVec2& c, float r, ExpRerolls::Verdict verdict, float fade = 1.f) {
+        using ExpRerolls::Verdict;
+        if (verdict == Verdict::None) return;
+        ImVec4 color = RerollColor(verdict);
+        color.w *= fade;
+        const ImU32 fill = ImGui::ColorConvertFloat4ToU32(color), dark = IM_COL32(8, 9, 14, static_cast<int>(230.f * fade));
+        if (verdict != Verdict::Done) {
+            dl->AddCircleFilled(c, r + 1.5f, dark, 20);
+            dl->AddCircleFilled(c, r, fill, 20);
+            return;
+        }
+        const ImVec2 from(c.x - r * 0.85f, c.y - r * 0.15f), to(c.x + r * 0.85f, c.y + r);
+        dl->AddRectFilled(ImVec2(from.x - 1.5f, c.y - r - 1.5f), ImVec2(to.x + 1.5f, to.y + 1.5f), dark, 2.f);
+        dl->AddRect(ImVec2(c.x - r * 0.5f, c.y - r * 0.9f), ImVec2(c.x + r * 0.5f, c.y + r * 0.4f), fill, r * 0.45f, 0, (std::max)(1.f, r * 0.28f));
+        dl->AddRectFilled(from, to, fill, 1.f);
+    }
+
+    // "Liquid Verisium: reroll 3, 7   off the route 5   used 1 of 4", the best first.
+    void DrawRerollLine() const {
+        if (m_rerolls.empty()) return;
+        std::string there, off;
+        for (const uint64_t id : m_rerollBest) {
+            for (const auto& rs : m_runeshapes) {
+                if (rs.Device.entityId != id || !WorthReroll(rs)) continue;
+                std::string& list = RerollOf(rs)->OnRoute ? there : off;
+                list += (list.empty() ? "" : ", ") + std::to_string(rs.Number);
+            }
+        }
+        const ImVec4 red = RerollColor(ExpRerolls::Verdict::Reroll);
+        const float gap = ImGui::GetFontSize();
+        const bool spent = m_s.ExpRerollMost > 0 && m_rerollsUsed >= m_s.ExpRerollMost;
+        if (there.empty() && off.empty()) ImGui::TextDisabled(spent ? "Liquid Verisium: limit reached" : "Liquid Verisium: nothing has to be rerolled");
+        else if (!there.empty()) ImGui::TextColored(red, "Liquid Verisium: reroll %s", there.c_str());
+        else ImGui::TextColored(red, "Liquid Verisium: off the route %s", off.c_str());
+        if (!there.empty() && !off.empty()) {
+            ImGui::SameLine(0.f, gap);
+            ImGui::TextColored(red, "off the route %s", off.c_str());
+        }
+        if (m_s.ExpRerollMost > 0) {
+            ImGui::SameLine(0.f, gap);
+            ImGui::TextDisabled("used %d of %d", m_rerollsUsed, m_s.ExpRerollMost);
+        }
     }
 
     // One pass of AdviseExpedition over the explosives; `own` takes the runes of what is suggested.
@@ -6068,6 +6324,7 @@ private:
 
     void UpdateExpeditionPlan() {
         const auto now = std::chrono::steady_clock::now();
+        PriceRerolls();
         if (now - m_lastExpPlanTime >= std::chrono::milliseconds(500)) {
             m_lastExpPlanTime = now;
             ScanExpedition();
@@ -8053,6 +8310,19 @@ private:
             ImGui::TextDisabled("Configs/radar/expedition.json could not be read");
         }
 
+        Ui::Section(I18n::Tr("sec_exp_rerolls"));
+        Ui::Switch(I18n::TrId("settings_exp_reroll"), &m_s.ExpRerollAdvice);
+        Ui::Hint(I18n::Tr("hint_exp_reroll"));
+        ImGui::BeginDisabled(!m_s.ExpRerollAdvice);
+        const char* eager[] = { I18n::Tr("exp_reroll_careful"), I18n::Tr("exp_reroll_normal"), I18n::Tr("exp_reroll_eager") };
+        Ui::Row(I18n::Tr("settings_exp_reroll_eager"));
+        ImGui::Combo("##reroll_eager", &m_s.ExpRerollEager, eager, ExpRerolls::kEagerness);
+        const char* off = I18n::Tr("exp_reroll_off");
+        Ui::Slider(I18n::TrId("settings_exp_reroll_keep_div"), &m_s.ExpRerollKeepDiv, 0.f, 10.f, m_s.ExpRerollKeepDiv > 0.f ? "%.1f Div" : off);
+        Ui::Slider(I18n::TrId("settings_exp_reroll_keep_runes"), &m_s.ExpRerollKeepRunes, 0, 10, m_s.ExpRerollKeepRunes > 0 ? "%d" : off);
+        Ui::Slider(I18n::TrId("settings_exp_reroll_most"), &m_s.ExpRerollMost, 0, 20, m_s.ExpRerollMost > 0 ? "%d" : I18n::Tr("exp_reroll_no_limit"));
+        ImGui::EndDisabled();
+
         Ui::Section(I18n::Tr("sec_exp_limits"));
         Ui::Switch(I18n::TrId("settings_exp_auto_mods"), &m_s.ExpAutoScaleMods);
         Ui::Hint(I18n::Tr("hint_exp_auto_mods"));
@@ -8561,8 +8831,18 @@ private:
     std::string                           m_expHeldLabel;
     std::string                           m_expHeldRunes;
     bool                                  m_expRerolled = false;
+    std::unordered_map<uint64_t, ExpRerolls::Rating> m_rerolls;        // by device
+    std::vector<uint64_t>                 m_rerollBest;                // the recommended ones, best first
+    std::string                           m_rerollsLogged;
+    int                                   m_rerollsUsed = 0;
+    std::vector<std::string>              m_rerollKeys;                // reward of each recipe
+    std::vector<float>                    m_rerollUnits;               // and the price of one, in Chaos
+    size_t                                m_rerollPriced = 0;          // asked for so far
+    bool                                  m_rerollsPriced = false;
+    std::chrono::steady_clock::time_point m_rerollPricesAt{};
     std::unordered_set<uint64_t>          m_remnantsRecorded;
     std::chrono::steady_clock::time_point m_remnantModsAt{};
+    int                                   m_leastSlots = 0;      // N of "All Verisium Remnants have at least N Rune slots"
     int                                   m_promisedSlots = 0;   // N of "+1 Verisium Remnant with at least N Rune slots"
     bool                                  m_expSettled = false;        // see ExpPlan::Change
     bool                                  m_expNewTargets = false;     // not in the route shown
