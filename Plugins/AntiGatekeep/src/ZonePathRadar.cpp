@@ -6137,7 +6137,9 @@ private:
             // Off the route only what an explosive could still catch.
             if (!advice->OnRoute && (m_expPicksOnly || (m_expStart.Id != 0 && (!m_expRemnants.count(rs.Device.entityId) ||
                                                                              static_cast<int>(m_expPlaced.size()) >= m_expEffCharges)))) continue;
-            const int keeps = (std::max)(m_leastSlots, SlotPromiseOf(rs) == SlotPromise::Sure ? m_promisedSlots : 0);
+            const SlotPromise promise = SlotPromiseOf(rs);
+            const bool promised = promise == SlotPromise::Sure || promise == SlotPromise::Likely;
+            const int keeps = (std::max)(m_leastSlots, promised ? m_promisedSlots : 0);
             auto& chance = chances[keeps];
             if (chance.empty()) chance = ExpRerolls::Chances(m_expRunesOfRewards, keeps, m_areaLevel);
             std::array<float, ExpPlan::kRuneCount> carries{};
@@ -6156,6 +6158,8 @@ private:
             }
             rating = ExpRerolls::Rate(chance, worth, advice->OnRoute ? advice->Worth : (std::max)(advice->Worth, least));
             rating.OnRoute = advice->OnRoute;
+            // Below the player's price limit such a Remnant has little to lose. Without a limit the odds decide.
+            rating.Safe = m_s.ExpRerollKeepDiv > 0.f && (promised || m_leastSlots >= kManySlots);
             rating.Is = ExpRerolls::Judge(rating, KeepsReward(rs, *advice, divine, keeps), m_s.ExpRerollEager);
             ids.push_back(rs.Device.entityId);
             ratings.push_back(rating);
@@ -6165,6 +6169,8 @@ private:
         for (size_t i = 0; i < ids.size(); ++i) m_rerolls[ids[i]] = ratings[i];
         LogRerolls();
     }
+
+    static constexpr int kManySlots = 7;   // all Remnants of a map keeping this many counts as safe
 
     // A reward the player does not want to lose: by its price, its number in the settings or its runes.
     // The runes do not count where every reroll gives as many.
@@ -6187,8 +6193,8 @@ private:
             if (it == m_rerolls.end() || it->second.Is == ExpRerolls::Verdict::Done) continue;
             const auto& rating = it->second;
             char text[96];
-            std::snprintf(text, sizeof(text), "; id=%llu %s %.0f%% gain %.0f%s ", static_cast<unsigned long long>(rs.Device.entityId),
-                          RerollWord(rating.Is), rating.Chance * 100.f, rating.Gain, rating.OnRoute ? " on route" : "");
+            std::snprintf(text, sizeof(text), "; id=%llu %s %.0f%% gain %.0f%s%s ", static_cast<unsigned long long>(rs.Device.entityId),
+                          RerollWord(rating.Is), rating.Chance * 100.f, rating.Gain, rating.OnRoute ? " on route" : "", rating.Safe ? " keeps slots" : "");
             const ExpAdvice* advice = AdviceFor(rs);
             now[rs.Device.entityId] = text + (advice ? RuneshapeLabel(rs.Rewards[advice->Reward]) : std::string());
             signature += std::to_string(rs.Device.entityId) + RerollWord(rating.Is);
