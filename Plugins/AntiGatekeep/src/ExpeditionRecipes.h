@@ -21,6 +21,7 @@ struct Recipe {
     std::string      Name;      // of the reward, in small letters
     int              Count = 1;
     std::vector<int> Runes;     // by slot, rows of ExpPlan::kRunes; -1 = not known
+    int              MinLevel = 1, MaxLevel = 100;   // of the area
 };
 
 inline std::string Lower(std::string text) {
@@ -59,6 +60,8 @@ inline std::vector<Recipe> Parse(std::string_view json) {
         const bool item = !reward.empty() && reward.front() == '{';
         recipe.Name = Lower(PlainText(std::string(ExpProfile::Value(item ? reward : entry, item ? "name" : "description"))));
         recipe.Count = (std::max)(1, static_cast<int>(ExpProfile::Number(entry, "rewardCount").value_or(1.f)));
+        recipe.MinLevel = static_cast<int>(ExpProfile::Number(entry, "minLevel").value_or(1.f));
+        recipe.MaxLevel = static_cast<int>(ExpProfile::Number(entry, "maxLevel").value_or(100.f));
         const std::string_view runes = ExpProfile::Value(entry, "runes");
         for (size_t at = runes.find('"'); at != std::string_view::npos; at = runes.find('"', at + 1)) {
             const size_t end = ExpProfile::StringEnd(runes, at);

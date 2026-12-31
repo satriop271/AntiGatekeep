@@ -92,6 +92,7 @@
     <ClInclude Include="src\AtlasBookmarks.h" />
     <ClInclude Include="src\AtlasMouse.h" />
     <ClInclude Include="src\ExpeditionRecipes.h" />
+    <ClInclude Include="src\ExpeditionRerolls.h" />
     <ClInclude Include="src\LevelingGuide.h" />
     <ClInclude Include="src\ExpeditionChests.h" />
     <ClInclude Include="src\ExpeditionRewards.h" />

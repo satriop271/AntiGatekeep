@@ -35,6 +35,11 @@ struct ExpeditionWeights {
     std::map<std::string, float> ExpRelicMods;   // by the game's modifier id; -100 = never blast such a relic
     ExpRewards::Priorities ExpRewardPriorities;      // the highest one offered at a Remnant is taken
     bool  ExpRewardsLeadRoute    = true;             // and draws the route there
+    bool  ExpRerollAdvice        = true;     // which Remnants are worth a Liquid Verisium
+    float ExpRerollKeepDiv       = 1.f;      // a reward from this price on is kept, 0 = whatever its price
+    int   ExpRerollKeepRunes     = 7;        // and one with this many runes, 0 = however many
+    int   ExpRerollMost          = 0;        // for one map, 0 = no limit
+    int   ExpRerollEager         = 1;        // careful, normal, eager
 
     static std::array<float, ExpPlan::kRuneCount> DefaultRuneWeights() {
         std::array<float, ExpPlan::kRuneCount> w{};
@@ -83,6 +88,11 @@ struct ExpeditionWeights {
         }
         out << "},\n";
         flag("ExpRewardsLeadRoute", ExpRewardsLeadRoute);
+        flag("ExpRerollAdvice", ExpRerollAdvice);
+        number("ExpRerollKeepDiv", ExpRerollKeepDiv);
+        number("ExpRerollKeepRunes", static_cast<float>(ExpRerollKeepRunes));
+        number("ExpRerollMost", static_cast<float>(ExpRerollMost));
+        number("ExpRerollEager", static_cast<float>(ExpRerollEager));
         for (const auto& [key, list] : { std::pair{ "ExpRuneWeights", &ExpRuneWeights },
                                          std::pair{ "ExpTransferWeights", &ExpTransferWeights } }) {
             out << "  \"" << key << "\": [";
@@ -125,6 +135,16 @@ struct ExpeditionWeights {
             }
         }
         flag("ExpRewardsLeadRoute", ExpRewardsLeadRoute);
+        flag("ExpRerollAdvice", ExpRerollAdvice);
+        number("ExpRerollKeepDiv", 0.f, 50.f, ExpRerollKeepDiv);
+        const auto whole = [&](const char* key, float highest, int& value) {
+            float v = static_cast<float>(value);
+            number(key, 0.f, highest, v);
+            value = static_cast<int>(v);
+        };
+        whole("ExpRerollKeepRunes", 10.f, ExpRerollKeepRunes);
+        whole("ExpRerollMost", 20.f, ExpRerollMost);
+        whole("ExpRerollEager", 2.f, ExpRerollEager);
         const auto runes = [&](const char* key, std::array<float, ExpPlan::kRuneCount>& list) {
             const std::string text(ExpProfile::Value(object, key));
             if (text.empty() || text[0] != '[') return;
