@@ -4404,6 +4404,8 @@ private:
         if (h.Known < kHengesOnMoor) ImGui::TextDisabled("%d henges seen so far, walk around to find the rest", h.Known);
         else if (!all && !m_expSolver.Running() && !m_expBombs.empty()) ImGui::TextDisabled("not all can be reached with the explosives left");
         if (h.Known && !h.Remnant && !m_expSolver.Running() && !m_expBombs.empty()) ImGui::TextDisabled("the Remnant is not on the route");
+        const int spare = m_expEffCharges - static_cast<int>(m_expPlaced.size() + m_expBombs.size() - (std::min)(m_expDone, m_expBombs.size()));
+        if (all && spare > 0 && !m_expSolver.Running()) ImGui::TextDisabled("%d explosives to spare", spare);
     }
 
     void DrawRouteLines() {
@@ -6764,6 +6766,7 @@ private:
         });
         in.HengeRemnant = HengeRemnant(in.Nodes);
         in.PicksOnly = m_expPicksOnly && in.HengeRemnant < 0;
+        in.Fewest = in.HengeRemnant >= 0;
         const auto hengesIn = [](const std::vector<ExpPlan::Node>& nodes) {
             return std::count_if(nodes.begin(), nodes.end(), [](const ExpPlan::Node& n) { return n.Type == ExpPlan::Kind::Henge; });
         };
@@ -6920,7 +6923,8 @@ private:
         if (!m_expOnlyIfBetter) m_expStatus = "computing route...";
         m_expSolver.Begin(std::move(in));
         if (!m_expSolver.Running()) {
-            DropExpeditionRoute(m_expSolver.In().PicksOnly && !PickLeft(m_expSolver.In()) ? "all your picks are placed" : "nothing in reach");
+            DropExpeditionRoute(m_expSolver.In().PicksOnly && !PickLeft(m_expSolver.In()) ? "all your picks are placed"
+                                : m_expHenges.Placed > 0 && m_expHenges.Remnant && m_expSolver.In().Fewest ? "the Remnant is caught, no more explosives needed" : "nothing in reach");
             m_expTargetSig = targets;
             m_expSettingSig = settings;
         }
@@ -8937,6 +8941,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "2.0.2",
+    "2.0.3",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")

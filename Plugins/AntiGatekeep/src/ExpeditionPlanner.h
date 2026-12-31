@@ -109,6 +109,7 @@ struct Input {
     int               Last = -1;          // row of a target to finish on, if it can be reached
     bool              PicksOnly = false;  // the shortest route to the Must nodes, which ends at the last of them
     int               HengeRemnant = -1;  // row of the Remnant that every Henge caught before it gives a rune slot
+    bool              Fewest = false;     // with Henges: as few explosives as catch them all and then their Remnant, and no more
     std::vector<std::pair<float, float>> Placed;   // in order; the first is the first explosive
     float             Transfer[64] = {};           // weight of each rune on what comes after it
     std::function<bool(float, float)> CanPlace;    // empty = anywhere
@@ -293,6 +294,14 @@ public:
                 if (!n.Must && n.Type != Kind::Henge) n.Value = (std::max)(0.f, n.Value) * kPickBySide;
             }
         }
+        m_fewest = m_in.Fewest && m_in.HengeRemnant >= 0;
+        m_running = !(m_fewest && m_in.HengeRemnant < static_cast<int>(m_in.Nodes.size()) && start.Hit[m_in.HengeRemnant]);
+        if (!m_running) return;   // all is done
+        if (m_fewest) {
+            for (Node& n : m_in.Nodes) {
+                if (n.Value > 0.f) n.Value *= kPickBySide;
+            }
+        }
         if (m_in.Last >= static_cast<int>(m_in.Nodes.size()) || (m_in.Last >= 0 && start.Hit[m_in.Last])) m_in.Last = -1;
         FindHenges(start);
         BuildPoints(start);
@@ -336,6 +345,7 @@ private:
     // anything else on the way. Then unpicked Remnants are avoided, and the rest hardly counts.
     static constexpr float  kPick = 100000.f;
     static constexpr float  kPickStep = 3000.f;
+    static constexpr float  kFewestStep = 500.f;     // the same with Fewest, where the Remnant at the end is worth less
     static constexpr float  kUnpicked = 300.f;
     static constexpr float  kPickBySide = 0.02f;
     static constexpr float  kPickLength = 0.05f;
@@ -649,6 +659,9 @@ private:
         return !m_henges.empty() && (m_in.HengeRemnant < 0 || !s.Hit[m_in.HengeRemnant]);
     }
 
+    float GoalWorth() const { return m_picks || m_fewest ? kPick : kHengeSlot; }
+    float StepCost() const { return m_picks ? kPickStep : kFewestStep; }
+
     int HengesHit(const State& s) const {
         int hit = 0;
         for (const int row : m_henges) hit += s.Hit[row];
@@ -669,9 +682,9 @@ private:
             size = more;
             float sum = remnant + each * static_cast<float>(had + more);
             for (size_t k = 0; k < m_henges.size(); ++k) {
-                if (set >> k & 1) sum += (m_picks ? kPick : kHengeSlot) + m_in.Nodes[m_henges[k]].Value;
+                if (set >> k & 1) sum += GoalWorth() + m_in.Nodes[m_henges[k]].Value;
             }
-            if (m_picks) sum -= kPickStep * static_cast<float>(m_hengeSteps[set * m_points.size() + point]);
+            if (m_picks || m_fewest) sum -= StepCost() * static_cast<float>(m_hengeSteps[set * m_points.size() + point]);
             best = (std::max)(best, sum);
         }
         return best;
@@ -696,7 +709,7 @@ private:
             gain += m_worth[choice][i].Gain;
             if (m_in.Nodes[i].Type == Kind::Sentry) gain += m_in.Nodes[i].Value * ahead;
             if (static_cast<int>(i) == m_in.Last) gain += kLastBonus;
-            if (m_goals[i] && HengesOpen(s)) gain += m_picks ? kPick : kHengeSlot;
+            if (m_goals[i] && HengesOpen(s)) gain += GoalWorth();
             if (m_picks && !m_goals[i] && m_in.Nodes[i].Type == Kind::Remnant) gain += m_in.Nodes[i].Must ? kPick : -kUnpicked;
             if (static_cast<int>(i) == m_in.HengeRemnant) gain += kHengeRemnant * static_cast<float>(HengesHit(s));
             if (runes) *runes |= m_worth[choice][i].Carries;
@@ -776,7 +789,7 @@ private:
     void AddState(const State& s, const Point& p, int point, int choice, float score, uint64_t runes, int stepsLeft) {
         State n = s;
         n.Score = score;
-        if (m_picks) n.Score -= kPickStep + kPickLength * std::hypot(p.X - s.X, p.Y - s.Y);
+        if (m_picks || m_fewest) n.Score -= StepCost() + kPickLength * std::hypot(p.X - s.X, p.Y - s.Y);
         n.Runes = runes;
         n.X = p.X;
         n.Y = p.Y;
@@ -897,6 +910,7 @@ private:
     std::vector<std::pair<float, int>> m_moves;
     std::vector<Worth> m_worth[kChoices];
     bool                  m_picks = false;
+    bool                  m_fewest = false;
     std::vector<int>      m_henges;       // their rows
     Cover                 m_goals;        // the same as a set
     std::vector<uint32_t> m_hengeSets;    // every set of them, largest first

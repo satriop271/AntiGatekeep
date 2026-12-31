@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.3
+
+**Changed**
+- Moor of Fallen Skies: the route uses only as many explosives as it takes to catch the Runic Henges and then their Remnant. The rest stay with you instead of going to chests and monsters on the way; the Expedition window says how many are to spare.
+
 ## 2.0.2
 
 **New**
