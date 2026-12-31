@@ -68,7 +68,8 @@ inline uint64_t RuneMask(std::string_view names) {
     return mask;
 }
 
-enum class Kind { Monster, Elite, Chest, Strongbox, Logbook, Relic, Henge, Remnant, Explodes, Other };
+// A Sentry follows the player once unearthed and gives the monsters around runic modifiers.
+enum class Kind { Monster, Elite, Chest, Strongbox, Logbook, Relic, Henge, Remnant, Explodes, Other, Sentry };
 
 // One of the rewards a Remnant offers, and what taking it brings.
 struct Option {
@@ -685,12 +686,15 @@ private:
     }
 
     // What an explosive with these hits adds after the route of `s`, as weighed. Runes that start in this
-    // blast count only for later ones.
-    float Gain(const State& s, const std::vector<uint16_t>& hits, size_t choice, uint64_t* runes) const {
+    // blast count only for later ones. A Sentry is worth up to twice its value, the more explosives
+    // (`stepsLeft`) come after it.
+    float Gain(const State& s, const std::vector<uint16_t>& hits, size_t choice, int stepsLeft, uint64_t* runes) const {
+        const float ahead = static_cast<float>(stepsLeft) / static_cast<float>((std::max)(1, m_in.Charges + static_cast<int>(m_in.Placed.size())));
         float gain = 0.f;
         for (const uint16_t i : hits) {
             if (s.Hit[i]) continue;
             gain += m_worth[choice][i].Gain;
+            if (m_in.Nodes[i].Type == Kind::Sentry) gain += m_in.Nodes[i].Value * ahead;
             if (static_cast<int>(i) == m_in.Last) gain += kLastBonus;
             if (m_goals[i] && HengesOpen(s)) gain += m_picks ? kPick : kHengeSlot;
             if (m_picks && !m_goals[i] && m_in.Nodes[i].Type == Kind::Remnant) gain += m_in.Nodes[i].Must ? kPick : -kUnpicked;
@@ -734,7 +738,7 @@ private:
             const float d2 = dx * dx + dy * dy;
             if (d2 > place * place || d2 < 1.f) continue;
             if (!links && m_in.CanLink && !m_in.CanLink(s.X, s.Y, p.X, p.Y)) continue;
-            const float gain = Gain(s, m_points[i].Hits, 0, nullptr);
+            const float gain = Gain(s, m_points[i].Hits, 0, stepsLeft, nullptr);
             // An empty step is only worth a long way.
             if (gain <= 0.f && !henges && d2 < place * place * 0.36f) continue;
             m_moves.push_back({ gain, static_cast<int>(i) });
@@ -760,7 +764,7 @@ private:
             uint64_t runes[kChoices];
             for (size_t choice = 0; choice < kChoices; ++choice) {
                 runes[choice] = s.Runes;
-                scores[choice] = s.Score + Gain(s, p.Hits, choice, &runes[choice]);
+                scores[choice] = s.Score + Gain(s, p.Hits, choice, stepsLeft, &runes[choice]);
                 // Not worth a route of its own when another choice gives as much of both.
                 bool same = false;
                 for (size_t c = 0; c < choice; ++c) same = same || (scores[c] >= scores[choice] && (runes[c] | runes[choice]) == runes[c]);
@@ -858,7 +862,7 @@ private:
             b.HitsDerrick = b.Radius > m_in.BlastRadius;
             uint64_t runes = s.Runes;
             Weigh(s, CarriedWeight(s.Runes), static_cast<size_t>(link.Choice));
-            b.Gain = Gain(s, hits, static_cast<size_t>(link.Choice), &runes);
+            b.Gain = Gain(s, hits, static_cast<size_t>(link.Choice), m_in.Charges - static_cast<int>(m_result.Bombs.size()) - 1, &runes);
             b.NewRunes = runes & ~s.Runes;
             float nearest = 1e9f;
             for (const uint16_t i : hits) {
@@ -977,6 +981,73 @@ bool ForgetTakenBack(Known& known, const Ids& listed, const Ids& before, float p
     return any;
 }
 
+// "Explosives left" goes up when one is taken back, also while the total is unknown and wherever it was.
+class TakenBackWatch {
+public:
+    void Reset() { *this = {}; }
+    // `newest`: id of the explosive placed last, 0 for none. True once the number has stood above the
+    // lowest one seen since then, for two looks.
+    bool Observe(int left, uint32_t newest) {
+        if (newest != m_newest) {
+            m_newest = newest;
+            m_low = left;
+            m_up = false;
+            return false;
+        }
+        if (left <= m_low) {
+            m_low = left;
+            m_up = false;
+            return false;
+        }
+        const bool again = m_up;
+        m_up = true;
+        return again && newest != 0;
+    }
+
+private:
+    uint32_t m_newest = 0;
+    int      m_low = 0;
+    bool     m_up = false;
+};
+
+// `together`: the highest id each was ever listed beside. One that was there with the next explosive was not
+// taken back before that was placed: when it is gone, the chain is going off.
+// Which of `placed`, in order, was taken back although a later one is there: one the game does not list,
+// so not one in `listed`. -1 when nothing tells. For certain it is one that has been missing beside the
+// player for some scans (`missing`, by id), or one that the next was placed too far from: that one hangs
+// on one before (or on `start`, the detonator). When the game counts one less than there are (`fewer`), it is the last one missing.
+template <class Point, class Ids, class Scans>
+int ReplacedOne(const std::vector<Point>& placed, const Point& start, const Ids& listed, const Scans& missing,
+                const std::unordered_map<uint32_t, uint32_t>& together, float longest, bool fewer) {
+    const int count = static_cast<int>(placed.size());
+    const auto went = [&](int i) {   // off, not back
+        const auto it = together.find(placed[i].Id);
+        return i + 1 < count && it != together.end() && it->second >= placed[i + 1].Id;
+    };
+    for (int i = 0; i + 1 < count; ++i) {
+        const Point& p = placed[i];
+        if (listed.count(p.Id) || went(i)) continue;
+        const auto scans = missing.find(p.Id);
+        if (scans != missing.end() && scans->second >= 4) return i;
+        const auto reaches = [&](const Point& from) {
+            return std::hypot(placed[i + 1].X - from.X, placed[i + 1].Y - from.Y) <= longest;
+        };
+        if (!reaches(p) && (reaches(start) || std::any_of(placed.begin(), placed.begin() + i, reaches))) return i;
+    }
+    if (!fewer) return -1;
+    for (int i = count - 1; i >= 0; --i) {
+        if (!listed.count(placed[i].Id) && !went(i)) return i;
+    }
+    return count - 1;
+}
+
+// Which number to look for on the screen at the `tries`th search: the expected one every fourth time, else
+// those above it in turn, as what the map does not tell of (the Atlas, tablets) adds explosives.
+inline int NumberToTry(int tries, int expected) {
+    if (tries % 4 == 0) return expected;
+    return 1 + (expected + tries - tries / 4 - 1) % 40;
+}
+
 // The game's own "explosives left" number, set against the explosives seen on the ground. It gives
 // the total, and tells an explosive taken back from one that is only out of sight.
 class ChargeCounter {
@@ -995,6 +1066,9 @@ public:
             } else if (m_sum != left + placed) {
                 m_sum = left + placed;
                 m_left = left;
+                m_looks = 1;
+            } else if (++m_looks >= 4 && m_sum > estimate) {
+                m_total = m_sum;                    // more than the map says, and it stands still
             }
             return -1;
         }
@@ -1012,6 +1086,7 @@ private:
     int  m_total = 0;
     int  m_sum = -1;
     int  m_left = -1;
+    int  m_looks = 0;
     int  m_off = 0;
     bool m_offSeen = false;
 };

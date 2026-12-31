@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.0.2
+
+**New**
+- Liquid Verisium: the Expedition planner says which Remnants are worth a reroll. In the window and on both maps each one has a mark: green to keep, yellow for optional, red to reroll, and a lock once it was rerolled. The window lists the red ones, the best first, also those off the route that could become worth the way.
+- A reroll inscribes a random reward at once, so the number beside it is a chance: how likely the result beats the best reward you can choose there now. It counts prices, your rune, golden rune and reward weights, the number of waves, the runes carried there already, the Remnants that come after it, and map modifiers that promise a number of rune slots. How often a reroll gives how many runes comes from 154 recorded rerolls; the rewards of one size are taken as equally likely, which the game does not tell.
+- A Remnant that keeps its many rune slots ("7+ safe" or "7+ likely", or every Remnant on a map with at least 7 slots for all) is marked for a reroll whenever its best reward is below "Keep rewards from", and comes first in the list.
+- "Expedition" > "Planner" > "Liquid Verisium" has the settings, kept with the profile: on or off, how eager, the price and the number of runes from which a reward is kept, and the most rerolls per Expedition.
+- Hold the mouse over a rune in the Expedition window to see its name and what it does.
+- The Expedition planner counts buried Verisium Sentries as a target. A Sentry gives the monsters around you runic modifiers from the moment it is unearthed, so it counts for more the earlier it goes off.
+
+**Fixed**
+- The number of explosives follows the game before the first one is placed. Extra ones that the map does not tell of were counted only after an explosive had been on the ground for a while, so the route started with too few.
+- The gold border is right after a reroll: its place is read from the game again. When a combination has the same rune twice, only the one in the gold border gets it.
+- A Remnant rerolled with Liquid Verisium shows the reward the reroll gave it, in the list and on the maps, instead of the one that would be suggested among those possible. Should it not be readable, the list says so. An earlier click on another reward no longer counts after a reroll.
+- The suggested reward no longer points at another line for a moment when the rewards or their prices change.
+- An explosive that was taken back while the next one was placed right after it, or from far away, no longer counts: not for the Runic Henges on the Moor of Fallen Skies, nor for the explosives left and the route.
+- The ring for the next explosive stands on the ground where it is meant. On uneven ground it could show a spot beside it.
+
 ## 2.0.0
 
 **New**
