@@ -14,7 +14,7 @@
 namespace ExpRerolls {
 
 // Rerolls by the number of runes they gave, 0 to 10: 154 from a player's log, without those on maps that
-// keep a number of slots. In all 33 whose reward is known the combination filled every slot. Nothing
+// keep a number of slots. In all 35 whose reward is known the combination filled every slot. Nothing
 // in the game's data tells how likely each combination is: those of one size count alike.
 inline constexpr std::array<float, 11> kSeen{ 0, 0, 0, 31, 44, 30, 31, 10, 7, 1, 0 };
 
@@ -50,6 +50,7 @@ struct Rating {
     float   Chance = 0.f;    // that the result is better
     float   Gain = 0.f;      // on average
     bool    OnRoute = false;
+    bool    Safe = false;    // the Remnant keeps its many slots, so a cheap reward is always worth a try
 };
 
 // `worth`: of each recipe there, `now`: what it has to beat.
@@ -67,11 +68,13 @@ inline constexpr int kEagerness = 3;   // careful, normal, eager
 inline Verdict Judge(const Rating& rating, bool keep, int eager) {
     static constexpr float kReroll[kEagerness]{ 0.70f, 0.55f, 0.40f }, kOptional[kEagerness]{ 0.55f, 0.40f, 0.25f };
     eager = std::clamp(eager, 0, kEagerness - 1);
-    if (keep || rating.Chance < kOptional[eager]) return Verdict::Keep;
+    if (keep) return Verdict::Keep;
+    if (rating.Safe) return Verdict::Reroll;
+    if (rating.Chance < kOptional[eager]) return Verdict::Keep;
     return rating.Chance >= kReroll[eager] && rating.Gain > 0.f ? Verdict::Reroll : Verdict::Optional;
 }
 
-// Leaves `most` recommended, those that gain the most; one off the route counts half. The others
+// Leaves `most` recommended: the safe ones, then those that gain the most; one off the route counts half. The others
 // become optional. Returns the recommended ones, best first.
 inline std::vector<size_t> Limit(std::vector<Rating>& ratings, int most) {
     std::vector<size_t> best;
@@ -79,7 +82,9 @@ inline std::vector<size_t> Limit(std::vector<Rating>& ratings, int most) {
         if (ratings[i].Is == Verdict::Reroll) best.push_back(i);
     }
     const auto rank = [&](size_t i) { return ratings[i].Gain * (ratings[i].OnRoute ? 1.f : 0.5f); };
-    std::stable_sort(best.begin(), best.end(), [&](size_t a, size_t b) { return rank(a) > rank(b); });
+    std::stable_sort(best.begin(), best.end(), [&](size_t a, size_t b) {
+        return ratings[a].Safe != ratings[b].Safe ? ratings[a].Safe : rank(a) > rank(b);
+    });
     for (size_t i = static_cast<size_t>((std::max)(0, most)); i < best.size(); ++i) ratings[best[i]].Is = Verdict::Optional;
     if (best.size() > static_cast<size_t>((std::max)(0, most))) best.resize(static_cast<size_t>((std::max)(0, most)));
     return best;
