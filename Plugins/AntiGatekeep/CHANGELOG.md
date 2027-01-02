@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.3
+
+**Fixed**
+- Updated vendored POEFixer `plugin_sdk` headers to desktop 438+ (`2027-01-01`).
+- Atlas bookmarks use `mapState & 3` (`1` open, `3` completed) instead of `flags` / `mapState & 2`, so failed maps are no longer marked completed.
+- Pause atlas trips and vendor regex pasting while a POEFixer Currency Exchange run is active (`Exchange.GetStatus().Running()`).
+
 ## 2.0.2
 
 **New**

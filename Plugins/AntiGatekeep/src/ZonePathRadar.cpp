@@ -1745,8 +1745,8 @@ private:
             int budget = 200;                                 // names are slow to read
             for (const auto& node : ctx()->Atlas.Nodes()) {
                 const Atlas::Grid at{ node.gridX, node.gridY };
-                const bool completed = (node.flags & 2) != 0 || (node.mapState & 2) != 0;
-                if ((node.flags & 1) != 0) m_atlasReady.insert(at);
+                const bool completed = (node.mapState & 3) == 3;
+                if ((node.mapState & 3) == 1) m_atlasReady.insert(at);
                 auto name = m_atlasNames.find(at);
                 if (name == m_atlasNames.end() && node.uiAddress && budget > 0 && m_atlasTries[at] < 4) {
                     --budget;
@@ -1892,6 +1892,12 @@ private:
         return ClientToScreen(ctx()->Game.GetGameWindow(), &out) != 0;
     }
 
+    bool IsHostBusy() const {
+        if (ctx()->Game.IsHostAutomationActive()) return true;
+        const auto ex = ctx()->Exchange.GetStatus();
+        return ex.Available == PluginSDK::ExchangeResult::Ok && ex.Running();
+    }
+
     // Brings the mouse to the map clicked in the list, pulling the atlas along as often as needed.
     // Moving the mouse by hand, the right button or Esc ends it.
     void ContinueAtlasTrip() {
@@ -1899,7 +1905,7 @@ private:
         AtlasTrip& trip = *m_atlasTrip;
         const auto now = std::chrono::steady_clock::now();
         if ((GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_ESCAPE)) & 0x8000) return StopAtlasTrip("stopped by a key");
-        if (ctx()->Game.IsHostAutomationActive()) return StopAtlasTrip("PoeFixer uses the mouse", "PoeFixer is using the mouse right now.");
+        if (IsHostBusy()) return StopAtlasTrip("PoeFixer uses the mouse", "PoeFixer is using the mouse right now.");
         if (now - trip.Began > std::chrono::seconds(45)) return StopAtlasTrip("too long", "I could not get there.");
         if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) return;           // the click itself
         const HWND game = ctx()->Game.GetGameWindow();
@@ -2860,7 +2866,7 @@ private:
         if (isOpen && !m_vendorWasOpen && !m_vendorPasting.load()) {
             const HWND gameHwnd = ctx()->Game.GetGameWindow();
             if (gameHwnd && GetForegroundWindow() == gameHwnd &&
-                !ctx()->Game.IsHostAutomationActive()) {
+                !IsHostBusy()) {
                 const std::string regex = m_s.VendorRegex;
                 m_vendorPasting.store(true);
                 std::thread([this, regex, gameHwnd]() {
@@ -8803,6 +8809,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "AntiGatekeep",
     "AntiGatekeep",
-    "2.0.2",
+    "2.0.3",
     "satriop271",
     "Campaign speedrun guide, XP/vendor alerts, and endgame league radar for PoE 2.")
